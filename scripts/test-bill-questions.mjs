@@ -46,7 +46,9 @@ import {
   stripQuoteHeading,
   expandToSentence,
   normalizeAnswerLists,
+  stripQuoteLineNumbers,
 } from '../api/billQuestions.js'
+import { stripMarginLineNumbers } from '../src/lib/billText.js'
 import { crsSummaryIsStale, textIsWholeSubstitute } from '../api/billExcerpt.js'
 import { stateNamedIn, civicsLinkFor, STATE_LEGISLATURE_SITES, FEDERAL_LAWMAKING_URL } from '../api/stateLegislatures.js'
 
@@ -821,5 +823,40 @@ const hrQuote = bestSupportingQuote('The bill defines an environmental infrastru
 assert.ok(hrQuote && /^The term/.test(hrQuote), hrQuote)
 const hrShaped = shapeModelAnswer({ kind: 'answer', answer: 'The bill defines an environmental infrastructure program as one the Secretary of the Army carries out to help communities with water and wastewater projects.', quote: 'Environmental infrastructure program or authority.-- ``(A) In general.--The term `environmental infrastructure program or authority\' means a program carried out by the Secretary of the Army to assist communities with water and wastewater projects.' }, usaceDefs, { question: 'Explain that more simply' })
 assert.ok(hrShaped.quote && /^The term/.test(hrShaped.quote), hrShaped.quote)
+
+// ─── QA batch 7: Connecticut quote artifacts ─────────────────────────────────
+// "(NEW) (Effective July 1, 2026) (a)" lead-ins are labels, not text.
+assert.equal(stripQuoteHeading('(NEW) (Effective July 1, 2026) (a) The Department of Education shall develop a model curriculum.'), 'The Department of Education shall develop a model curriculum.')
+assert.equal(stripQuoteHeading('Sec. 3. (NEW) (Effective from passage) (b) Each local board shall report.'), 'Each local board shall report.')
+assert.equal(stripQuoteHeading('(Effective October 1, 2026) No person shall sell bottled water without a label.'), 'No person shall sell bottled water without a label.')
+// A parenthetical later in the sentence stays.
+assert.equal(stripQuoteHeading('The board shall act (as described in subsection (a)) by July 1, 2027.'), 'The board shall act (as described in subsection (a)) by July 1, 2027.')
+// Margin line numbers inside a quote: a run that counts up a line apart.
+assert.equal(stripQuoteLineNumbers('The Department of Education 245 shall develop guidance for the 246 provision of services to students.'), 'The Department of Education shall develop guidance for the provision of services to students.')
+// Real numbers stay: dollars, years in dates, section references, counts.
+for (const keep of [
+  'Each district shall receive $5,000 and 245 additional dollars by July 1, 2026.',
+  'The fine is 250 dollars for a first offense and 350 dollars for a second offense.',
+  'As used in section 245 and section 246 of the general statutes, the term applies.',
+  'Not later than January 1, 2027, and annually through 2028 the board shall report.',
+  'The council shall have 12 members, and 13 alternates may serve on it when needed.',
+  'Funds appropriated for fiscal years 2026 and 2027 may be used for the program.',
+  'The commissioner shall hire 10 staff.',
+]) assert.equal(stripQuoteLineNumbers(keep), keep)
+// The whole source is cleaned before Ask sees it, keeping line breaks.
+const ctLines = []
+for (let n = 240; n < 252; n++) ctLines.push(`${n} the Department of Education shall pay $5,000 by July 1, 2026 under section 10-220 for the`)
+const ctClean = stripMarginLineNumbers(ctLines.join('\n'))
+assert.doesNotMatch(ctClean, /\b2(?:4\d|5[01])\b/)
+assert.match(ctClean, /\$5,000 by July 1, 2026 under section 10-220/)
+assert.equal(ctClean.split('\n').length, 12)
+assert.equal(stripMarginLineNumbers('The fee is 245 dollars. See section 246.'), 'The fee is 245 dollars. See section 246.')
+// End to end: a CT bill text with its margin numbers, and a model quote
+// copied from the cleaned text, comes out with neither artifact.
+const ctBill = stripMarginLineNumbers('Section 1. (NEW) (Effective July 1, 2026) (a) The 240 Department of Education shall develop a model 241 policy for the provision of school-based 242 health services to students in each school district. 243 (b) Each local and regional board of 244 education shall adopt the policy not later than 245 October 1, 2027, and post it on the board 246 website for students and parents to review. 247 (c) The department may update the policy 248 each year as needed and shall consult 249 with school nurses and other health 250 professionals before it issues any 251 update to the policy.')
+assert.doesNotMatch(ctBill, /\b2[45]\d\b/)
+assert.match(ctBill, /not later than October 1, 2027, and post it/)
+const ctShaped = shapeModelAnswer({ kind: 'answer', answer: 'The Department of Education has to develop a model policy for school-based health services to students in each school district.', quote: '(NEW) (Effective July 1, 2026) (a) The Department of Education shall develop a model policy for the provision of school-based health services to students in each school district.' }, ctBill, { question: 'What does the bill do about school health services?' })
+assert.equal(ctShaped.quote, 'The Department of Education shall develop a model policy for the provision of school-based health services to students in each school district.')
 
 console.log('✓ bill question guardrail tests passed')

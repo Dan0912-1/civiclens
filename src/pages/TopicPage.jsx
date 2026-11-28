@@ -1,26 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { getApiBase } from '../lib/api'
+import { setPageMeta } from '../lib/pageMeta'
 import styles from './TopicPage.module.css'
-
-// Set/replace a <meta name="..."> and return its previous content so the effect
-// can restore it on unmount (App.jsx only manages document.title, not meta).
-function setMeta(name, content) {
-  let el = document.head.querySelector(`meta[name="${name}"]`)
-  let created = false
-  if (!el) {
-    el = document.createElement('meta')
-    el.setAttribute('name', name)
-    document.head.appendChild(el)
-    created = true
-  }
-  const prev = el.getAttribute('content')
-  el.setAttribute('content', content)
-  return () => {
-    if (created) el.remove()
-    else el.setAttribute('content', prev ?? '')
-  }
-}
 
 function setCanonical(href) {
   let el = document.head.querySelector('link[rel="canonical"]')
@@ -71,13 +53,10 @@ export default function TopicPage() {
   useEffect(() => {
     if (status !== 'ready' || !data?.topic) return
     const t = data.topic
-    const prevTitle = document.title
-    document.title = `${t.title} | CapitolKey`
-    const restoreDesc = setMeta('description', t.metaDescription)
+    const restoreMeta = setPageMeta({ title: `${t.title} | CapitolKey`, description: t.metaDescription })
     const restoreCanonical = setCanonical(t.canonical)
     return () => {
-      document.title = prevTitle
-      restoreDesc()
+      restoreMeta()
       restoreCanonical()
     }
   }, [status, data])

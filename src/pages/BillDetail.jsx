@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
-import { billPageTitle, billPageDescription, setMetaDescription, formatBillNumber } from '../lib/pageMeta'
+import { billPageTitle, billPageDescription, setPageMeta, formatBillNumber } from '../lib/pageMeta'
 import { useAuth } from '../context/AuthContext'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import { getApiBase } from '../lib/api'
@@ -753,8 +753,9 @@ export default function BillDetail() {
   const metaAction = [bill?.latestAction, detail?.latestAction?.text].find(a => a && a !== 'No recent action') || ''
   useEffect(() => {
     const meta = { type, number, title: metaTitle, state: metaState, congress: isStateRoute ? null : congress, latestAction: metaAction }
-    document.title = billPageTitle(meta)
-    return setMetaDescription(billPageDescription(meta))
+    // og:title / twitter:title and the descriptions follow, so a shared
+    // link previews this bill, not the homepage.
+    return setPageMeta({ title: billPageTitle(meta), description: billPageDescription(meta) })
   }, [type, number, metaTitle, metaState, congress, isStateRoute, metaAction])
 
   // Sponsors. The API now returns a display-ready `name` plus the pieces that

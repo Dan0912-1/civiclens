@@ -465,11 +465,42 @@ function isCitedNumber(tokens, index) {
  */
 function stripPrintLineNumbers(source) {
   const tokens = source.split(' ')
+  const drop = marginNumberIndices(tokens)
+  if (!drop.size) return source
+  return tokens.filter((_, index) => !drop.has(index)).join(' ')
+}
+
+/**
+ * The same margin-number removal for text that keeps its own line breaks and
+ * spacing: the Ask CapitolKey source, where a Connecticut bill's margin
+ * numbers otherwise end up inside quotes ("Department of Education 245 shall
+ * ... for the 246 provision"). Only the numbers go; every other character,
+ * including dollar amounts, years and section references, is left as it was.
+ */
+export function stripMarginLineNumbers(text = '') {
+  const source = String(text || '')
+  if (!source) return source
+  // Words at even indexes, the whitespace between them at odd ones.
+  const parts = source.split(/(\s+)/)
+  const words = parts.filter((_, i) => i % 2 === 0)
+  const drop = marginNumberIndices(words)
+  if (!drop.size) return source
+  let out = ''
+  for (let k = 0; k < words.length; k++) {
+    // A dropped number takes the whitespace after it; the whitespace before
+    // it (often the line break the margin number opened) stays.
+    if (drop.has(k)) continue
+    out += words[k] + (parts[2 * k + 1] ?? '')
+  }
+  return out
+}
+
+function marginNumberIndices(tokens) {
   const numbers = []
   for (let index = 0; index < tokens.length; index++) {
     if (/^\d{1,4}$/.test(tokens[index])) numbers.push({ index, value: Number(tokens[index]) })
   }
-  if (numbers.length < 10) return source
+  if (numbers.length < 10) return new Set()
 
   const MIN_RUN = 8
   const MIN_GAP = 2
@@ -510,8 +541,7 @@ function stripPrintLineNumbers(source) {
     }
   }
 
-  if (!drop.size) return source
-  return tokens.filter((_, index) => !drop.has(index)).join(' ')
+  return drop
 }
 
 // Words that introduce a cross-reference rather than a new provision, so

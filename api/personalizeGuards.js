@@ -43,6 +43,90 @@ const CERTAINTY_RE = /\byou(?:'ll|\s+will|\s+would|\s+may|\s+might|\s+could|\s+a
 // effect on the reader the bill doesn't describe.
 const SPECULATION_RE = /\b(?:could|might|may)\s+(?:also\s+|eventually\s+|indirectly\s+)?(?:affect|impact|influence|shape)\b[^.!?]*\byou(?:r)?\b|\byou(?:r)?\b[^.!?]*\b(?:could|might|may)\s+(?:also\s+|eventually\s+|indirectly\s+)?(?:be\s+)?(?:affected|impacted|influenced|shaped)\b/i
 
+// ─── Facts about the reader the profile never gave ──────────────────────────
+// QA, CT HB 5557: "you are... not currently receiving services for an
+// intellectual disability"; CT HB 5518: "As a Connecticut resident who drinks
+// bottled water". The profile said neither. Habits, health, disability and
+// services the reader uses can only be written as a conditional ("if you
+// drink bottled water...").
+const ASSUMED_FACT_RES = [
+  // "As a Connecticut resident who drinks bottled water"
+  /\bas\s+an?\s+(?:[\w-]+\s+){0,4}?(?:resident|reader|person|teen(?:ager)?|adult|individual|consumer|customer|patient|\d{1,2}-year-old)\s+who\s+(?!(?:lives?|follows?|cares?|is\s+interested|are\s+interested)\b)\w+/i,
+  // "you are ... not currently receiving services", "you're enrolled in Medicaid"
+  /\byou(?:'re|\s+are)\b[^.!?;]{0,60}?\b(?:(?:not\s+)?(?:currently\s+)?(?:receiving|getting\s+(?:services|benefits|treatment|care)|enrolled\s+in|covered\s+by|on\s+medication|taking\s+medication|diagnosed|disabled|pregnant|insured|uninsured)|(?:a|an)\s+(?:patient|client|recipient|beneficiary|smoker|vaper|driver|consumer)\b)/i,
+  // "you drink bottled water", "you don't currently receive services"
+  /\byou\s+(?:do\s+not\s+|don't\s+)?(?:currently\s+|regularly\s+|often\s+|usually\s+|already\s+|probably\s+|likely\s+)?(?:drink|smoke|vape|eat|drive|commute|receive\s+(?:services|benefits|treatment|care|medication)|take\s+(?:medication|prescriptions?)|use\s+(?:services|a\s+wheelchair|tobacco|e-cigarettes))\b/i,
+  // "your disability", "your diagnosis", "your IEP"
+  /\byour\s+(?:disability|diagnosis|condition|medications?|prescriptions?|treatment|therapy|therapist|caseworker|IEP|504\s+plan|health\s+(?:plan|insurance|condition)|insurance\s+plan|benefits|drinking\s+water|water\s+supply|well)\b/i,
+]
+// "If you drink bottled water", "whether you receive services": conditional, fine.
+const CONDITIONAL_BEFORE_RE = /\b(?:if|unless|whether|when|once|in\s+case)\s+(?:you|your)\b[^.!?]*$/i
+const ASSUMED_FILLER = new Set(['currently', 'receiving', 'person', 'resident', 'reader', 'usually', 'already', 'regularly', 'probably', 'likely'])
+function assumedFact(sentence, profile) {
+  for (const re of ASSUMED_FACT_RES) {
+    const m = sentence.match(re)
+    if (!m) continue
+    const youAt = m.index + Math.max(0, m[0].toLowerCase().indexOf('you'))
+    if (CONDITIONAL_BEFORE_RE.test(sentence.slice(0, youAt + 4))) continue
+    // Backed when the reader's own words name the same thing ("I use a
+    // wheelchair", "I drink well water").
+    const own = `${profile.additionalContext || ''} ${profile.career || ''}`.toLowerCase()
+    const words = (m[0].toLowerCase().match(/[a-z]{5,}/g) || []).filter(w => !ASSUMED_FILLER.has(w))
+    if (own.trim() && words.some(w => own.includes(w.replace(/(?:ing|s)$/, '')))) continue
+    return m[0]
+  }
+  return null
+}
+
+// ─── Tense for bills already law ─────────────────────────────────────────────
+// QA, CT HB 5323 (signed 2026-06-04): "NOW THAT IT'S LAW: If the bill becomes
+// law, any school-based health center..." and "WHAT IT REPLACED: If the bill
+// does not pass...". HB 5557: "The changes take effect on July 1, 2026" after
+// that date. HB 5518: "will be in effect beginning October 1 2026".
+const ENACTED_CONDITIONAL_RE = /\b(?:if|once|when|unless)\s+(?:the|this|that)\s+(?:bill|measure|legislation|proposal)\s+(?:becomes?\s+(?:a\s+)?law|is\s+signed(?:\s+into\s+law)?|is\s+enacted|is\s+passed|passes|is\s+approved|does\s*n[o']t\s+(?:pass|become\s+law)|does\s+not\s+(?:pass|become\s+law)|fails|is\s+rejected|is\s+vetoed)\b/i
+// Future wording on a date that's already passed.
+const FUTURE_WORDING_RE = /\b(?:will|would|shall|is\s+set\s+to|are\s+set\s+to|is\s+going\s+to|are\s+going\s+to|takes?\s+effect|goes\s+into\s+effect|go\s+into\s+effect|starting|beginning|begins?)\b|'ll\b/i
+const PAST_WORDING_RE = /\b(?:took\s+effect|went\s+into\s+effect|has\s+been|have\s+been|had\s+been|since|began|started|became|already)\b/i
+
+function tenseFindings(parsed, today) {
+  const found = []
+  for (const field of FIELDS) {
+    for (const sentence of sentences(parsed?.[field])) {
+      const cond = sentence.match(ENACTED_CONDITIONAL_RE)
+      if (cond) { found.push({ field, sentence, kind: 'tense', reason: 'conditional', match: cond[0] }); continue }
+      if (!today) continue
+      const past = datesIn(sentence).find(d => d.key <= today)
+      if (past && FUTURE_WORDING_RE.test(sentence) && !PAST_WORDING_RE.test(sentence)) {
+        found.push({ field, sentence, kind: 'tense', reason: 'past_date', match: sentence.slice(past.index, past.index + past.length) })
+      }
+    }
+  }
+  return found
+}
+
+// Rewrites a sentence with a tense finding when the fix is mechanical;
+// null when the sentence has to go.
+const DATE_SRC = '((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4})'
+function fixTense(sentence, f, today) {
+  let s = sentence
+  if (f.reason === 'conditional') {
+    // "If the bill does not pass, ..." means nothing for a law: drop it.
+    if (/\b(?:does\s*n[o']t|does\s+not|fails|rejected|vetoed)\b/i.test(f.match)) return null
+    s = s.replace(new RegExp(`${escapeForRegExp(f.match)}(?:\\s+into\\s+law)?\\s*,?\\s*`, 'i'), '')
+    s = s.replace(/\bwould\b/g, 'will')
+  }
+  const reached = d => { const k = datesIn(d)[0]?.key; return !!(k && today && k <= today) }
+  s = s
+    .replace(new RegExp(`\\b(?:will|would)\\s+(?:be\\s+in\\s+effect|apply|be\\s+required)\\s+(?:beginning|starting|from|on|as\\s+of)\\s+${DATE_SRC}`, 'gi'), (all, d) => reached(d) ? `took effect on ${d}` : all)
+    .replace(new RegExp(`\\b(?:will|would|shall)\\s+take\\s+effect\\s+(on\\s+)?${DATE_SRC}`, 'gi'), (all, on, d) => reached(d) ? `took effect ${on || ''}${d}` : all)
+    .replace(new RegExp(`\\btakes?\\s+effect\\s+(on\\s+)?${DATE_SRC}`, 'gi'), (all, on, d) => reached(d) ? `took effect ${on || ''}${d}` : all)
+    .replace(new RegExp(`\\b(?:starting|beginning)\\s+(?:on\\s+)?${DATE_SRC}`, 'gi'), (all, d) => reached(d) ? `since ${d}` : all)
+    .trim()
+  if (!s) return null
+  s = s[0].toUpperCase() + s.slice(1)
+  return tenseFindings({ summary: s }, today).length ? null : s
+}
+
 // ─── Dates and obligations ───────────────────────────────────────────────────
 // QA, CT HB 5323: "Starting July 1 2026, every school-based health center
 // must use that tool", while the same card said the tool is only recommended
@@ -195,7 +279,7 @@ function aboutTheReader(sentence, match) {
  * `profile` is the profile the model was shown (the stripped feed profile on
  * the feed path).
  */
-export function findOverreach(parsed, profile = {}, { sourceText, bill } = {}) {
+export function findOverreach(parsed, profile = {}, { sourceText, bill, stage, today } = {}) {
   const found = []
   for (const field of FIELDS) {
     for (const sentence of sentences(parsed?.[field])) {
@@ -203,6 +287,8 @@ export function findOverreach(parsed, profile = {}, { sourceText, bill } = {}) {
       if (certainty) found.push({ field, sentence, kind: 'certainty', match: certainty[0] })
       const speculation = sentence.match(SPECULATION_RE)
       if (speculation && !certainty) found.push({ field, sentence, kind: 'speculation', match: speculation[0] })
+      const assumed = !certainty && assumedFact(sentence, profile)
+      if (assumed) found.push({ field, sentence, kind: 'assumed', match: assumed })
       for (const s of STATUSES) {
         const m = sentence.match(s.re)
         if (!m) continue
@@ -216,6 +302,12 @@ export function findOverreach(parsed, profile = {}, { sourceText, bill } = {}) {
   // bill. Both are skipped when the caller doesn't pass them.
   if (sourceText !== undefined) {
     for (const f of dateFindings(parsed, sourceText)) if (!found.some(x => x.sentence === f.sentence)) found.push(f)
+  }
+  // A bill already law is written as law: no "if the bill becomes law", and
+  // no future tense on a date that has passed. `stage` is the outcome bucket
+  // ('enacted', ...); `today` is YYYY-MM-DD.
+  if (stage === 'enacted') {
+    for (const f of tenseFindings(parsed, today)) if (!found.some(x => x.sentence === f.sentence)) found.push({ ...f, today })
   }
   if (bill && typeof parsed?.summary === 'string' && parsed.summary.trim() && !READS_AS_PERSONAL_RE.test(parsed.summary)) {
     found.push({ field: 'summary', kind: 'impersonal', sentence: null, line: relevanceLine({ bill, profile, topic: parsed.topic_tag, sourceText }) })
@@ -232,17 +324,20 @@ function correctionLine(f) {
   if (f.kind === 'status') return `- ${JSON.stringify(f.sentence)} calls the reader "${f.match}", which the READER PROFILE doesn't say.`
   if (f.kind === 'certainty') return `- ${JSON.stringify(f.sentence)} says what will happen to the reader personally ("${f.match}"), which the bill can't say.`
   if (f.kind === 'speculation') return `- ${JSON.stringify(f.sentence)} guesses at an effect on the reader ("${f.match}") that the bill doesn't describe. Leave it out.`
+  if (f.kind === 'assumed') return `- ${JSON.stringify(f.sentence)} states a fact about the reader ("${f.match}") that the READER PROFILE doesn't give (a habit, health condition, disability, or service they use). Write it as a conditional instead ("if you drink bottled water...", "if you receive services..."), or leave it out.`
+  if (f.kind === 'tense' && f.reason === 'conditional') return `- ${JSON.stringify(f.sentence)} says "${f.match}", but this bill is already law. Describe what the law does now, in present tense ("school-based health centers must..."); in if_it_fails, describe the rule it replaced, in past tense.`
+  if (f.kind === 'tense') return `- ${JSON.stringify(f.sentence)} uses future tense for ${f.match}, which has already passed (today is ${f.today || 'later'}). Write "took effect on ${f.match}" or "has been in effect since ${f.match}".`
   if (f.kind === 'impersonal') return '- The summary never connects the bill to this reader. End it with one honest sentence: the specific tie to the reader\'s state, age or interests, or, if there is none, say so plainly (for example "This doesn\'t directly affect Connecticut residents; it matters if you follow federal land policy"). Don\'t invent a tie.'
   if (f.reason === 'unsupported') return `- ${JSON.stringify(f.sentence)} gives a date the BILL block doesn't contain. Use only dates written in the bill, exactly as written.`
   if (f.reason === 'obligation') return `- ${JSON.stringify(f.sentence)} turns something the bill only recommends into a requirement. Match the bill's wording: "must" only where the bill says "shall" or "must".`
   return `- ${JSON.stringify(f.sentence)} contradicts ${JSON.stringify(f.other)}: the same provision gets two different dates or a different obligation. Give each provision the one date and obligation the bill gives it.`
 }
 export function overreachCorrection(found) {
-  const lines = found.slice(0, 4).map(correctionLine)
+  const lines = found.slice(0, 6).map(correctionLine)
   return [
     'Your previous draft went beyond what you know about this reader or the bill:',
     ...lines,
-    'Rewrite it using only facts in the READER PROFILE and the BILL block. Age alone doesn\'t tell you whether someone is in school or working. Describe what the bill requires and of whom (for example "the bill requires schools to screen students"), never that this reader will be asked, selected, screened, or represented, and never assume the reader\'s school has a facility or program the profile doesn\'t mention.',
+    'Rewrite it using only facts in the READER PROFILE and the BILL block. Age alone doesn\'t tell you whether someone is in school or working. Describe what the bill requires and of whom (for example "the bill requires schools to screen students"), never that this reader will be asked, selected, screened, or represented, and never assume the reader\'s school has a facility or program the profile doesn\'t mention. Never state the reader\'s habits, health, disability, or the services they use unless the profile says so; write "if you..." instead.',
   ].join('\n')
 }
 
@@ -256,12 +351,31 @@ const EMPTY_FIELD = {
   if_it_passes: 'The changes described in the bill would take effect for the people and places it names.',
   if_it_fails: 'Current law on this stays as it is.',
 }
+// For a bill already law the outcome fields read "now that it's law" and
+// "what it replaced", so the fallback can't be conditional.
+const EMPTY_FIELD_ENACTED = {
+  ...EMPTY_FIELD,
+  headline: 'What this law changes',
+  if_it_passes: 'The changes described in the law apply to the people and places it names.',
+  if_it_fails: 'Before this law, the earlier rules on this applied.',
+}
 export function repairOverreach(parsed, found) {
+  const enacted = found.some(f => f.kind === 'tense')
   for (const field of FIELDS) {
-    const bad = found.filter(f => f.field === field && f.sentence).map(f => f.sentence)
-    if (!bad.length || typeof parsed[field] !== 'string') continue
-    const kept = sentences(parsed[field]).filter(s => !bad.includes(s))
-    parsed[field] = kept.length ? kept.join(' ') : EMPTY_FIELD[field]
+    const mine = found.filter(f => f.field === field && f.sentence)
+    if (!mine.length || typeof parsed[field] !== 'string') continue
+    const out = []
+    for (const s of sentences(parsed[field])) {
+      const hits = mine.filter(f => f.sentence === s)
+      if (!hits.length) { out.push(s); continue }
+      // A tense problem alone is usually fixable in place instead of losing
+      // the sentence; anything else on the same sentence still drops it.
+      if (hits.every(f => f.kind === 'tense')) {
+        const fixed = fixTense(s, hits[0], hits[0].today)
+        if (fixed) out.push(fixed)
+      }
+    }
+    parsed[field] = out.length ? out.join(' ') : (enacted ? EMPTY_FIELD_ENACTED : EMPTY_FIELD)[field]
   }
   const impersonal = found.find(f => f.kind === 'impersonal')
   if (impersonal?.line && typeof parsed.summary === 'string' && !READS_AS_PERSONAL_RE.test(parsed.summary)) {

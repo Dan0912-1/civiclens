@@ -879,6 +879,7 @@ export function shapeModelAnswer(parsed, source = '', { question = '', usedQuote
     const trimmed = stripQuoteHeading(quote)
     quote = isWholeSentence(trimmed) && trimmed.split(' ').length <= QUOTE_SENTENCE_MAX_WORDS ? trimmed : expandToSentence(trimmed, source)
   }
+  if (quote) quote = stripQuoteLineNumbers(quote)
   if (quote && (usedQuotes.some(u => sameQuote(u, quote)) || !quoteFitsAnswer(quote, answer, question))) quote = null
   // Every substantive answer shows its evidence when the bill text has it.
   // The model often leaves "quote" empty or paraphrases it (HR 2347, the
@@ -1026,7 +1027,10 @@ const RUN_IN_HEADING_RE = /^([A-Z][^.;:!?]{0,110}?)\.(?:--|—)\s*/
 const CLAUSE_VERB_RE = /\b(?:shall|must|may|means|is|are|was|were|will|has|have|includes?)\b/i
 const LEADING_QUOTE_RE = /^(?:``|`|“|‘|"|')+\s*/
 const PARAGRAPH_MARK_RE = /^(?:\((?:\d{1,3}|[A-Za-z]{1,2}|[ivxIVX]{1,5})\)\s*)+/
-const SECTION_MARK_RE = /^SEC(?:TION)?\.?\s*\d+[A-Z]?\.\s*/
+const SECTION_MARK_RE = /^SEC(?:TION)?\.?\s*\d+[A-Z]?\.\s*/i
+// Connecticut opens a new section of statute with "(NEW) (Effective July 1,
+// 2026)" (or "(Effective from passage)") before its "(a)": labels, not text.
+const STATE_SECTION_MARK_RE = /^\((?:NEW|Effective\b[^()]{0,80})\)\s*/i
 // Inserted law text stacks its labels: an outer heading, an opening quote,
 // a paragraph number, an inner heading ("Environmental infrastructure program
 // or authority.-- “(A) In general.--The term ..."; HR 2347). Peel them off
@@ -1035,7 +1039,7 @@ export function stripQuoteHeading(quote) {
   let out = String(quote || '').trim()
   for (let i = 0; i < 8; i++) {
     const before = out
-    out = out.replace(LEADING_QUOTE_RE, '').replace(SECTION_MARK_RE, '').replace(PARAGRAPH_MARK_RE, '').replace(HEADING_PREFIX_RE, '')
+    out = out.replace(LEADING_QUOTE_RE, '').replace(SECTION_MARK_RE, '').replace(STATE_SECTION_MARK_RE, '').replace(PARAGRAPH_MARK_RE, '').replace(HEADING_PREFIX_RE, '')
     const run = out.match(RUN_IN_HEADING_RE)
     if (run && run[1].split(/\s+/).length <= 12 && !CLAUSE_VERB_RE.test(run[1])) out = out.slice(run[0].length)
     out = out.trim()
@@ -1046,6 +1050,35 @@ export function stripQuoteHeading(quote) {
   const closes = (out.match(/”|''/g) || []).length
   if (closes > opens) out = out.replace(/([.!?])?\s*(?:”|'')\s*([.;,])?\s*$/, (m, inside, after) => inside || after || '')
   return out.trim()
+}
+
+// Margin line numbers a state printer set beside each line, left inside a
+// quote ("the Department of Education 245 shall ... for the 246 provision",
+// CT). The bill text is cleaned before Ask sees it (stripMarginLineNumbers);
+// this catches what's left in a quote: bare numbers that count up by one, a
+// printed line apart. A lone number, a dollar amount, a year in a date, or a
+// number after "section", "chapter", "No." and the like is never touched.
+const LINE_NUMBER_CITES = /^(?:sec|secs|sections?|subsections?|subdivisions?|subparagraphs?|paragraphs?|clauses?|chapters?|titles?|parts?|articles?|items?|no|nos|number|act|acts|law|code|page|line|rule|§+|jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)$/i
+const LINE_NUMBER_UNITS = /^(?:percent|per|%|days?|weeks?|months?|years?|hours?|minutes?|dollars?|cents?|times|members?|students?|people|persons?|grams?|pounds?|miles?|feet|acres?|gallons?|of|or|and|to|through|-)$/i
+export function stripQuoteLineNumbers(quote) {
+  const tokens = String(quote || '').split(' ')
+  const nums = []
+  tokens.forEach((t, i) => {
+    if (!/^\d{1,4}$/.test(t)) return
+    const before = (tokens[i - 1] || '').replace(/[.,;:()"'“”]+$/g, '').replace(/^[("'“]+/, '')
+    const after = (tokens[i + 1] || '').replace(/[.,;:()"'“”]+$/g, '')
+    if (/[,$]$/.test(tokens[i - 1] || '') || LINE_NUMBER_CITES.test(before) || LINE_NUMBER_UNITS.test(after)) return
+    nums.push({ i, v: Number(t) })
+  })
+  const drop = new Set()
+  for (let a = 0; a < nums.length; a++) {
+    for (let b = a + 1; b < nums.length; b++) {
+      const gap = nums[b].i - nums[a].i
+      if (nums[b].v === nums[a].v + 1 && gap >= 4 && gap <= 40) { drop.add(nums[a].i); drop.add(nums[b].i) }
+    }
+  }
+  if (!drop.size) return String(quote || '')
+  return tokens.filter((_, i) => !drop.has(i)).join(' ')
 }
 
 const isWholeSentence = q => /^[A-Z"“(]/.test(q) && /[.!?]["”']?$/.test(q) && !/…|\.\.\./.test(q)
@@ -1127,7 +1160,7 @@ export function bestSupportingQuote(answer, question, text, usedQuotes = []) {
   const quote = best.cand.replace(/[;,:]\s*$/, '').trim()
   if (!verifyQuote(quote, text)) return null
   // Congress.gov quotes with ``...''; show real quotation marks.
-  return quote.replace(/``/g, '“').replace(/''/g, '”')
+  return stripQuoteLineNumbers(quote).replace(/``/g, '“').replace(/''/g, '”')
 }
 
 // What the regenerate prompt says when a draft misses. Full sentences, so

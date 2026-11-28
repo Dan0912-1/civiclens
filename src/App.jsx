@@ -5,6 +5,7 @@ import { supabase, getSessionSafe } from './lib/supabase'
 import { initPushIfGranted, setPushNavigate } from './lib/pushNotifications'
 import { flush as flushOfflineQueue } from './lib/offlineQueue'
 import { getApiBase } from './lib/api'
+import { setPageMeta } from './lib/pageMeta'
 import { haptic, isNativePlatform } from './lib/haptics'
 import Onboarding from './components/Onboarding.jsx'
 import Nav from './components/Nav.jsx'
@@ -143,7 +144,8 @@ export default function App() {
     // (BillDetail, via src/lib/pageMeta.js). This effect runs after the
     // page's own, so setting it here would overwrite theirs with "CapitolKey".
     if (base !== '/bill' && base !== '/states') {
-      document.title = PAGE_TITLES[pathname] || PAGE_TITLES[base] || 'CapitolKey'
+      // og:title / twitter:title follow the <title> (pageMeta.js).
+      setPageMeta({ title: PAGE_TITLES[pathname] || PAGE_TITLES[base] || 'CapitolKey' })
     }
 
     let link = document.head.querySelector('link[rel="canonical"]')

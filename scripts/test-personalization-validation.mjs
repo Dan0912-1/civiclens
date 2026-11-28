@@ -117,4 +117,67 @@ assert.equal(relevanceLine({ bill: { state: 'US' }, profile: {} }), '')
 assert.deepEqual(findOverreach({ ...crossett, summary: crossett.summary + ' It doesn\'t directly affect you in Connecticut.' }, feedProfile, { sourceText: crossettText, bill: { state: 'US' } }), [])
 assert.deepEqual(findOverreach(crossett, feedProfile), [])
 
+// ─── QA batch 7: tense on enacted bills, facts the profile never gave ────────
+const today = '2026-11-28'
+// CT HB 5323, signed 2026-06-04: written conditionally under "NOW THAT IT'S LAW".
+const hb5323Law = {
+  headline: 'Connecticut school health centers get a recommended screening tool',
+  summary: 'The law has the Commissioner of Public Health recommend a screening tool for school-based health centers. It applies in Connecticut, where you live.',
+  if_it_passes: 'If the bill becomes law, any school-based health center would be able to use the recommended tool.',
+  if_it_fails: 'If the bill does not pass, school-based health centers keep choosing their own screening tools.',
+}
+const lawFound = findOverreach(hb5323Law, detailProfile, { stage: 'enacted', today })
+assert.deepEqual(lawFound.map(f => [f.field, overreachLabel(f)]), [['if_it_passes', 'tense:conditional'], ['if_it_fails', 'tense:conditional']])
+assert.match(overreachCorrection(lawFound), /already law/)
+const lawFixed = repairOverreach(structuredClone(hb5323Law), lawFound)
+assert.equal(lawFixed.if_it_passes, 'Any school-based health center will be able to use the recommended tool.')
+assert.doesNotMatch(lawFixed.if_it_fails, /if the bill/i)
+assert.doesNotMatch(JSON.stringify(lawFixed), /if the bill (?:becomes law|passes|does not pass)/i)
+// The same wording on a bill that isn't law yet is right.
+assert.deepEqual(findOverreach(hb5323Law, detailProfile, { stage: 'pending', today }), [])
+assert.deepEqual(findOverreach(hb5323Law, detailProfile, { stage: 'passed_both', today }), [])
+assert.deepEqual(findOverreach(hb5323Law, detailProfile), [])
+// HB 5557 (signed 2026-06-02) and HB 5518: future tense for dates already reached.
+const hb5557 = {
+  headline: 'New rules for Connecticut disability services',
+  summary: 'The changes take effect on July 1, 2026. Starting October 1 2026, providers must post their rules, and the rules will be in effect beginning October 1 2026. It applies in Connecticut, where you live.',
+  if_it_passes: 'Providers must follow the new rules, which took effect on July 1, 2026.',
+  if_it_fails: 'Before this law, providers set their own posting rules.',
+}
+const pastFound = findOverreach(hb5557, detailProfile, { stage: 'enacted', today })
+assert.deepEqual(pastFound.map(f => [f.field, overreachLabel(f), f.match]), [['summary', 'tense:past_date', 'July 1, 2026'], ['summary', 'tense:past_date', 'October 1 2026']])
+assert.match(overreachCorrection(pastFound), /today is 2026-11-28/)
+const pastFixed = repairOverreach(structuredClone(hb5557), pastFound)
+assert.equal(pastFixed.summary, 'The changes took effect on July 1, 2026. Since October 1 2026, providers must post their rules, and the rules took effect on October 1 2026. It applies in Connecticut, where you live.')
+// A date still ahead keeps its future tense; past tense on a past date passes.
+assert.deepEqual(findOverreach({ summary: 'Starting January 1, 2027, providers must post their rules for you in Connecticut.' }, detailProfile, { stage: 'enacted', today }), [])
+assert.deepEqual(findOverreach({ summary: 'The law took effect on July 1, 2026 and applies to you in Connecticut.' }, detailProfile, { stage: 'enacted', today }), [])
+// No date given: only the conditional wording is checked.
+assert.deepEqual(findOverreach(hb5557, detailProfile, { stage: 'enacted' }), [])
+
+// Facts about the reader the profile doesn't give (HB 5557, HB 5518).
+const assumedCard = {
+  headline: 'Bottled water labels change in Connecticut',
+  summary: 'As a Connecticut resident who drinks bottled water, you would see new labels. Because you are 17 and not currently receiving services for an intellectual disability, the service changes do not apply to you.',
+  if_it_passes: 'Your disability services would be reviewed each year.',
+  if_it_fails: 'Bottled water labels stay as they are.',
+}
+const assumedFound = findOverreach(assumedCard, feedProfile)
+assert.deepEqual(assumedFound.map(f => [f.field, f.kind]), [['summary', 'assumed'], ['summary', 'assumed'], ['if_it_passes', 'assumed']])
+assert.match(overreachCorrection(assumedFound), /Write it as a conditional instead/)
+assert.match(overreachCorrection(assumedFound), /habits, health, disability/)
+const assumedFixed = repairOverreach(structuredClone(assumedCard), assumedFound)
+assert.doesNotMatch(JSON.stringify(assumedFixed), /drinks bottled water|not currently receiving|Your disability/)
+// The conditional the prompt asks for passes.
+for (const ok of [
+  'If you drink bottled water, you would see new labels in Connecticut.',
+  'If you receive services for an intellectual disability, your provider would have to post its rules.',
+  'Whether you are receiving services or not, the bill applies to providers in Connecticut, where you live.',
+  'As a Connecticut resident who follows environmental policy, you may want to track this.',
+  'As a Connecticut resident, you live where the bill applies.',
+  'The bill requires providers to review services for people receiving them in Connecticut, where you live.',
+]) assert.deepEqual(findOverreach({ summary: ok }, feedProfile), [], ok)
+// The reader's own words back it.
+assert.deepEqual(findOverreach({ summary: 'Because you drink well water, the testing rule reaches your home.' }, { ...detailProfile, additionalContext: 'We drink well water at home' }).filter(f => f.kind === 'assumed'), [])
+
 console.log('✓ personalization funding-accuracy tests passed')
