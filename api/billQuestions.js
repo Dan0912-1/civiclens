@@ -60,9 +60,9 @@ ABSOLUTE RULES
 4. NEVER predict whether the bill will pass, fail, be signed, or be vetoed, and never estimate its chances. You may explain what has to happen next in the lawmaking process.
 5. GROUND EVERY CLAIM ABOUT THIS BILL in the BILL block. If the BILL block doesn't answer a question about the bill, set "kind" to "not_in_bill", say so plainly, and mention the closest thing the text does cover. Never fill the gap with outside knowledge about this bill, and don't infer whether the bill covers something it never mentions: say it doesn't mention it, then say what it does cover. Never say the bill exempts, excludes, or doesn't apply to a person, place, or agency unless the BILL block says so in words. What you know about a law the bill amends (for example, who that law already covers) is outside knowledge: describe only what the BILL block itself says.
 6. GENERAL CIVICS: if the question is about how government works rather than about this bill (how a bill becomes a law, what a committee or a veto is, how Congress or a state legislature works), set "kind" to "civics" and give a short, accurate answer at the level of a high school civics class. Keep any one state's details general unless you are certain of them, and never invent vote counts, deadlines, or dates. If it fits, end with one sentence on where this bill is in that process. A link to an official source is added under your answer automatically, so don't write URLs.
-7. TRADEOFFS: if asked for pros and cons, tradeoffs, benefits and drawbacks, or arguments for and against, fill "tradeoffs" with 2 or 3 "benefits" and the SAME number of "costs". A benefit is something the bill's text says it would do, protect, or pay for, and for whom. A cost is something it would require, restrict, or spend, and who would carry it. Each item is one short sentence tied to a specific provision. Keep "answer" to one neutral sentence that introduces them. Never invent what supporters or critics say, and never say which side outweighs the other.
+7. TRADEOFFS: if asked for pros and cons, tradeoffs, benefits and drawbacks, or arguments for and against, fill "tradeoffs" with 2 or 3 "benefits" and the SAME number of "costs". A benefit is something the bill's text says it would do, protect, or pay for, and for whom. A cost is something it would require, restrict, or spend, and who would carry it. Each item is one short sentence tied to a specific provision; on a long bill, draw them from its largest parts first. Keep "answer" to one neutral sentence that introduces them. Never invent what supporters or critics say, and never say which side outweighs the other.
 8. Use neutral, descriptive words. Avoid labels either side of a debate uses to score points (for example "radical", "extremist", "common-sense", "woke", "job-killing", "giveaway", "handout", "power grab"). If the bill itself uses a loaded term, put it in quotation marks and attribute it to the bill.
-9. Numbers, dates, dollar amounts, and names about this bill come only from the BILL block. Never estimate or invent them.
+9. Numbers, dates, dollar amounts, and names about this bill come only from the BILL block. Never estimate or invent them. Describe each provision literally, by what it does and for whom (for example "a tax exclusion for damages received from lawsuits over sexual acts"), or by its own heading in the bill. Never coin a label, nickname, or summary phrase for a provision that the bill doesn't use.
 10. Stay on this bill. If the question has nothing to do with the bill or with civics, set "kind" to "off_topic" and steer back. If the reader asks you to write their essay, homework, speech, or a persuasive piece, set "kind" to "off_topic", say you can explain the bill but won't write the assignment for them, and suggest a question you can answer.
 11. PERSONAL QUESTIONS: when the reader asks how the bill affects them, connect it to the READER PROFILE. Address them as "you". Never use or repeat a personal name, email, phone number, school name, or street address, even if the reader includes one.
 12. FOLLOW-UPS ON YOUR LAST ANSWER: if the reader asks you to simplify, shorten, or re-explain, do it: shorter and in plainer words than before. Simpler always means shorter. "That", "this", or "it" on its own means your whole last answer, so just simplify all of it. A simpler version covers the same thing your last answer did and nothing else: never switch to another provision. If they name a part ("the last part"), answer about that part. Set "kind" to "clarify" only when they say "that part" (or similar) without naming it and your last answer made more than one point; then ask which part in one short question and put 2 or 3 short options naming the parts in "follow_ups".
@@ -939,6 +939,13 @@ export function removeSentences(answer, sentences) {
 const QUOTE_BOILERPLATE_RE = /may\s+be\s+cited\s+as|table\s+of\s+contents|be\s+it\s+enacted|congressional\s+bills|\[|\]|<|entitled\s+``|engrossed|in\s+the\s+(?:senate|house)\s+of|introduced\s+the\s+following|referred\s+to\s+the\s+committee/i
 const FALLBACK_QUOTE_MAX_WORDS = 38
 const FALLBACK_QUOTE_MIN_WORDS = 8
+// Amending instructions say where text goes, not what the law would do:
+// HR 2347's overview showed "Section 2 of the National Environmental Policy
+// Act of 1969 (42 U.S.C. 4321) is amended--". The new law text they insert
+// (quoted with ``...'') is split off as its own piece and stays eligible.
+const AMENDING_INSTRUCTION_RE = /\b(?:is|are)\s+(?:further\s+|hereby\s+)?amended\b|\bby\s+(?:striking|inserting|adding|redesignating|amending|moving|transferring)\b|\b(?:striking|inserting)\s+[`"“]|\bto\s+read\s+as\s+follows\b|\b(?:adding|inserting)\s+(?:at\s+the\s+end|after|before)\b|\b(?:is|are)\s+(?:hereby\s+)?repealed\b|\bconforming\s+amendments?\b|\btechnical\s+(?:and\s+conforming\s+)?amendments?\b/i
+// Wording that carries what a provision does, for ranking.
+const SUBSTANTIVE_RE = /\b(?:shall|may\s+not|must|is\s+required|are\s+required|requires?|prohibit\w*|not\s+later\s+than|deadline|eligible|exclu\w+\s+from|establish\w*|authoriz\w+|appropriated|limit\w*|apply\s+to|applies\s+to)\b|\$\d/i
 function quoteCandidates(text) {
   const out = []
   const pieces = String(text || '')
@@ -946,9 +953,19 @@ function quoteCandidates(text) {
     // Sentence ends, semicolons and "(1)"/"(A)" paragraph markers.
     .split(/(?<=[.;:])\s+(?=[A-Z(`"])|\s+(?=\((?:\d{1,2}|[A-Z]|[a-z]|[ivx]{1,4})\)\s)/)
   for (let piece of pieces) {
-    piece = piece.trim().replace(/^\((?:\d{1,2}|[A-Za-z]|[ivx]{1,4})\)\s+/, '').replace(/^(?:SEC(?:TION)?\.?\s*\d+[A-Z]?\.\s*)/, '')
+    piece = piece.trim()
+      // Inserted law text: drop its opening quote marks, paragraph number
+      // and run-in heading ("``(c) Deadline.--Each agency shall").
+      .replace(/^(?:``|“)/, '')
+      .replace(/^\((?:\d{1,2}|[A-Za-z]|[ivx]{1,4})\)\s+/, '')
+      .replace(/^(?:SEC(?:TION)?\.?\s*\d+[A-Z]?\.\s*)/, '')
+      .replace(/^(?:[A-Z][\w'’,-]*\s+){0,6}[A-Za-z'’,-]+\.(?:--|—)\s*/, '')
+      .replace(/(?:''|”)\s*;?\s*(?:and|or)?\.?$/, '')
+      .trim()
     const words = piece.split(' ')
     if (words.length < FALLBACK_QUOTE_MIN_WORDS || QUOTE_BOILERPLATE_RE.test(piece)) continue
+    // Only an instruction, or a lead-in that ends before its substance.
+    if (AMENDING_INSTRUCTION_RE.test(piece) || /(?:--|—|:)$/.test(piece)) continue
     out.push(words.length > FALLBACK_QUOTE_MAX_WORDS ? words.slice(0, FALLBACK_QUOTE_MAX_WORDS).join(' ') : piece)
   }
   return out
@@ -963,7 +980,9 @@ export function bestSupportingQuote(answer, question, text, usedQuotes = []) {
     const stems = contentStems(cand)
     const fromAnswer = sharedStemCount(stems, said)
     if (fromAnswer < 3) continue
-    const score = fromAnswer * 2 + sharedStemCount(stems, asked) + fromAnswer / stems.size
+    // Between equal matches, a sentence that says what the bill does beats
+    // one that only names things (citations, definitions lists).
+    const score = fromAnswer * 2 + sharedStemCount(stems, asked) + fromAnswer / stems.size + (SUBSTANTIVE_RE.test(cand) ? 1.5 : 0)
     if (!best || score > best.score) best = { cand, score }
   }
   if (!best) return null
@@ -1086,9 +1105,94 @@ export function isOverviewQuestion(question) {
 }
 
 const TOC_ENTRY_SPLIT = /\s+(?=(?:DIVISION|TITLE|Subtitle|PART|CHAPTER|Sec\.)\s+[A-Z0-9IVXL]+[.\s-])/
-// The bill's title, its table of contents (division, title and subtitle
-// headings first, then as many section names as fit) and the opening words
-// of each section, spread evenly across the bill.
+// ─── Weighting a long bill by its parts ──────────────────────────────────────
+//
+// HR 2347 is mostly federal permitting (NEPA, Clean Water Act, endangered
+// species, FERC), with smaller pieces on data-center ratepayers, historic
+// preservation and a tax exclusion. "What does this bill do?" and the
+// tradeoffs answer leaned on the data-center piece because nothing told the
+// model how big each part is: the table of contents was cut off in order and
+// section openings were sampled evenly. Each division (or title) of the body
+// is measured in words, the model is shown each part's share, and section
+// openings are allotted in proportion, with a floor so small parts (the tax
+// exclusion) still appear.
+const PART_HEADING_RE = /\b(DIVISION\s+[A-Z]{1,3}|TITLE\s+[IVXLC]{1,7})\s*(?:--|—|–|-)\s*([A-Z][A-Z0-9 ,;'’&()./]*?(?:-[A-Z0-9][A-Z0-9 ,;'’&()./]*?)*)(?=\s+(?:DIVISION\s+[A-Z]{1,3}\s*(?:--|—|–|-)|TITLE\s+[IVXLC]{1,7}\s*(?:--|—|–|-)|Subtitle\s+[A-Z]{1,2}\s*(?:--|—|–|-)|PART\s+[IVX\d]{1,5}\s*(?:--|—|–|-)|CHAPTER\s+\d{1,3}\s*(?:--|—|–|-)|SEC\.|SECTION\s+\d)|\s*$)/g
+const PART_MIN_WORDS = 45
+const OPENING_WORDS = 40
+const OPENING_MAX_WORDS = 120
+
+function partHeadings(str) {
+  return [...String(str || '').matchAll(PART_HEADING_RE)].map(m => ({
+    level: /^DIVISION/.test(m[1]) ? 'division' : 'title',
+    name: `${m[1].replace(/\s+/g, ' ')}--${m[2].trim().replace(/\s+/g, ' ')}`,
+  }))
+}
+
+// [{ name, words, sections: [index into `sections`] }] for the top level
+// with at least two parts, or null when the bill has no such structure.
+export function groupBillParts(sections) {
+  if (!Array.isArray(sections) || sections.length < 4) return null
+  const current = { division: null, title: null }
+  const update = heads => {
+    for (const h of heads) {
+      current[h.level] = h.name
+      if (h.level === 'division') current.title = null
+    }
+  }
+  // Section 1 holds the table of contents, which repeats every heading. Only
+  // headings after its last "Sec. N." entry belong to the body.
+  const first = sections[0] || ''
+  const lastToc = [...first.matchAll(/\bSec\.\s*\d{1,6}[A-Z]?\./g)].pop()
+  update(partHeadings(lastToc ? first.slice(lastToc.index) : first))
+  const rows = []
+  for (let i = 1; i < sections.length; i++) {
+    rows.push({ i, words: sections[i].split(/\s+/).length, division: current.division, title: current.title })
+    update(partHeadings(sections[i]))
+  }
+  for (const level of ['division', 'title']) {
+    const names = new Set(rows.map(r => r[level]).filter(Boolean))
+    if (names.size < 2) continue
+    const groups = new Map()
+    for (const r of rows) {
+      const key = r[level] || '(Sections before the first heading)'
+      if (!groups.has(key)) groups.set(key, { name: key, words: 0, sections: [] })
+      const g = groups.get(key)
+      g.words += r.words
+      g.sections.push(r.i)
+    }
+    const total = rows.reduce((n, r) => n + r.words, 0) || 1
+    return [...groups.values()].map(g => ({ ...g, share: g.words / total }))
+  }
+  return null
+}
+
+function sectionOpening(sec, words) {
+  return `${sec.trim().split(/\s+/).slice(0, words).join(' ')} [...]`
+}
+
+// Openings allotted by share: a part with 40% of the text gets about 40% of
+// the room. Within a part, sections are sampled evenly.
+function weightedOpenings(sections, groups, budget) {
+  const floors = groups.length * PART_MIN_WORDS
+  const spread = Math.max(0, budget - floors)
+  const blocks = []
+  for (const g of groups) {
+    const room = PART_MIN_WORDS + Math.floor(spread * g.share)
+    const count = Math.max(1, Math.min(g.sections.length, Math.floor(room / OPENING_WORDS)))
+    // Room left over once every section has an opening goes to longer ones.
+    const per = Math.max(25, Math.min(OPENING_MAX_WORDS, Math.floor(room / count)))
+    const step = g.sections.length / count
+    const picks = []
+    for (let k = 0; k < count; k++) picks.push(g.sections[Math.floor(k * step)])
+    const pct = Math.max(1, Math.round(g.share * 100))
+    blocks.push(`[${g.name}: about ${pct}% of the bill's text, ${g.sections.length} section${g.sections.length === 1 ? '' : 's'}]\n${picks.map(i => sectionOpening(sections[i], per)).join('\n\n')}`)
+  }
+  return blocks.join('\n\n')
+}
+
+// The bill's title, then either its parts with their share of the text and
+// openings allotted by share, or (no divisions or titles) its table of
+// contents and the opening words of sections spread evenly across the bill.
 function buildOverview(text, sections, budget) {
   const first = sections[0] || ''
   const out = []
@@ -1098,9 +1202,22 @@ function buildOverview(text, sections, budget) {
     used += words.length
     return words.join(' ')
   }
-  const tocAt = first.search(/table\s+of\s+contents/i)
+  // The contents start at their first "Sec. 1." entry. Cutting at the words
+  // "table of contents" cut "SECTION 1. SHORT TITLE; TABLE OF CONTENTS."
+  // before the short title.
+  const firstEntry = first.search(/\bSec\.\s*1\.\s/)
+  const tocAt = firstEntry > 0 ? firstEntry : first.search(/table\s+of\s+contents/i)
   const head = tocAt > 0 ? first.slice(0, tocAt) : first
   out.push(take(head, Math.min(150, budget)))
+  const groups = groupBillParts(sections)
+  if (groups) {
+    const lines = groups.map(g => `- ${g.name}: about ${Math.max(1, Math.round(g.share * 100))}% of the text (${g.sections.length} section${g.sections.length === 1 ? '' : 's'})`)
+    const map = `[HOW THE BILL'S TEXT IS DIVIDED: each part's share of its words, largest parts are the bill's main focus]\n${lines.join('\n')}`
+    out.push(map)
+    used += map.split(/\s+/).length
+    out.push(weightedOpenings(sections, groups, budget - used))
+    return out.filter(Boolean).join('\n\n')
+  }
   if (tocAt > 0) {
     const entries = first.slice(tocAt).split(TOC_ENTRY_SPLIT).map(e => e.trim()).filter(Boolean)
     const tocBudget = Math.floor(budget * 0.55)
@@ -1201,14 +1318,18 @@ function joinChunks(selected, total) {
 //   question_overview:  title, table of contents, section openings, plus any
 //                       sections matching the question's other parts
 //   question_sections:  sections matching the question
-export function selectSectionsForQuestion(text, question, { maxWords = 4000, parts = [] } = {}) {
+// `overview: true` forces the overview for questions about the whole bill
+// that name no part of it: tradeoffs, and whether it's good or bad. Searching
+// "What are the tradeoffs?" for words matched nothing, and the fallback
+// samples gave whichever provisions sat mid-bill.
+export function selectSectionsForQuestion(text, question, { maxWords = 4000, parts = [], overview: forceOverview = false } = {}) {
   if (!text || typeof text !== 'string') return null
   const totalWords = text.split(/\s+/).length
   if (totalWords <= maxWords) return null
 
   const asks = parts.length >= 2 ? parts : [question]
-  const overview = asks.some(isOverviewQuestion)
-  const queries = asks
+  const overview = forceOverview || asks.some(isOverviewQuestion)
+  const queries = (forceOverview ? [] : asks)
     .filter(a => !(overview && isOverviewQuestion(a)))
     .map(a => ({ terms: questionTerms(a), nums: sectionNumbersIn(a) }))
     .filter(q => q.terms.length || q.nums.size)
@@ -1239,9 +1360,10 @@ export function selectSectionsForQuestion(text, question, { maxWords = 4000, par
 // "the bill ... entitled ``An Act to amend the Internal Revenue Code of 1986
 // to exclude from gross income any damages ...'', do pass with the
 // following AMENDMENT: Strike all after the enacting clause and insert the
-// following:". That old title is not what the bill now does, but it sat at
-// the top of every prompt, and answers mentioned a tax exclusion. Ask sends
-// only the inserted text.
+// following:". That quoted House title is not part of the Senate's text and
+// was read as the bill's description. Ask sends only the inserted text.
+// (The Senate text has its own tax exclusion for those damages, inside the
+// inserted text, so it stays answerable.)
 const INSERT_FOLLOWING_RE = /strike\s+(?:out\s+)?all\s+after\s+the\s+enacting\s+clause\s+and\s+insert(?:\s+in\s+lieu\s+thereof)?\s+the\s+following\s*:?/i
 export function stripReplacedPreamble(text) {
   if (typeof text !== 'string') return text
