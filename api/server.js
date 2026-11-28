@@ -46,6 +46,7 @@ import {
   buildQuestionUserPrompt,
   sanitizeAnswerFlag,
   buildFlagAlertEmail,
+  amendedStageLine,
   isTradeoffQuestion,
   isSimplifyRequest,
   isVagueFollowUp,
@@ -3683,7 +3684,9 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       `- Title: ${trustedBill.title || 'Not available'}`,
       `- Chamber: ${trustedBill.originChamber || (trustedBill.isStateBill ? 'State legislature' : 'Congress')}`,
       latestActionPromptLines(trustedBill),
-      `- Current stage: ${ASK_STAGE_LABELS[bucket]}`,
+      // The stored text version can say more than the stage bucket: a
+      // bill passed in two different versions isn't headed to the President.
+      `- Current stage: ${((bucket === 'passed_both' || bucket === 'passed_one') && amendedStageLine(billData?.version, trustedBill.latestAction)) || ASK_STAGE_LABELS[bucket]}`,
       // Without it the model writes "takes effect October 1" about a date
       // that has already passed.
       `- Today's date: ${new Date().toISOString().slice(0, 10)}`,

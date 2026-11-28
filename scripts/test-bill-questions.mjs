@@ -30,6 +30,7 @@ import {
   isVagueFollowUp,
   OPINION_FALLBACK,
   sanitizeShownQuotes,
+  amendedStageLine,
 } from '../api/billQuestions.js'
 import { crsSummaryIsStale, textIsWholeSubstitute } from '../api/billExcerpt.js'
 import { stateNamedIn, civicsLinkFor, STATE_LEGISLATURE_SITES, FEDERAL_LAWMAKING_URL } from '../api/stateLegislatures.js'
@@ -520,5 +521,14 @@ for (const nouns of [
 assert.match(shapeModelAnswer({ kind: 'opinion', answer: 'Here are some potential benefits and costs:' }, '').answer, /^CapitolKey doesn't take sides/)
 assert.equal(shapeModelAnswer({ kind: 'opinion', answer: 'CapitolKey does not take a position. Here are the benefits and costs:' }, '').answer, 'CapitolKey does not take a position. Here are the benefits and costs:')
 assert.doesNotMatch(shapeModelAnswer({ kind: 'answer', answer: 'Here are the benefits and costs of it all:' }, '').answer, /take sides/)
+
+// A bill passed in two versions isn't headed to the President (HR 2347).
+assert.match(amendedStageLine('Engrossed Amendment Senate', 'Message on Senate action sent to the House.'), /the Senate passed its own amended version\. Next, the House must agree/)
+assert.match(amendedStageLine('Engrossed Amendment House', 'Message on House action received in Senate and at desk.'), /the House passed its own amended version\. Next, the Senate must agree/)
+assert.equal(amendedStageLine('Engrossed Amendment Senate', 'Presented to President.'), null)
+assert.equal(amendedStageLine('Engrossed Amendment Senate', 'Became Public Law No: 119-12.'), null)
+assert.equal(amendedStageLine('Enrolled Bill', 'Message on Senate action sent to the House.'), null)
+assert.equal(amendedStageLine('Engrossed in House', 'Received in the Senate.'), null)
+assert.equal(amendedStageLine(null, null), null)
 
 console.log('✓ bill question guardrail tests passed')
