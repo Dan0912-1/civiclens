@@ -11,6 +11,7 @@ import {
 import AssignBillModal from '../components/AssignBillModal.jsx'
 import { syncGoogleGrades, syncSummary } from '../lib/googleClassroom'
 import styles from './ClassroomDetail.module.css'
+import { formatBillNumber } from '../lib/pageMeta'
 
 export default function ClassroomDetail() {
   const { id } = useParams()
@@ -401,7 +402,7 @@ export default function ClassroomDetail() {
                         }}
                       >
                         <span className={styles.billNum}>
-                          {a.bill_data?.type || a.bill_data?.bill_type} {a.bill_data?.number || a.bill_data?.bill_number}
+                          {formatBillNumber(a.bill_data?.type || a.bill_data?.bill_type, a.bill_data?.number || a.bill_data?.bill_number)}
                         </span>
                         {(a.bill_data?.title || a.bill_id).slice(0, 100)}
                       </button>

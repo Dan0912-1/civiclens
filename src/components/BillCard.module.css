@@ -137,6 +137,7 @@
 }
 
 .miniDot {
+  flex-shrink: 0;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -148,8 +149,10 @@
 .miniDotCurrent { background: var(--amber); }
 
 .miniStageLabel {
+  /* One line at 390px: "FLOOR VOTE" used to wrap under the dots. */
+  white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 0.54rem;
+  font-size: 0.62rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;

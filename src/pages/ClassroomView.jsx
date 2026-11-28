@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import * as Sentry from '@sentry/react'
 import { peekClassroom, removeJoinedClassroom, leaveClassroomAnon } from '../lib/classroom'
 import styles from './ClassroomDetail.module.css'
+import { formatBillNumber } from '../lib/pageMeta'
 
 export default function ClassroomView() {
   const { code } = useParams()
@@ -115,7 +116,7 @@ export default function ClassroomView() {
                         }}
                       >
                         <span className={styles.billNum}>
-                          {bd.type || bd.bill_type} {bd.number || bd.bill_number}
+                          {formatBillNumber(bd.type || bd.bill_type, bd.number || bd.bill_number)}
                         </span>
                         {(bd.title || a.bill_id).slice(0, 100)}
                       </button>

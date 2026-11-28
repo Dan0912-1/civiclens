@@ -324,8 +324,9 @@ export default function Profile() {
               <p className={styles.stepSub}>We use this to find legislation relevant to you.</p>
 
               <div className={styles.field}>
-                <label className={styles.label}>Your state <span className={styles.req}>*</span></label>
+                <label className={styles.label} htmlFor="profile-state">Your state <span className={styles.req}>*</span></label>
                 <select
+                  id="profile-state"
                   className={styles.select}
                   value={profile.state}
                   onChange={e => setProfile(p => ({ ...p, state: e.target.value }))}
@@ -339,8 +340,9 @@ export default function Profile() {
               </div>
 
               <div className={styles.field}>
-                <label className={styles.label}>Your age <span className={styles.req}>*</span></label>
+                <label className={styles.label} htmlFor="profile-age">Your age <span className={styles.req}>*</span></label>
                 <input
+                  id="profile-age"
                   type="number"
                   className={styles.ageInput}
                   placeholder="Enter your age"
@@ -439,8 +441,9 @@ export default function Profile() {
               </div>
 
               <div className={styles.field}>
-                <label className={styles.label}>Anything else relevant? <span className={styles.optional}>(optional)</span></label>
+                <label className={styles.label} htmlFor="profile-context">Anything else relevant? <span className={styles.optional}>(optional)</span></label>
                 <textarea
+                  id="profile-context"
                   className={styles.textarea}
                   placeholder="e.g. I rent, I have kids in public school, I'm applying to college, I volunteer regularly..."
                   value={profile.additionalContext}

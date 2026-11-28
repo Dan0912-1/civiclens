@@ -20,7 +20,7 @@
   --white:      #FFFFFF;
   --text-primary:   #0A1929;
   --text-secondary: #3A4654;
-  --text-muted:     #5F6A78;  /* 4.9:1 on cream, 5.5:1 on white (WCAG AA); was #6B7583, 4.2:1 on cream */
+  --text-muted:     #535D6B;  /* 6.7:1 on white, 6.0:1 cream, 5.5:1 cream-dark, 5.1:1 border-light (WCAG AA on every surface it sits on); #5F6A78 was 4.49:1 on cream-dark, where the small mono labels ("~5 MINUTES") live */
   --border:     #D8D4CA;  /* Hairline */
   --border-light: #E5E1D6;
 
@@ -163,10 +163,18 @@ input, select, textarea {
 }
 
 /* Global focus indicator fallback — ensures keyboard users always see focus.
-   Individual components can override with their own :focus-visible styles. */
+   Individual components can override with their own :focus-visible styles.
+   3px navy (15.9:1 on cream). The old 2px brass ring was 3.3:1 on cream and
+   hard to spot (QA). Dark surfaces (nav, onboarding, banners) set
+   --focus-ring to white so the ring shows there too. */
 :focus-visible {
-  outline: 2px solid var(--amber);
+  outline: 3px solid var(--focus-ring, var(--navy));
   outline-offset: 2px;
+}
+
+/* The skip link's target takes focus but isn't a control. */
+#main-content:focus {
+  outline: none;
 }
 
 /* iOS WKWebView auto-zooms when an input with font-size < 16px receives focus.

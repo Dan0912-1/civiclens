@@ -255,6 +255,17 @@
   margin-bottom: var(--space-md);
 }
 
+/* Says the hero card is an illustration, not a real bill. */
+.demoExample {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--navy-light);
+}
+
 .demoChamberPill {
   padding: 2px 8px;
   border-radius: 1px;

@@ -437,7 +437,8 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
               ask(input, 'typed')
             }
           }}
-          placeholder={turns.length ? 'Ask a follow-up…' : 'Ask anything about this bill…'}
+          // Short enough to fit beside the Ask button at 390px.
+          placeholder={turns.length ? 'Ask a follow-up…' : 'Ask about this bill…'}
           enterKeyHint="send"
           autoComplete="off"
           aria-invalid={overLimit || undefined}

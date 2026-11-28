@@ -10,6 +10,7 @@ import { haptic } from '../lib/haptics'
 import { splitActionText } from '../lib/actionLinks'
 import { describeLatestAction } from '../lib/actionDate'
 import styles from './BillCard.module.css'
+import { formatBillNumber } from '../lib/pageMeta'
 
 const TAG_COLORS = {
   Education:    'blue',
@@ -147,7 +148,7 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
             <span className={styles.recommendReason}>{bill.recommendReason}</span>
           )}
           <span className={styles.billNum}>
-            {bill.type} {bill.number}{bill.isStateBill ? ` · ${bill.state}` : ` · ${bill.congress}th Congress`}
+            {formatBillNumber(bill.type, bill.number)}{bill.isStateBill ? ` · ${bill.state}` : ` · ${bill.congress}th Congress`}
           </span>
         </div>
         <span className={`${styles.chamber} ${bill.originChamber === 'House' ? styles.chamberHouse : bill.originChamber === 'Senate' ? styles.chamberSenate : ''}`}>

@@ -76,14 +76,14 @@ const PAGE_TITLES = {
 
 function NotFound() {
   return (
-    <div style={{
+    <main style={{
       display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
       minHeight: 'calc(100vh - 64px)', background: 'var(--cream)', textAlign: 'center', padding: '2rem',
     }}>
       <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '2rem', color: 'var(--navy)', marginBottom: '0.5rem' }}>Page not found</h1>
       <p style={{ color: 'var(--text-secondary)', marginBottom: '1.5rem' }}>The page you're looking for doesn't exist.</p>
-      <Link to="/" style={{ color: 'var(--amber)', fontWeight: 600, textDecoration: 'underline' }}>Go home</Link>
-    </div>
+      <Link to="/" style={{ color: 'var(--navy)', fontWeight: 600, textDecoration: 'underline' }}>Go home</Link>
+    </main>
   )
 }
 
@@ -91,9 +91,19 @@ export default function App() {
   const { user, loading } = useAuth()
   const { pathname } = useLocation()
   const navigate = useNavigate()
-  const [showOnboarding, setShowOnboarding] = useState(
-    () => { try { return !localStorage.getItem('ck_onboarded_v2') } catch { return false } }
-  )
+  // The intro carousel is for the native app's first launch only. On the web
+  // it covered the homepage on a first visit (full screen on phones) with
+  // different messaging from the hero right behind it (QA); the hero
+  // introduces the site on its own.
+  const [showOnboarding, setShowOnboarding] = useState(false)
+  useEffect(() => {
+    let seen = true
+    try { seen = !!localStorage.getItem('ck_onboarded_v2') } catch { /* storage blocked */ }
+    if (seen) return
+    let cancelled = false
+    isNativePlatform().then(native => { if (native && !cancelled) setShowOnboarding(true) }).catch(() => {})
+    return () => { cancelled = true }
+  }, [])
 
   // Inject navigate into push notification handler so it uses SPA routing
   useEffect(() => { setPushNavigate(navigate) }, [navigate])
@@ -357,7 +367,9 @@ export default function App() {
       )}
       <OfflineScreen />
       <Nav />
-      <main id="main-content">
+      {/* Each page renders its own <main>; this wrapper is only the skip
+          link's target. It was a second <main> nested around every page's. */}
+      <div id="main-content" tabIndex={-1}>
       <ErrorBoundary resetKey={pathname}>
       <Suspense fallback={<PageLoader />}>
         <Routes>
@@ -391,7 +403,7 @@ export default function App() {
         </Routes>
       </Suspense>
       </ErrorBoundary>
-      </main>
+      </div>
     </>
   )
 }
