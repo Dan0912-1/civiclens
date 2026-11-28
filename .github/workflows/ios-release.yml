@@ -1,0 +1,216 @@
+name: iOS Release
+
+# Manually triggered. Builds the Capacitor iOS app on a macOS runner, signs it
+# with App Store Connect API-key-based automatic signing, and uploads it to
+# TestFlight (default) or also submits it for App Store review.
+#
+# Nothing in this workflow commits or pushes. The version bump is applied on the
+# runner only; a version-bump.patch artifact is attached so you can commit it.
+on:
+  workflow_dispatch:
+    inputs:
+      marketing_version:
+        description: 'Marketing version, e.g. 1.2.0 (CFBundleShortVersionString)'
+        required: true
+        type: string
+      build_number:
+        description: 'Build number (CFBundleVersion), e.g. 4. Use "auto" for latest TestFlight build + 1.'
+        required: true
+        default: 'auto'
+        type: string
+      destination:
+        description: 'testflight = upload only. app_store = upload AND submit for App Store review.'
+        required: true
+        default: testflight
+        type: choice
+        options:
+          - testflight
+          - app_store
+      whats_new:
+        description: 'What''s New / What to Test text (required when destination = app_store)'
+        required: false
+        default: ''
+        type: string
+
+# Default-deny. Nothing here writes to the repo.
+permissions:
+  contents: read
+
+# Never let two releases run at once, and never cancel one mid-upload.
+concurrency:
+  group: ios-release
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '22' # matches .github/workflows/ci.yml
+  # Apple requires Xcode 26+ (iOS 26 SDK) for uploads since 2026-04-28.
+  # 26.5 is installed on the macos-26 runner image; change here to bump.
+  XCODE_VERSION: '26.5'
+  RUBY_VERSION: '3.4'
+
+jobs:
+  release:
+    name: Build and upload iOS app
+    # macos-latest currently resolves to macos-26 (arm64). Pinned explicitly so
+    # the Xcode version above can't silently disappear when "latest" moves.
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Inputs go through env vars, never interpolated into scripts.
+      MARKETING_VERSION: ${{ inputs.marketing_version }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+      DESTINATION: ${{ inputs.destination }}
+      WHATS_NEW: ${{ inputs.whats_new }}
+      # App Store Connect API key (used by fastlane and by xcodebuild signing).
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+      FASTLANE_SKIP_UPDATE_CHECK: '1'
+      FASTLANE_HIDE_CHANGELOG: '1'
+      CI: 'true'
+    steps:
+      - name: Validate inputs and required secrets
+        run: |
+          set -euo pipefail
+          if ! [[ "$MARKETING_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::marketing_version must look like 1.2.0 (got '$MARKETING_VERSION')"; exit 1
+          fi
+          if ! [[ "$BUILD_NUMBER" =~ ^([0-9]+|auto)$ ]]; then
+            echo "::error::build_number must be a whole number or 'auto' (got '$BUILD_NUMBER')"; exit 1
+          fi
+          if [ "$DESTINATION" = "app_store" ] && [ -z "${WHATS_NEW// /}" ]; then
+            echo "::error::whats_new is required when destination = app_store (Apple requires release notes)."; exit 1
+          fi
+          missing=0
+          for name in APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_API_KEY \
+                      VITE_API_BASE_URL VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Required secret $name is not set (see RELEASE_SETUP.md)."; missing=1
+            fi
+          done
+          exit $missing
+        env:
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: ${{ env.XCODE_VERSION }}
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          node --version
+
+      - name: Set up Ruby and fastlane
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ env.RUBY_VERSION }}
+          bundler-cache: true
+          working-directory: ios/App
+
+      # postinstall runs scripts/patch-apple-signin.sh (BSD sed, fine on macOS).
+      - name: Install npm dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Resolve build number
+        id: build
+        working-directory: ios/App
+        run: |
+          set -euo pipefail
+          if [ "$BUILD_NUMBER" = "auto" ]; then
+            bundle exec fastlane ios next_build_number
+            BUILD_NUMBER="$(cat "$RUNNER_TEMP/next_build_number.txt")"
+          fi
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "Using build number $BUILD_NUMBER"
+
+      - name: Apply version numbers
+        run: |
+          set -euo pipefail
+          PBX=ios/App/App.xcodeproj/project.pbxproj
+          # In-place edit, BSD-perl safe. Only the two target configs (Debug/Release)
+          # carry these keys, so we expect exactly 2 of each.
+          perl -pi -e 's/MARKETING_VERSION = [^;]+;/MARKETING_VERSION = $ENV{MARKETING_VERSION};/' "$PBX"
+          perl -pi -e 's/CURRENT_PROJECT_VERSION = [^;]+;/CURRENT_PROJECT_VERSION = $ENV{BUILD_NUMBER};/' "$PBX"
+          [ "$(grep -c "MARKETING_VERSION = $MARKETING_VERSION;" "$PBX")" = "2" ] || { echo "::error::MARKETING_VERSION edit did not apply to 2 configs"; exit 1; }
+          [ "$(grep -c "CURRENT_PROJECT_VERSION = $BUILD_NUMBER;" "$PBX")" = "2" ] || { echo "::error::CURRENT_PROJECT_VERSION edit did not apply to 2 configs"; exit 1; }
+          # Keep package.json in sync: vite.config.js bakes it into the web bundle
+          # as __APP_VERSION__. No git tag, no commit.
+          npm version "$MARKETING_VERSION" --no-git-tag-version --allow-same-version
+          mkdir -p ios/App/build
+          git diff -- package.json package-lock.json "$PBX" > ios/App/build/version-bump.patch || true
+
+      # Production web build copied into the iOS project (dist -> ios/App/App/public).
+      - name: Build web app and sync Capacitor
+        run: npm run cap:sync
+        env:
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
+          VITE_POSTHOG_KEY: ${{ secrets.VITE_POSTHOG_KEY }}
+          VITE_POSTHOG_HOST: ${{ secrets.VITE_POSTHOG_HOST }}
+          VITE_GA_MEASUREMENT_ID: ${{ secrets.VITE_GA_MEASUREMENT_ID }}
+
+      - name: Check native project (schemes, bundled web assets)
+        run: |
+          set -euo pipefail
+          ls ios/App/App/public | head
+          xcodebuild -list -project ios/App/App.xcodeproj
+
+      - name: Build, sign and upload
+        working-directory: ios/App
+        run: bundle exec fastlane ios release
+
+      - name: Job summary
+        if: success()
+        run: |
+          {
+            echo "### iOS release uploaded"
+            echo "- Version: \`$MARKETING_VERSION\` (build \`$BUILD_NUMBER\`)"
+            echo "- Destination: \`$DESTINATION\`"
+            if [ "$DESTINATION" = "app_store" ]; then
+              echo "- Submitted for App Store review (manual release after approval)."
+            else
+              echo "- In TestFlight once Apple finishes processing (usually 5-30 min)."
+            fi
+            echo "- To keep the repo in sync, apply the \`version-bump.patch\` artifact and commit it."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload IPA
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: capitolkey-ipa-${{ inputs.marketing_version }}-${{ env.BUILD_NUMBER }}
+          path: ios/App/build/*.ipa
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: capitolkey-ios-logs-${{ github.run_id }}
+          path: |
+            ios/App/build/logs/**
+            ios/App/build/version-bump.patch
+            ~/Library/Logs/gym/**
+            ~/Library/Logs/fastlane/**
+          if-no-files-found: ignore
+          retention-days: 14
