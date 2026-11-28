@@ -512,3 +512,52 @@ export function pickBillContent(text, { maxWords = 4000, userInterests = [], pre
     strategy: 'smart_truncate',
   }
 }
+
+// ─── Whole-text substitutes and stale CRS summaries ──────────────────────────
+//
+// A chamber can pass a bill "with an amendment" that strikes everything after
+// the enacting clause and inserts a different bill. HR 2347 (119th) went from
+// a tax exclusion for damages awards to the 71,000-word "Bipartisan American
+// Affordability and Jobs Act of 2026" that way. We store the new text and
+// title, but the CRS summary we hold still describes the old bill, and the
+// prompts call CRS authoritative, so every answer described the wrong bill.
+//
+// Narrow on purpose. Checked against every federal bill with both a CRS
+// summary and text (2026-11-28): matching the short title alone flagged 51,
+// nearly all formatting noise ("E- Cigarette"), renamed-but-same bills, or
+// House rules resolutions that embed another bill. This rule flags HR 2347
+// and nothing else in the database.
+
+const SUBSTITUTE_RE = /strike\s+(?:out\s+)?all\s+after\s+the\s+enacting\s+clause/i
+const SHORT_TITLE_RE = /may\s+be\s+cited\s+as\s+the\s*(?:``|["“'])+\s*([^`'"”]{3,160})/i
+const BILL_TYPES = new Set(['hr', 's', 'hjres', 'sjres'])
+const TITLE_STOPWORDS = new Set(['the', 'and', 'for', 'act', 'of', 'to', 'in', 'on', 'a', 'an', 'or', 'with', 'by', 'from'])
+
+function titleWords(title) {
+  return [...new Set(String(title || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w.length >= 3 && !TITLE_STOPWORDS.has(w) && !/^\d+$/.test(w)))]
+}
+
+// True when this version of a bill replaces its earlier text in full.
+// Resolutions are excluded: House rules quote "strike all after the enacting
+// clause" about the bill they make in order, not about themselves.
+export function textIsWholeSubstitute(text, billType) {
+  if (!text || !BILL_TYPES.has(String(billType || '').toLowerCase())) return false
+  return SUBSTITUTE_RE.test(text.slice(0, 3000))
+}
+
+// True when the CRS summary describes a different bill than the substitute
+// text: the new short title shares under a third of its words with it.
+export function crsSummaryIsStale({ crsSummary, text, billType }) {
+  if (!crsSummary || !textIsWholeSubstitute(text, billType)) return false
+  const m = text.slice(0, 20000).match(SHORT_TITLE_RE)
+  if (!m) return false
+  const words = titleWords(m[1])
+  if (words.length < 2) return false
+  const summary = ` ${String(crsSummary).toLowerCase().replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/g, ' ').replace(/[^a-z0-9]+/g, ' ')} `
+  const found = words.filter(w => summary.includes(` ${w} `)).length
+  return found / words.length < 1 / 3
+}

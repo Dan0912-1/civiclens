@@ -20,7 +20,7 @@
   --white:      #FFFFFF;
   --text-primary:   #0A1929;
   --text-secondary: #3A4654;
-  --text-muted:     #6B7583;
+  --text-muted:     #5F6A78;  /* 4.9:1 on cream, 5.5:1 on white (WCAG AA); was #6B7583, 4.2:1 on cream */
   --border:     #D8D4CA;  /* Hairline */
   --border-light: #E5E1D6;
 

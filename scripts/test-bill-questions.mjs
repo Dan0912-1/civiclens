@@ -28,7 +28,10 @@ import {
   tradeoffsCorrection,
   QUESTION_MAX_CHARS,
   isVagueFollowUp,
+  OPINION_FALLBACK,
+  sanitizeShownQuotes,
 } from '../api/billQuestions.js'
+import { crsSummaryIsStale, textIsWholeSubstitute } from '../api/billExcerpt.js'
 import { stateNamedIn, civicsLinkFor, STATE_LEGISLATURE_SITES, FEDERAL_LAWMAKING_URL } from '../api/stateLegislatures.js'
 
 // ─── Question pre-screen ─────────────────────────────────────────────────────
@@ -416,14 +419,106 @@ assert.deepEqual(dense.answer.split('\n\n'), [
 // Short answers and ones that already have breaks are left alone.
 assert.equal(shapeModelAnswer({ answer: 'One sentence. Two sentences. Three sentences.' }, '').answer, 'One sentence. Two sentences. Three sentences.')
 
-// Vague follow-ups ask which part; a named part gets answered directly.
+// Only an unnamed *part* may get "which part?" back. "Explain that more
+// simply" means the whole last answer (round-2 testing: asking there was
+// tiresome); a named part gets answered directly.
 const prior = [{ q: 'What does it do?', a: 'Two things. First this. Then that.' }]
-for (const q of ['what does that mean', 'explain this', 'can you explain that more simply?', 'huh, what does it mean?'])
+for (const q of ['explain that part', 'what does this part mean?', 'can you explain that bit more simply?', 'which part?'])
   assert.ok(isVagueFollowUp(q, prior), q)
-for (const q of ['explain that last part more simply', 'what does the first part mean', 'what does that mean for hospitals?', 'When does it take effect?'])
+for (const q of ['what does that mean', 'explain that more simply', 'Explain that more simply', 'explain that last part more simply', 'what does the first part mean', 'what does that mean for hospitals?', 'When does it take effect?'])
   assert.ok(!isVagueFollowUp(q, prior), q)
-assert.ok(!isVagueFollowUp('what does that mean', []))
+assert.ok(!isVagueFollowUp('explain that part', []))
 assert.ok(isSimplifyRequest('what does that mean?'))
-assert.match(buildQuestionUserPrompt({ billLines: '-', question: 'what does that mean', history: prior, vagueFollowUp: true }), /set "kind" to "clarify"/)
+assert.match(buildQuestionUserPrompt({ billLines: '-', question: 'explain that part', history: prior, vagueFollowUp: true }), /set "kind" to "clarify"/)
+
+// ─── Round 2 (2026-11-28) ────────────────────────────────────────────────────
+
+// A neutral refusal repeats the question; that is not a verdict.
+for (const text of [
+  "CapitolKey doesn't say whether the bill is good or bad. That's your call.",
+  'It is not for me to judge if this policy is fair.',
+  'Nobody can predict whether it is likely to pass.',
+  'CapitolKey does not decide whether or not the bill is harmful.',
+]) assert.equal(findNeutralityViolation(text, ''), null, text)
+for (const [text, rule] of [
+  ['Whether you agree or not, this bill is harmful.', 'evaluates_bill'],
+  ['The bill is good. Whether it passes is up to Congress.', 'evaluates_bill'],
+  ['It is likely to pass, whether or not you support it.', 'predicts_outcome'],
+]) assert.equal(findNeutralityViolation(text, '')?.id, rule, text)
+// The deliberate reply to "good or bad?" passes its own screen.
+assert.equal(OPINION_FALLBACK.kind, 'opinion')
+assert.equal(findNeutralityViolation(OPINION_FALLBACK.answer, ''), null)
+for (const f of OPINION_FALLBACK.followUps) assert.equal(classifyQuestion(f), 'ok', f)
+
+// Semicolon chains and inline (1) (2) (3) lists become real lists.
+assert.equal(
+  shapeModelAnswer({ answer: 'The bill makes three changes: it stops forced prison work; it lets workers sue directly; and it requires yearly reports.' }, '').answer,
+  'The bill makes three changes:\n- It stops forced prison work\n- It lets workers sue directly\n- It requires yearly reports',
+)
+assert.equal(
+  shapeModelAnswer({ answer: 'The bill (1) bars forced prison work, (2) lets workers sue directly in court, and (3) requires yearly reports.' }, '').answer,
+  'The bill:\n- Bars forced prison work\n- Lets workers sue directly in court\n- Requires yearly reports',
+)
+assert.equal(
+  shapeModelAnswer({ answer: 'It covers three groups: people in federal prisons; people in state prisons; and people in private facilities. It starts in 2027.' }, '').answer,
+  'It covers three groups:\n- People in federal prisons\n- People in state prisons\n- People in private facilities\n\nIt starts in 2027.',
+)
+// Two clauses stay a sentence.
+assert.equal(shapeModelAnswer({ answer: 'CapitolKey does not take a position; the bill bans phones while driving.' }, '').answer,
+  'CapitolKey does not take a position; the bill bans phones while driving.')
+
+// Quotes: every quote shown in the conversation counts, near-duplicates too.
+assert.deepEqual(sanitizeShownQuotes(['a quote', '', 5, 'x'.repeat(900)]).map(q => q.length), [7, 600])
+const usedOnce = 'Not later than 1 year after enactment, each agency shall submit a compliance report'
+const reCut = shapeModelAnswer({
+  answer: 'Each agency must send a compliance report within a year of enactment.',
+  quote: 'each agency shall submit a compliance report to the Attorney General',
+}, 'Not later than 1 year after enactment, each agency shall submit a compliance report to the Attorney General.', { question: 'reports?', usedQuotes: [usedOnce] })
+assert.equal(reCut.quote, null)
+assert.match(buildQuestionUserPrompt({ billLines: '-', question: 'q', history: [], shownQuotes: ['An earlier quote'] }), /QUOTES ALREADY SHOWN[\s\S]*An earlier quote/)
+
+// HR 2347: the Senate swapped in a different bill, so the CRS summary of the
+// House version must not be treated as authoritative.
+const eas = "[Congressional Bills 119th Congress] [H.R. 2347 Engrossed Amendment Senate (EAS)] In the Senate of the United States, November 19, 2026. Resolved, That the bill from the House of Representatives (H.R. 2347) entitled ``An Act to amend the Internal Revenue Code of 1986 to exclude from gross income any damages, other than punitive damages, received on account of any sexual acts or sexual contact.'', do pass with the following AMENDMENT: Strike all after the enacting clause and insert the following: SECTION 1. SHORT TITLE; TABLE OF CONTENTS. (a) Short Title.--This Act may be cited as the ``Bipartisan American Affordability and Jobs Act of 2026''."
+const oldCrs = 'Survivor Justice Tax Prevention Act This bill excludes from gross income certain damages received by an individual due to any sexual act or sexual contact.'
+assert.ok(textIsWholeSubstitute(eas, 'hr'))
+assert.ok(crsSummaryIsStale({ crsSummary: oldCrs, text: eas, billType: 'hr' }))
+// Same subject, new text: the summary still applies.
+const sameSubject = eas.replace('Bipartisan American Affordability and Jobs Act of 2026', 'Survivor Justice Tax Prevention Act of 2026')
+assert.ok(!crsSummaryIsStale({ crsSummary: oldCrs, text: sameSubject, billType: 'hr' }))
+// Rules resolutions quote "strike all" about the bill they make in order.
+assert.ok(!textIsWholeSubstitute(eas, 'hres'))
+assert.ok(!crsSummaryIsStale({ crsSummary: oldCrs, text: eas, billType: 'hres' }))
+// No substitute, no question.
+assert.ok(!crsSummaryIsStale({ crsSummary: oldCrs, text: 'SECTION 1. SHORT TITLE. This Act may be cited as the ``Something Else Act\'\'.', billType: 'hr' }))
+assert.ok(!crsSummaryIsStale({ crsSummary: null, text: eas, billType: 'hr' }))
+
+// Comma series of verb phrases become lists; ordinary series don't.
+assert.equal(
+  shapeModelAnswer({ answer: 'The bill prohibits forced prison work, removes the grievance requirement before lawsuits, bars retaliation for refusing work, and extends civil-rights protections, including the ADA and the Rehabilitation Act, to incarcerated workers.' }, '').answer,
+  'The bill:\n- Prohibits forced prison work\n- Removes the grievance requirement before lawsuits\n- Bars retaliation for refusing work\n- Extends civil-rights protections, including the ADA and the Rehabilitation Act, to incarcerated workers',
+)
+assert.equal(
+  shapeModelAnswer({ answer: 'If it passes, the bill would ban hand-held phones while driving, raise fines for repeat offenses, and add violations to driving records.' }, '').answer,
+  'If it passes, the bill would:\n- Ban hand-held phones while driving\n- Raise fines for repeat offenses\n- Add violations to driving records',
+)
+for (const plain of [
+  'The bill covers anyone working inside a jail, prison, or detention center.',
+  'It applies to federal, state, and local agencies, including contractors.',
+  'CapitolKey does not take sides, but the bill bans phones, limits fines, and requires reports.',
+]) assert.equal(shapeModelAnswer({ answer: plain }, '').answer, plain, plain)
+
+// Dates and noun series don't get broken up.
+const dated = shapeModelAnswer({ answer: 'The bill creates a shared permitting portal for federal agencies. Agencies must adopt common data standards within 90 days of enactment. The full portal has to be running by Dec. 1, 2028. It also authorizes $5 million a year for the work.' }, '').answer
+assert.ok(!/Dec\.\n/.test(dated) && dated.includes('Dec. 1, 2028'), dated)
+for (const nouns of [
+  'The bill funds grants, studies, and reports.',
+  'The bill funds grants, pilot programs, studies, and reports for rural hospitals.',
+]) assert.equal(shapeModelAnswer({ answer: nouns }, '').answer, nouns, nouns)
+
+// Opinion replies always say they aren't giving one.
+assert.match(shapeModelAnswer({ kind: 'opinion', answer: 'Here are some potential benefits and costs:' }, '').answer, /^CapitolKey doesn't take sides/)
+assert.equal(shapeModelAnswer({ kind: 'opinion', answer: 'CapitolKey does not take a position. Here are the benefits and costs:' }, '').answer, 'CapitolKey does not take a position. Here are the benefits and costs:')
+assert.doesNotMatch(shapeModelAnswer({ kind: 'answer', answer: 'Here are the benefits and costs of it all:' }, '').answer, /take sides/)
 
 console.log('✓ bill question guardrail tests passed')

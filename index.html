@@ -38,8 +38,14 @@
          No 'unsafe-inline' is needed because the loader lives in bundled JS.
          PostHog product analytics (src/lib/posthog.js) sends directly to
          us.i.posthog.com, so *.posthog.com / *.i.posthog.com are allowed in
-         script-src (remote config + recorder assets) and connect-src (events). -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.googletagmanager.com https://*.posthog.com https://*.i.posthog.com; connect-src 'self' https://*.supabase.co https://*.capitolkey.org https://*.railway.app https://*.sentry.io https://*.vercel.app https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://*.posthog.com https://*.i.posthog.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; frame-src 'none'; base-uri 'self'; form-action 'self';" />
+         script-src (remote config + recorder assets) and connect-src (events).
+         Cloudflare Web Analytics is switched on for the capitolkey.org zone, so
+         Cloudflare injects a beacon from static.cloudflareinsights.com into
+         page loads (only browser navigations: compressed, Accept: text/html,
+         which is why a plain curl doesn't show it). It reports to
+         cloudflareinsights.com. Both are allowed; without them every fresh
+         page load logged a CSP violation and Cloudflare got no data. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.googletagmanager.com https://*.posthog.com https://*.i.posthog.com https://static.cloudflareinsights.com; connect-src 'self' https://*.supabase.co https://*.capitolkey.org https://*.railway.app https://*.sentry.io https://*.vercel.app https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://*.posthog.com https://*.i.posthog.com https://cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; frame-src 'none'; base-uri 'self'; form-action 'self';" />
 
     <!-- Warm DNS+TCP+TLS to the two origins every session hits first: the
          bill feed API and Supabase auth. Saves ~100-300ms on the first data

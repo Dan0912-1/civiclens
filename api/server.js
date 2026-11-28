@@ -21,7 +21,7 @@ import { billUpdateEmail } from './emailTemplates.js'
 import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts } from './billSync.js'
 import { runRanker } from './billRanker.js'
 import { legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, LEGISCAN_MIN_INTERVAL_MS } from './legiscanClient.js'
-import { pickBillContent, extractStructuredExcerpt } from './billExcerpt.js'
+import { pickBillContent, extractStructuredExcerpt, crsSummaryIsStale } from './billExcerpt.js'
 import { loadPDFParse } from './pdfLoader.js'
 import { verifyAccessToken } from './authVerify.js'
 import { registerSitemapRoutes } from './sitemap.js'
@@ -32,6 +32,8 @@ import {
   BILL_QA_SYSTEM_PROMPT,
   ELECTORAL_RESPONSE,
   NEUTRAL_FALLBACK,
+  OPINION_FALLBACK,
+  sanitizeShownQuotes,
   QUESTION_MIN_CHARS,
   QUESTION_MAX_CHARS,
   normalizeQuestion,
@@ -3625,7 +3627,7 @@ function questionProfileLines(profile) {
 }
 
 app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) => {
-  const { bill, question, history, profile, analysis } = req.body || {}
+  const { bill, question, history, profile, analysis, shownQuotes } = req.body || {}
   if (!bill || typeof bill !== 'object' || !bill.type || bill.number == null) {
     return res.status(400).json({ error: 'bill (with type and number) is required' })
   }
@@ -3652,10 +3654,12 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
   const safeHistory = sanitizeHistory(history)
   const usesProfile = !!profile && isPersonalQuestion(q)
   const bucket = billStatusBucket(bill)
-  const wantsTradeoffs = isTradeoffQuestion(q)
+  // "Is this bill good or bad?" is answered with the benefits and costs, the
+  // neutral facts someone needs to make that call themselves.
+  const wantsTradeoffs = isTradeoffQuestion(q) || questionClass === 'opinion'
   // A "simpler" answer must come back shorter than the one it rewrites.
   const simplifyLimit = isSimplifyRequest(q) ? simplifyWordLimit(safeHistory) : null
-  const usedQuotes = safeHistory.map(t => t.quote).filter(Boolean)
+  const usedQuotes = [...sanitizeShownQuotes(shownQuotes), ...safeHistory.map(t => t.quote).filter(Boolean)]
   const vagueFollowUp = isVagueFollowUp(q, safeHistory)
 
   try {
@@ -3693,6 +3697,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       billContent,
       analysis: sanitizeAnalysis(analysis),
       history: safeHistory,
+      shownQuotes: usedQuotes,
       question: q,
       questionClass,
       wantsTradeoffs,
@@ -3767,15 +3772,20 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
           continue
         }
         const words = wordCount(shaped.answer)
-        const softMiss = wantsTradeoffs && !shaped.tradeoffs && !['off_topic', 'clarify', 'civics'].includes(shaped.kind)
-          ? tradeoffsCorrection()
-          : simplifyLimit && shaped.kind !== 'clarify' && words > simplifyLimit
-            ? simplifyCorrection(words, simplifyLimit)
-            : null
+        // Asking "which part?" is only for an unnamed part ("explain that
+        // part"). Anywhere else it's a non-answer.
+        const softMiss = shaped.kind === 'clarify' && !vagueFollowUp
+          ? { why: 'asked which part without cause', fix: 'Your previous draft asked which part they meant, but the question is clear: answer it directly (simplify your whole last answer if that is what they asked). Do not set "kind" to "clarify".' }
+          : wantsTradeoffs && !shaped.tradeoffs && !['off_topic', 'clarify', 'civics'].includes(shaped.kind)
+            ? { why: 'no tradeoffs', fix: tradeoffsCorrection() }
+            : simplifyLimit && shaped.kind !== 'clarify' && words > simplifyLimit
+              ? { why: `simpler answer too long (${words}>${simplifyLimit} words)`, fix: simplifyCorrection(words, simplifyLimit) }
+              : null
         if (softMiss && attempt < 2) {
-          usable = shaped
-          correction = softMiss
-          console.log(`[ask] ${label}: ${wantsTradeoffs && !shaped.tradeoffs ? 'no tradeoffs' : `simpler answer too long (${words}>${simplifyLimit} words)`}, regenerating`)
+          // A needless "which part?" is not worth showing even as a last resort.
+          if (shaped.kind !== 'clarify' || vagueFollowUp) usable = shaped
+          correction = softMiss.fix
+          console.log(`[ask] ${label}: ${softMiss.why}, regenerating`)
           continue
         }
         console.log(`[ask] ${label} kind=${shaped.kind}${shaped.quote ? ' +quote' : ''}${shaped.tradeoffs ? ` +tradeoffs(${shaped.tradeoffs.benefits.length})` : ''}${correction ? ' (regenerated)' : ''} text=${blocks.textStrategy || 'none'} via ${llm.provider} (${llm.usage.input_tokens}→${llm.usage.output_tokens} tokens)`)
@@ -3784,7 +3794,10 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       // An answer that failed the neutrality screen is never shown.
       if (usable) return finish(usable)
       if (neutralityStrikes) {
-        return { ...NEUTRAL_FALLBACK, followUps: [...NEUTRAL_FALLBACK.followUps], link: null, sources, personalized: false }
+        // An opinion question gets a deliberate neutral reply, not "I couldn't
+        // answer that one", which testers read as a failure.
+        const fixed = questionClass === 'opinion' ? OPINION_FALLBACK : NEUTRAL_FALLBACK
+        return { ...fixed, followUps: [...fixed.followUps], link: null, sources, personalized: false }
       }
       console.error(`[ask] ${label}: failed after retries:`, lastError?.message)
       throw Object.assign(new Error('Could not answer right now'), { statusCode: 502 })
@@ -5185,6 +5198,24 @@ async function fetchBillPrecomputes(legiscanBillId, congress, type, number, juri
   }
 }
 
+// See crsSummaryIsStale in billExcerpt.js. Drops a CRS summary that
+// describes an earlier, fully replaced version of the bill, and flags the
+// result so the prompt can say the bill's subject changed. Only then: about a
+// hundred committee-reported bills also "strike all after the enacting
+// clause" while staying on the same subject, and telling the model those may
+// have been "about something else" would be wrong. Mutates and returns
+// `result`, before it's cached.
+function reconcileCrsWithText(result, type, label) {
+  if (!result?.text) return result
+  if (crsSummaryIsStale({ crsSummary: result.crsSummary, text: result.text, billType: type })) {
+    console.log(`[billtext] ${label}: CRS summary describes the text this version replaced; leaving it out`)
+    result.crsSummary = null
+    result.crsVersion = ''
+    result.textReplaced = true
+  }
+  return result
+}
+
 async function fetchBillContent(congress, type, number, legiscanBillId) {
   // Normalize cache key: always prefer legiscanId when available to prevent
   // the same bill being cached under two different keys
@@ -5222,6 +5253,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId) {
       sectionTopicScores: precomputes.sectionTopicScores,
       structuredExcerpt: precomputes.structuredExcerpt,
     }
+    reconcileCrsWithText(result, type, canonicalKey)
     setCache(canonicalKey, result)
     return result
   }
@@ -5237,6 +5269,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId) {
       sectionTopicScores: precomputes.sectionTopicScores,
       structuredExcerpt: precomputes.structuredExcerpt,
     }
+    reconcileCrsWithText(result, type, canonicalKey)
     setCache(canonicalKey, result)
     return result
   }
@@ -5308,7 +5341,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId) {
 function buildBillContent(billData, { userInterests = [], pickText = null } = {}) {
   let billContent = ''
   let sources = []
-  const blocks = { crs: false, structured: false, text: false, textStrategy: null }
+  const blocks = { crs: false, structured: false, text: false, textStrategy: null, replaced: !!billData.textReplaced }
 
   // Tier 1: CRS Summary (authoritative, federal only)
   if (billData.crsSummary) {
@@ -5393,6 +5426,13 @@ function buildBillContent(billData, { userInterests = [], pickText = null } = {}
 // summary is authoritative and avoids inviting hallucination when only
 // the outline is present.
 function buildContextNote(blocks) {
+  const note = baseContextNote(blocks)
+  return blocks.replaced
+    ? `${note} This version of the bill replaced its earlier text in full ("strike all after the enacting clause"), and the earlier text was about something else. Describe only the text below. If asked why the bill's title or subject changed, explain that the other chamber swapped in new text.`
+    : note
+}
+
+function baseContextNote(blocks) {
   if (blocks.crs) {
     return 'CONTEXT NOTE: The CRS summary below is authoritative for the bill\'s overall purpose and scope. Summarize the bill confidently from it. Use the STRUCTURED SUMMARY and bill-text excerpts for localized specifics that personalize the impact for this student.'
   }

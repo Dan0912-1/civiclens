@@ -76,6 +76,7 @@ export default function Privacy() {
             <li><strong>Firebase Cloud Messaging</strong>: push notifications on mobile (if enabled)</li>
             <li><strong>Resend</strong>: email notifications (if enabled)</li>
             <li><strong>PostHog</strong>: product analytics on the website (which features get used, where people drop off). Receives anonymous usage events and, for signed-in users, a random account identifier. It never receives your name, email, or onboarding profile, and session recording is disabled.</li>
+            <li><strong>Cloudflare</strong>: network security and caching for the website, plus Cloudflare Web Analytics, which counts page views without cookies and without identifying you</li>
           </ul>
           <p>
             These services may process limited data as necessary to provide their
