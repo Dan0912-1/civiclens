@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { getApiBase } from '../lib/api'
 import { billHref } from '../lib/billUrl'
@@ -91,7 +91,6 @@ function relativeTime(iso) {
 }
 
 export default function FeaturedBills() {
-  const navigate = useNavigate()
   const { user } = useAuth()
   const [bills, setBills] = useState([])
   const [rankedAt, setRankedAt] = useState(null)
@@ -120,16 +119,12 @@ export default function FeaturedBills() {
     return () => { cancelled = true }
   }, [])
 
-  function openBill(row) {
-    const b = row.bill_data || {}
-    if (!b.type || !b.number) return
-    // Don't pass a skip flag here. This used to send `skipPersonalization`
-    // so profile-less visitors got the profile CTA instead of a spinner, but
-    // the flag applied to everyone — students with a saved profile clicked a
-    // featured bill and were told to build the profile they already had.
-    // BillDetail makes that call itself, and it knows whether a profile exists.
-    navigate(billHref(b), { state: { bill: b } })
-  }
+  // Don't pass a skip flag in the link state. This used to send
+  // `skipPersonalization` so profile-less visitors got the profile CTA
+  // instead of a spinner, but the flag applied to everyone — students with a
+  // saved profile clicked a featured bill and were told to build the profile
+  // they already had. BillDetail makes that call itself, and it knows whether
+  // a profile exists.
 
   // Don't render the section at all if the backend has nothing to show
   if (!loading && !error && bills.length === 0) return null
@@ -167,19 +162,10 @@ export default function FeaturedBills() {
             const bill = row.bill_data || {}
             const score = row.civic_score ?? 7
             return (
-              <article
-                key={row.slot}
-                className={styles.billCard}
-                onClick={() => openBill(row)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    openBill(row)
-                  }
-                }}
-              >
+              // The title is the card's link; its ::after stretches over the
+              // whole card so the card stays clickable, while crawlers and
+              // "open in new tab" get a real href.
+              <article key={row.slot} className={styles.billCard}>
                 <div className={styles.billCardTop}>
                   <StatusBadge label={row.status_label} kind={row.status_kind} />
                   {row.topic_tag && <TopicPill topic={row.topic_tag} />}
@@ -187,7 +173,11 @@ export default function FeaturedBills() {
                 <div className={styles.billId}>
                   {bill.type?.toUpperCase()} {bill.number} · {bill.congress}th Congress
                 </div>
-                <h3 className={styles.billTitle}>{bill.title}</h3>
+                <h3 className={styles.billTitle}>
+                  {bill.type && bill.number ? (
+                    <Link className={styles.billLink} to={billHref(bill)} state={{ bill }}>{bill.title}</Link>
+                  ) : bill.title}
+                </h3>
                 <div className={styles.impactLine}>
                   <span className={styles.ifPasses}>Latest action</span>
                   <span className={styles.actionText}>
@@ -202,15 +192,9 @@ export default function FeaturedBills() {
                   <span className={styles.readMore}>Read →</span>
                 </div>
                 {!isPersonalized && (
-                  <button
-                    className={styles.profileHint}
-                    onClick={e => {
-                      e.stopPropagation()
-                      navigate('/profile')
-                    }}
-                  >
+                  <Link className={styles.profileHint} to="/profile">
                     Build a profile for your personal match →
-                  </button>
+                  </Link>
                 )}
               </article>
             )

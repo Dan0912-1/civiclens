@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import {
   saveProfile, getBookmarks, addBookmark, removeBookmark,
@@ -16,7 +16,7 @@ import { getMyClassrooms, getAssignments, getJoinedClassrooms, peekClassroom } f
 import usePullToRefresh from '../hooks/usePullToRefresh'
 import BillCard from '../components/BillCard.jsx'
 import { makeBillId, stripBillForPersonalize } from '../lib/billId'
-import { getSessionNote, isStateInSession } from '../lib/stateSessions'
+import { getSessionNote } from '../lib/stateSessions'
 import styles from './Results.module.css'
 
 const API_BASE = getApiBase()
@@ -208,13 +208,26 @@ export default function Results() {
   //
   // Uses a cancelled flag so a stale fetchBills() can't corrupt state after
   // a newer one starts (e.g. profile updated from Supabase mid-flight).
+  //
+  // Keyed on the fields the feed request actually sends. QA saw the feed
+  // personalize 3 bills and then swap in a different set: a profile object
+  // that changed identity without changing anything the feed uses (the cloud
+  // copy of a cached profile carries extra fields) fired a second request,
+  // which can rank differently, and replaced the first set mid-read.
+  const feedKey = profile ? JSON.stringify([
+    [...(profile.interests || [])].sort(),
+    getProfileAge(profile),
+    profile.state || '',
+    [...(profile.subInterests || [])].sort(),
+    profile.career || '',
+  ]) : null
   useEffect(() => {
-    if (!profile) return
+    if (!feedKey) return
     let cancelled = false
     fetchBills({ cancelled: () => cancelled })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile])
+  }, [feedKey])
 
   // Personalize a batch of bills in a single API call (all Claude calls run in parallel server-side).
   // Auto-retries any failed bills once to recover from transient errors before surfacing failure to the user.
@@ -455,10 +468,9 @@ export default function Results() {
     () => (profile?.state ? getSessionNote(profile.state) : null),
     [profile?.state]
   )
-  const userStateInSession = useMemo(
-    () => (profile?.state ? isStateInSession(profile.state) : true),
-    [profile?.state]
-  )
+  const stateBillCount = useMemo(() => bills.filter(b => b.isStateBill).length, [bills])
+  // The note replaces the list only when there's nothing to list.
+  const hideStateList = activeTab === 'state' && !!stateSessionNote && !loadingBills && stateBillCount === 0
 
   const allFilteredBills = useMemo(() => {
     // First filter by tab (federal vs state). Suppress state bills entirely
@@ -466,7 +478,9 @@ export default function Results() {
     let tabFiltered = bills.filter(b =>
       activeTab === 'federal' ? !b.isStateBill : b.isStateBill
     )
-    if (activeTab === 'state' && !userStateInSession) tabFiltered = []
+    // A state between sessions still has its most recent session's bills
+    // (QA: Connecticut's tab was empty though recent CT bills exist, some
+    // signed into law). They're shown under the session note.
     // Then filter by topic tag
     const filtered = activeFilter === 'All'
       ? tabFiltered
@@ -486,7 +500,7 @@ export default function Results() {
       const scoreB = relB != null ? (algB * 0.5) + ((relB / 10) * 0.5) : algB
       return scoreB - scoreA
     })
-  }, [activeTab, activeFilter, bills, analyses, userStateInSession])
+  }, [activeTab, activeFilter, bills, analyses])
 
   const filteredBills = useMemo(() =>
     allFilteredBills.slice(0, visibleCount)
@@ -544,9 +558,9 @@ export default function Results() {
           <p className={styles.subhead}>
             Real bills, explained for your life.
           </p>
-          <button className={styles.editBtn} onClick={() => navigate('/profile')}>
+          <Link className={styles.editBtn} to="/profile">
             ← Edit my profile
-          </button>
+          </Link>
         </div>
 
         {/* Classroom assignments */}
@@ -623,13 +637,15 @@ export default function Results() {
             <strong>{stateSessionNote.title}</strong>
             <p>{stateSessionNote.body}</p>
             <p className={styles.sessionNoticeHint}>
-              Switch to the Federal tab to see bills that are active right now.
+              {stateBillCount > 0
+                ? 'Below are bills from its most recent session, including any that became law.'
+                : 'Switch to the Federal tab to see bills that are active right now.'}
             </p>
           </div>
         )}
 
         {/* Filter bar */}
-        {!(activeTab === 'state' && stateSessionNote) && topicTags.length > 1 && (
+        {!hideStateList && topicTags.length > 1 && (
           <div className={styles.filterBar}>
             {topicTags.map(tag => (
               <button
@@ -644,7 +660,7 @@ export default function Results() {
         )}
 
         {/* Loading state */}
-        {loadingBills && !(activeTab === 'state' && stateSessionNote) && (
+        {loadingBills && !hideStateList && (
           <div className={styles.loadingGrid}>
             {[...Array(3)].map((_, i) => (
               <div key={i} className={styles.skeleton} style={{ animationDelay: `${i * 0.1}s` }} />
@@ -653,7 +669,7 @@ export default function Results() {
         )}
 
         {/* Error */}
-        {billError && !(activeTab === 'state' && stateSessionNote) && (
+        {billError && !hideStateList && (
           <div className={styles.error}>
             <p>{billError}</p>
             <button className={styles.retryBtn} onClick={fetchBills}>Try again</button>
@@ -670,7 +686,7 @@ export default function Results() {
         )}
 
         {/* Bill cards */}
-        {!loadingBills && !billError && !(activeTab === 'state' && stateSessionNote) && (
+        {!loadingBills && !billError && !hideStateList && (
           <>
             <div className={styles.meta}>
               Showing {filteredBills.length} of {allFilteredBills.length} bill{allFilteredBills.length !== 1 ? 's' : ''}
@@ -710,7 +726,7 @@ export default function Results() {
             1. Service degraded (external sources failed) → show retry
             2. Topic filter narrowed everything out → suggest reset to "All"
             3. Nothing in this tab at all → suggest the other tab           */}
-        {!loadingBills && !billError && filteredBills.length === 0 && !(activeTab === 'state' && stateSessionNote) && (
+        {!loadingBills && !billError && filteredBills.length === 0 && !hideStateList && (
           <div className={styles.empty}>
             {billsMeta?.degraded ? (
               <>

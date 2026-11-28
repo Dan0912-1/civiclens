@@ -961,12 +961,24 @@ function quoteCandidates(text) {
       .replace(/^(?:SEC(?:TION)?\.?\s*\d+[A-Z]?\.\s*)/, '')
       .replace(/^(?:[A-Z][\w'’,-]*\s+){0,6}[A-Za-z'’,-]+\.(?:--|—)\s*/, '')
       .replace(/(?:''|”)\s*;?\s*(?:and|or)?\.?$/, '')
+      // A section heading run in front of the text ("PUBLIC ANNOUNCEMENT
+      // REQUIREMENTS FOR DEPARTMENT OF ENERGY ACTIONS. The Secretary ...").
+      .replace(/^(?:[A-Z][A-Z0-9,'’&()/-]*\s+){1,}[A-Z0-9,'’&()/-]*[A-Z0-9)]\.(?:--|—)?\s+(?=[A-Z(`"“])/, '')
+      // A list item's joiner ("...a notice; and") is not part of the quote.
+      .replace(/\s*[;,]\s*(?:and|or)\s*$/i, '')
       .trim()
     const words = piece.split(' ')
     if (words.length < FALLBACK_QUOTE_MIN_WORDS || QUOTE_BOILERPLATE_RE.test(piece)) continue
     // Only an instruction, or a lead-in that ends before its substance.
     if (AMENDING_INSTRUCTION_RE.test(piece) || /(?:--|—|:)$/.test(piece)) continue
-    out.push(words.length > FALLBACK_QUOTE_MAX_WORDS ? words.slice(0, FALLBACK_QUOTE_MAX_WORDS).join(' ') : piece)
+    // A heading in capitals is a label, not evidence.
+    const letters = piece.replace(/[^A-Za-z]/g, '')
+    if (letters.length && piece.replace(/[^A-Z]/g, '').length / letters.length > 0.5) continue
+    const cut = words.length > FALLBACK_QUOTE_MAX_WORDS
+    const text = cut ? words.slice(0, FALLBACK_QUOTE_MAX_WORDS).join(' ') : piece
+    // A whole sentence reads as evidence; a clause cut off mid-list doesn't.
+    const complete = !cut && /^[A-Z"“(]/.test(text) && /[.!?]["”']?$/.test(text)
+    out.push({ text, complete })
   }
   return out
 }
@@ -975,14 +987,14 @@ export function bestSupportingQuote(answer, question, text, usedQuotes = []) {
   if (said.size < 2) return null
   const asked = contentStems(question)
   let best = null
-  for (const cand of quoteCandidates(text)) {
+  for (const { text: cand, complete } of quoteCandidates(text)) {
     if (usedQuotes.some(u => sameQuote(u, cand))) continue
     const stems = contentStems(cand)
     const fromAnswer = sharedStemCount(stems, said)
     if (fromAnswer < 3) continue
     // Between equal matches, a sentence that says what the bill does beats
     // one that only names things (citations, definitions lists).
-    const score = fromAnswer * 2 + sharedStemCount(stems, asked) + fromAnswer / stems.size + (SUBSTANTIVE_RE.test(cand) ? 1.5 : 0)
+    const score = fromAnswer * 2 + sharedStemCount(stems, asked) + fromAnswer / stems.size + (SUBSTANTIVE_RE.test(cand) ? 1.5 : 0) + (complete ? 2 : 0)
     if (!best || score > best.score) best = { cand, score }
   }
   if (!best) return null

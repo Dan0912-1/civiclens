@@ -156,11 +156,9 @@ export default function Home() {
   // Skip the questionnaire for returning users. Logged-in users have their
   // profile in Supabase — /results loads it on mount and only falls back to
   // /profile if none exists. Anonymous users' profile lives in sessionStorage.
-  function handleExploreBills() {
-    if (user) { navigate('/results'); return }
-    const hasProfile = !!sessionStorage.getItem('civicProfile')
-    navigate(hasProfile ? '/results' : '/profile')
-  }
+  // A real link, so it can be opened in a new tab or copied.
+  const exploreHref = hasExistingProfile ? '/results' : '/profile'
+  const searchHref = searchQuery.trim() ? `/search?q=${encodeURIComponent(searchQuery.trim())}` : '/search'
 
   // Warm the Results chunk AND prefetch the profile into sessionStorage so
   // that when the user clicks "See my bills" the target page has everything
@@ -208,11 +206,11 @@ export default function Home() {
         <div className={styles.heroText}>
           {/* Testers didn't find Ask CapitolKey from the homepage: the "how it
               works" step sits near the bottom. This is above the fold. */}
-          <button type="button" className={styles.newPill} onClick={() => navigate('/search?ask=1')}>
+          <Link className={styles.newPill} to="/search?ask=1">
             <span className={styles.newPillTag}>New</span>
             <span>Ask CapitolKey questions about any bill</span>
             <span aria-hidden="true">→</span>
-          </button>
+          </Link>
           <span className={styles.eyebrow}>Your Laws, Your Future</span>
           <h1 className={styles.headline}>
             What Laws Are<br />
@@ -225,21 +223,12 @@ export default function Home() {
             Nonpartisan. Built by a student.
           </p>
           <div className={styles.ctaRow}>
-            <button
-              className={styles.ctaPrimary}
-              onClick={handleExploreBills}
-            >
+            <Link className={styles.ctaPrimary} to={exploreHref}>
               {hasExistingProfile ? 'See my bills' : 'Get Started'}
-            </button>
-            <button
-              className={styles.ctaSecondary}
-              onClick={() => {
-                const q = searchQuery.trim()
-                navigate(q ? `/search?q=${encodeURIComponent(q)}` : '/search')
-              }}
-            >
+            </Link>
+            <Link className={styles.ctaSecondary} to={searchHref}>
               Search Bills
-            </button>
+            </Link>
           </div>
           {/* No interpunct separators between these: once the strip wraps
               (it does below ~1100px, and on every phone) a separator gets
@@ -277,13 +266,13 @@ export default function Home() {
         </form>
         <div className={styles.searchChips}>
           {SEARCH_CHIPS.map(chip => (
-            <button
+            <Link
               key={chip}
               className={styles.searchChip}
-              onClick={() => navigate(`/search?q=${encodeURIComponent(chip)}`)}
+              to={`/search?q=${encodeURIComponent(chip)}`}
             >
               {chip}
-            </button>
+            </Link>
           ))}
         </div>
       </section>
@@ -293,10 +282,10 @@ export default function Home() {
         <h2 className={styles.topicsHeading}>Explore by Topic</h2>
         <div className={styles.topicScroll}>
           {TOPICS.map(t => (
-            <button
+            <Link
               key={t.id}
               className={styles.topicCard}
-              onClick={() => navigate(`/search?q=${encodeURIComponent(t.label)}`)}
+              to={`/search?q=${encodeURIComponent(t.label)}`}
               style={{
                 '--topic-color': t.color,
                 '--topic-bg':    t.bg,
@@ -304,7 +293,7 @@ export default function Home() {
             >
               <span className={styles.topicEmoji}>{t.emoji}</span>
               <span className={styles.topicLabel}>{t.label}</span>
-            </button>
+            </Link>
           ))}
         </div>
       </section>
@@ -346,12 +335,9 @@ export default function Home() {
             ? 'Welcome back. Jump back into your feed — or update your answers in Settings.'
             : 'No account needed. Set your state and interests to get started.'}
         </p>
-        <button
-          className={styles.ctaPrimary}
-          onClick={handleExploreBills}
-        >
+        <Link className={styles.ctaPrimary} to={exploreHref}>
           {hasExistingProfile ? 'See my bills' : 'Get Started'}
-        </button>
+        </Link>
       </section>
 
       {/* Footer */}

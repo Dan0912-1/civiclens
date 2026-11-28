@@ -1,9 +1,9 @@
 import { useState, useRef, memo } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import SharePostModal from './SharePostModal'
 import { makeBillId } from '../lib/billId'
-import { billHref, isRepFinderUrl, trimDanglingConnector } from '../lib/billUrl'
+import { billHref, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from './RepsPanel'
 import { stageToDot, stageLabels } from '../lib/billStage'
 import { haptic } from '../lib/haptics'
@@ -72,7 +72,6 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
   const [repsOpen, setRepsOpen] = useState(false)
   const [swipeOffset, setSwipeOffset] = useState(0)
   const swipeStart = useRef(null)
-  const navigate = useNavigate()
   const location = useLocation()
   const { user } = useAuth()
   const billId = makeBillId(bill)
@@ -111,14 +110,12 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
     swipeStart.current = null
   }
 
-  // `hash: '#ask'` lands on Ask CapitolKey (BillQA scrolls to it on mount).
-  function openDetail(hash = '') {
-    // billHref → clean /states/... for state bills; /bill/...?legiscan_id= for
-    // federal (and sessionless state bills) so the detail page resolves as before.
-    navigate(`${billHref(bill)}${hash}`, {
-      state: { bill, analysis, returnTo: `${location.pathname}${location.search}` },
-    })
-  }
+  // Real links (crawlable, open in a new tab, copyable). billHref gives the
+  // clean /states/... URL for state bills and /bill/...?legiscan_id= for
+  // federal ones; the router state carries what's already loaded so an
+  // in-app click doesn't refetch it. `#ask` lands on Ask CapitolKey.
+  const detailHref = billHref(bill)
+  const detailState = { bill, analysis, returnTo: `${location.pathname}${location.search}` }
 
   return (
     <div
@@ -163,7 +160,7 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
           with their own label so we never mislabel a vetoed bill "Signed". */}
       {stageToDot(bill.statusStage) > 0 && (() => {
         const n = stageToDot(bill.statusStage)
-        const labels = stageLabels(bill.statusStage)
+        const labels = stageLabels(bill.statusStage, bill.originChamber || bill.type)
         return (
           <div className={styles.miniProgress} title={labels[n - 1]}>
             {[1,2,3,4,5].map(s => (
@@ -176,9 +173,9 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
 
       {/* Title — clickable to detail page */}
       <h3 className={styles.title}>
-        <button className={styles.titleLink} onClick={() => openDetail()}>
+        <Link className={styles.titleLink} to={detailHref} state={detailState}>
           {bill.title}
-        </button>
+        </Link>
       </h3>
 
       {/* Latest action. A future date is an effective date or a scheduled
@@ -266,8 +263,8 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
                     const parts = splitActionText(a.how)
                     const hasFinder = parts.some(p => p.href && isRepFinderUrl(p.href))
                     const shown = hasFinder
-                      ? trimDanglingConnector(parts.filter(p => !(p.href && isRepFinderUrl(p.href))))
-                      : parts
+                      ? dropLinks(parts, isRepFinderUrl)
+                      : dropLinks(parts, () => false)
                     return (
                     <div key={i} className={styles.actionItem}>
                       <div className={styles.actionTitle}>{a.action}</div>
@@ -301,14 +298,15 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
 
               {/* The footer row is already full on a phone, so the way into
                   Ask CapitolKey from the feed lives in the expanded view. */}
-              <button
-                type="button"
+              <Link
                 className={styles.askLink}
-                onClick={e => { e.stopPropagation(); openDetail('#ask') }}
+                to={`${detailHref}#ask`}
+                state={detailState}
+                onClick={e => e.stopPropagation()}
               >
                 <span className={styles.askLinkIcon} aria-hidden="true">?</span>
                 <span>Have a question about this bill? <strong>Ask CapitolKey →</strong></span>
-              </button>
+              </Link>
             </div>
           )}
 

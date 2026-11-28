@@ -88,6 +88,7 @@
 }
 
 .editBtn {
+  display: inline-block;
   font-size: 0.875rem;
   color: var(--text-muted);
   font-weight: 500;

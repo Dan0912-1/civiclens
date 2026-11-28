@@ -22,6 +22,7 @@
 // instead of an empty shell.
 
 import { SITE_URL } from './seoConfig.js'
+import { deriveStage } from './billStatus.js'
 import { classifyActionDate, describeLatestAction } from '../src/lib/actionDate.js'
 import {
   resolveStateBillRow, slugifySession, stateName, stateBillTypeLabel, sessionPhrase,
@@ -105,7 +106,8 @@ function renderBillHtml({ congress, type, number, bill }) {
   const pageTitle = `${titleText} | CapitolKey`
 
   const summary = (bill?.crs_summary || bill?.description || '').trim()
-  const stageLabel = STAGE_LABELS[bill?.status_stage] || ''
+  // Same stage as the app shows (api/billStatus.js), not the raw stored one.
+  const stageLabel = bill ? (STAGE_LABELS[deriveStage({ storedStage: bill.status_stage, lastAction: bill.latest_action, originChamber: type })] || '') : ''
   const metaDesc = summary
     ? clamp(summary, 155)
     : `${label}${ordinal ? `, ${ordinal},` : ''} explained in plain language: what it does, where it stands, and how it could affect you. Nonpartisan and free to read.`
@@ -214,7 +216,7 @@ function renderStateBillHtml({ state, session, type, number, row }) {
   const pageTitle = `${titleText} | CapitolKey`
 
   const summary = (row?.crs_summary || row?.description || '').trim()
-  const stageLabel = STAGE_LABELS[row?.status_stage] || ''
+  const stageLabel = row ? (STAGE_LABELS[deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.origin_chamber || type })] || '') : ''
   const metaDesc = summary
     ? clamp(summary, 155)
     : `${longLabel}${sessionTxt ? `, ${sessionTxt},` : ''} explained in plain language: what it does, where it stands, and how it could affect you. Nonpartisan and free to read.`

@@ -1,12 +1,11 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import AuthModal from './AuthModal.jsx'
 import logoSrc from '../assets/logo.png'
 import styles from './Nav.module.css'
 
 export default function Nav() {
-  const navigate = useNavigate()
   const { pathname } = useLocation()
   const { user, signOut } = useAuth()
   const [showAuth, setShowAuth] = useState(false)
@@ -41,10 +40,9 @@ export default function Nav() {
     }
   }, [menuOpen])
 
-  function handleNav(path) {
-    setMenuOpen(false)
-    navigate(path)
-  }
+  // Real links (crawlable, open in a new tab, copyable). Clicking one closes
+  // the menu; the pathname effect above also closes it after navigation.
+  const close = () => setMenuOpen(false)
 
   return (
     <nav className={styles.nav}>
@@ -68,26 +66,26 @@ export default function Nav() {
 
             {menuOpen && (
               <div className={styles.dropdown}>
-                <button className={styles.dropItem} onClick={() => handleNav('/')}>Home</button>
-                <button className={styles.dropItem} onClick={() => handleNav('/search')}>Search Bills</button>
-                <button className={styles.dropItem} onClick={() => handleNav('/search?ask=1')}>
+                <Link className={styles.dropItem} to="/" onClick={close}>Home</Link>
+                <Link className={styles.dropItem} to="/search" onClick={close}>Search Bills</Link>
+                <Link className={styles.dropItem} to="/search?ask=1" onClick={close}>
                   Ask About a Bill <span className={styles.newBadge}>New</span>
-                </button>
+                </Link>
                 {user && (
-                  <button className={styles.dropItem} onClick={() => handleNav('/bookmarks')}>Saved Bills</button>
+                  <Link className={styles.dropItem} to="/bookmarks" onClick={close}>Saved Bills</Link>
                 )}
-                <button className={styles.dropItem} onClick={() => handleNav('/profile')}>My Profile</button>
+                <Link className={styles.dropItem} to="/profile" onClick={close}>My Profile</Link>
                 {user && (
-                  <button className={styles.dropItem} onClick={() => handleNav('/settings')}>Settings</button>
+                  <Link className={styles.dropItem} to="/settings" onClick={close}>Settings</Link>
                 )}
                 <div className={styles.dropDivider} />
-                <button className={styles.dropItem} onClick={() => handleNav('/about')}>About</button>
-                <button className={styles.dropItem} onClick={() => handleNav('/classroom')}>Classrooms</button>
+                <Link className={styles.dropItem} to="/about" onClick={close}>About</Link>
+                <Link className={styles.dropItem} to="/classroom" onClick={close}>Classrooms</Link>
                 <div className={styles.dropDivider} />
-                <button className={styles.dropItem} onClick={() => handleNav('/contact')}>Contact Us</button>
+                <Link className={styles.dropItem} to="/contact" onClick={close}>Contact Us</Link>
                 <div className={styles.dropDivider} />
-                <button className={styles.dropItem} onClick={() => handleNav('/privacy')}>Privacy Policy</button>
-                <button className={styles.dropItem} onClick={() => handleNav('/terms')}>Terms of Service</button>
+                <Link className={styles.dropItem} to="/privacy" onClick={close}>Privacy Policy</Link>
+                <Link className={styles.dropItem} to="/terms" onClick={close}>Terms of Service</Link>
                 <div className={styles.dropDivider} />
                 {user ? (
                   <button
@@ -106,27 +104,28 @@ export default function Nav() {
           </div>
 
           {/* Logo */}
-          <button className={styles.logo} onClick={() => navigate('/')}>
+          <Link className={styles.logo} to="/">
             <img src={logoSrc} alt="CapitolKey home" className={styles.logoIcon} />
             <span className={styles.logoText}>CapitolKey</span>
-          </button>
+          </Link>
 
           {/* Auth — pushed to far right */}
           <div className={styles.auth}>
             {user ? (
               <>
-                <button
+                <Link
                   className={`${styles.link} ${pathname === '/bookmarks' ? styles.active : ''}`}
-                  onClick={() => navigate('/bookmarks')}
+                  to="/bookmarks"
+                  aria-current={pathname === '/bookmarks' ? 'page' : undefined}
                 >
                   Saved
-                </button>
+                </Link>
                 <div className={styles.userPill}>{initial}</div>
               </>
             ) : (
               <>
                 <button className={styles.signIn} onClick={() => setShowAuth(true)}>Sign in</button>
-                <button className={styles.cta} onClick={() => navigate('/profile')}>Get started</button>
+                <Link className={styles.cta} to="/profile">Get started</Link>
               </>
             )}
           </div>

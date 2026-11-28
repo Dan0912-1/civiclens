@@ -1,7 +1,15 @@
+import { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import styles from './About.module.css'
 
 export default function About() {
+  // /faq redirects to /about#faq; App scrolls to the top on every route change,
+  // so jump to the anchor after that.
+  useEffect(() => {
+    if (window.location.hash !== '#faq') return
+    const id = setTimeout(() => document.getElementById('faq')?.scrollIntoView({ block: 'start' }), 50)
+    return () => clearTimeout(id)
+  }, [])
   const navigate = useNavigate()
 
   return (
@@ -94,7 +102,7 @@ export default function About() {
           </p>
         </div>
 
-        <div className={styles.section}>
+        <div className={styles.section} id="faq">
           <h2>Frequently asked</h2>
           <div className={styles.faqList}>
 

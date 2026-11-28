@@ -84,6 +84,44 @@ export function trimDanglingConnector(parts) {
 }
 
 /**
+ * Remove the links `shouldDrop` picks out of an action's parts, along with the
+ * word that introduced each one, wherever it sits in the sentence.
+ *
+ * trimDanglingConnector only looked at the end of the text, so a finder link
+ * in the middle ("Email your U.S. representative at <url> to share your view
+ * on the bill.") left "...representative at  to share your view..." on HR
+ * 11147 and HR 2347. Also tidies an "at"/"via" the model left with nothing
+ * after it ("Email your representative at to share...").
+ */
+export function dropLinks(parts, shouldDrop) {
+  const out = []
+  for (const part of parts) {
+    if (part.href && shouldDrop(part.href)) {
+      const prev = out[out.length - 1]
+      if (prev && !prev.href) {
+        out[out.length - 1] = { ...prev, text: prev.text.replace(/\s*\b(?:at|via|through|using|on|here)\s*:?\s*$/i, '') }
+      }
+      if (part.trailing) out.push({ text: part.trailing, href: null, trailing: '' })
+      continue
+    }
+    // Merge neighbouring text so the tidy-up below sees whole phrases.
+    const prev = out[out.length - 1]
+    if (!part.href && prev && !prev.href) out[out.length - 1] = { ...prev, text: prev.text + part.text }
+    else out.push(part)
+  }
+  // A text part ends where a kept link starts, so only an "at" followed by
+  // a word or punctuation is dangling; the very end is trimDanglingConnector's.
+  const tidied = out.map(p => (p.href ? p : {
+    ...p,
+    text: p.text
+      .replace(/\s*\b(?:at|via|through|using)\s+(?=(?:to|so|if)\b|[.,;:!?])/gi, ' ')
+      .replace(/\s+([.,;:!?])/g, '$1')
+      .replace(/\s{2,}/g, ' '),
+  }))
+  return tidied.some(p => p.href) ? tidied : trimDanglingConnector(tidied)
+}
+
+/**
  * Is this one of the generic "go find your own lawmaker" pages?
  *
  * The sanitizer rewrites every contact URL in an AI-written civic action to one

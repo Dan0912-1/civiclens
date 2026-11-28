@@ -23,6 +23,7 @@ import {
   decidingChamber,
   isRepFinderUrl,
   trimDanglingConnector,
+  dropLinks,
   HOUSE_FINDER,
   SENATE_FINDER,
   STATE_LEGISLATOR_FINDER,
@@ -854,6 +855,29 @@ test('a lone punctuation fragment after the URL does not stop the trim', () => {
     { text: '.', href: null, trailing: '' },
   ]
   assert.equal(trimDanglingConnector(parts).map(p => p.text).join(''), 'Share your view.')
+})
+
+// QA, HR 11147 and HR 2347: "Email your U.S. representative at to share
+// your view on the bill." The finder link sat mid-sentence.
+test('dropping a mid-sentence finder link takes its "at" with it', () => {
+  const parts = splitActionText(`Email your U.S. representative at ${HOUSE_FINDER} to share your view on the bill.`)
+  assert.equal(dropLinks(parts, isRepFinderUrl).map(p => p.text).join(''), 'Email your U.S. representative to share your view on the bill.')
+})
+test('dropping a finder link at the end of a sentence', () => {
+  const parts = splitActionText(`Email your Connecticut representative via ${STATE_LEGISLATOR_FINDER}.`)
+  assert.equal(dropLinks(parts, isRepFinderUrl).map(p => p.text).join(''), 'Email your Connecticut representative.')
+})
+test('an "at" with nothing after it is tidied even with no link', () => {
+  const parts = splitActionText('Email your U.S. representative at to share your view on the bill.')
+  assert.equal(dropLinks(parts, () => false).map(p => p.text).join(''), 'Email your U.S. representative to share your view on the bill.')
+  const kept = splitActionText('Families earning at or below 200% qualify.')
+  assert.equal(dropLinks(kept, () => false).map(p => p.text).join(''), 'Families earning at or below 200% qualify.')
+})
+test('other links stay, with the text around them', () => {
+  const parts = splitActionText('Read the bill at https://www.congress.gov/bill/119th-congress/house-bill/1/text and share it.')
+  const out = dropLinks(parts, isRepFinderUrl)
+  assert.equal(out.filter(p => p.href).length, 1)
+  assert.equal(out.map(p => p.text).join(''), 'Read the bill at https://www.congress.gov/bill/119th-congress/house-bill/1/text and share it.')
 })
 
 // ── frontend / backend drift ──────────────────────────────────────────────
