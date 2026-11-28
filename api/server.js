@@ -3710,7 +3710,9 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
     const interests = usesProfile && Array.isArray(profile.interests) ? profile.interests : []
     const { billContent, sources, blocks } = buildBillContent(billData, {
       userInterests: interests,
-      pickText: text => selectSectionsForQuestion(text, q, { maxWords: BILL_TEXT_WORD_LIMIT, parts: questionParts }),
+      // Tradeoffs and "is it good or bad" are about the whole bill: on a long
+      // bill they get the overview, weighted by each part's share of the text.
+      pickText: text => selectSectionsForQuestion(text, q, { maxWords: BILL_TEXT_WORD_LIMIT, parts: questionParts, overview: wantsTradeoffs }),
     })
     // Excerpted text must not turn into "the bill doesn't say": the model
     // only knows the bill is silent if it saw all of it.
@@ -3719,7 +3721,8 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       contextNote += ' Parts of this long bill were left out to fit. If the text shown doesn\'t answer the question, say the parts of the bill you can see don\'t cover it and suggest reading the full text; don\'t claim the bill doesn\'t address it.'
     }
     if (blocks.textStrategy === 'question_overview') {
-      contextNote += ' Describe the bill by its main parts as the table of contents lays them out. Don\'t present one provision as what the whole bill is about.'
+      contextNote += ' Describe the bill by its main parts. Where each part\'s share of the text is listed, lead with the largest parts and give each part attention in proportion to its share; mention the small parts briefly, but don\'t drop them. Don\'t present one provision as what the whole bill is about.'
+      if (wantsTradeoffs) contextNote += ' Draw the benefits and costs from the largest parts first.'
     }
     if (substitute && !blocks.replaced) {
       contextNote += ' This version replaced the bill\'s earlier text in full ("strike all after the enacting clause"). Describe only the text below.'
@@ -3739,6 +3742,10 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
     // Exempt list for the neutrality screen: the bill's own words can be
     // quoted even when they are loaded.
     const source = `${trustedBill.title}\n${billContent}`
+    // What backs a claim that the bill exempts or excludes someone: the bill
+    // text itself when there is any, never a CRS or structured summary (a
+    // summary's wording can't vouch for a claim about the text).
+    const exemptionSource = blocks.text && blocks.textContent ? blocks.textContent : source
 
     const promptFor = correction => buildQuestionUserPrompt({
       profileLines: usesProfile ? questionProfileLines(profile) : '',
@@ -3827,7 +3834,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
         }
         // "The bill exempts federal facilities" has to be in the bill text.
         // One regenerate naming the sentence; after that it comes out.
-        const unsupported = unsupportedExemptionClaims(shaped.answer, source)
+        const unsupported = unsupportedExemptionClaims(shaped.answer, exemptionSource)
         if (unsupported.length) {
           if (!exemptionRetried && attempt < 2) {
             exemptionRetried = true

@@ -42,6 +42,7 @@ import {
   removeSentences,
   bestSupportingQuote,
   stripReplacedPreamble,
+  groupBillParts,
 } from '../api/billQuestions.js'
 import { crsSummaryIsStale, textIsWholeSubstitute } from '../api/billExcerpt.js'
 import { stateNamedIn, civicsLinkFor, STATE_LEGISLATURE_SITES, FEDERAL_LAWMAKING_URL } from '../api/stateLegislatures.js'
@@ -680,5 +681,88 @@ assert.match(deep.content, /SEC\. 20007\. DATA CENTER TOOLKIT\. The Secretary of
 const mixed = selectSectionsForQuestion(inserted, 'Walk me through this bill section by section, and what does it say about data centers', { maxWords: 4000, parts: ['Walk me through this bill section by section', 'what does it say about data centers'] })
 assert.equal(mixed.strategy, 'question_overview')
 assert.match(mixed.content, /TABLE OF CONTENTS[\s\S]*SECTIONS MATCHING THE REST OF THE QUESTION[\s\S]*DATA CENTER TOOLKIT\. The Secretary/)
+
+
+// ─── Round 4 (2026-11-28) ────────────────────────────────────────────────────
+
+// 1. A fallback quote is never just an amending instruction. HR 2347 showed
+// "Section 2 of the National Environmental Policy Act of 1969 (42 U.S.C.
+// 4321) is amended--"; the new law text it inserts is the evidence.
+const nepa = "SEC. 101. NEPA SCOPE. Section 2 of the National Environmental Policy Act of 1969 (42 U.S.C. 4321) is amended-- (1) by striking ``and'' at the end of the National Environmental Policy Act paragraph; and (2) by adding at the end the following: ``(c) Deadline.--Each Federal agency shall complete an environmental impact statement under the National Environmental Policy Act of 1969 not later than 2 years after the date on which the agency issues a notice of intent.''. SEC. 102. REVIEW. Section 102 of the National Environmental Policy Act of 1969 (42 U.S.C. 4332) is amended by striking ``major Federal'' and inserting ``significant Federal''."
+const nepaAnswer = 'The bill limits the scope of reviews under the National Environmental Policy Act and sets deadlines for environmental impact statements by federal agencies.'
+assert.equal(bestSupportingQuote(nepaAnswer, 'What does this bill do?', nepa), 'Each Federal agency shall complete an environmental impact statement under the National Environmental Policy Act of 1969 not later than 2 years after the date on which the agency issues a notice of intent.')
+const onlyInstructions = "Section 2 of the National Environmental Policy Act of 1969 (42 U.S.C. 4321) is amended--. Section 102 of the National Environmental Policy Act of 1969 (42 U.S.C. 4332) is amended by striking ``major'' and inserting ``significant''. Section 103 of the National Environmental Policy Act of 1969 is amended by adding at the end the following:"
+assert.equal(bestSupportingQuote(nepaAnswer, 'What does this bill do?', onlyInstructions), null)
+assert.equal(shapeModelAnswer({ kind: 'answer', answer: nepaAnswer }, onlyInstructions, { question: 'q', quoteSource: onlyInstructions }).quote, null)
+
+// 2. Long bills are described in proportion to their parts. Modeled on the
+// Senate's HR 2347: mostly permitting, small data-center, historic
+// preservation and tax divisions. The tax exclusion is a real provision of
+// that text and has to stay answerable.
+const hr2347Parts = [
+  ['A', 'EXPEDITING FEDERAL PERMITTING', [['I', 'NATIONAL ENVIRONMENTAL POLICY ACT', 10, 'Each agency shall limit the scope of an environmental review to the proposed action'], ['II', 'CLEAN WATER ACT', 8, 'A certification under section 401 shall be issued not later than 90 days after a request'], ['III', 'ENDANGERED SPECIES', 6, 'Formal consultation shall be completed not later than 135 days after it begins'], ['IV', 'ENERGY AND TRANSMISSION PERMITTING', 8, 'The Federal Energy Regulatory Commission shall act on an application for an interstate transmission line within 1 year']]],
+  ['B', 'DATA CENTER RATEPAYER PROTECTION', [['I', 'DATA CENTERS', 3, 'A State commission may require a large load customer such as a data center to pay the cost of new transmission']]],
+  ['C', 'HISTORIC PRESERVATION', [['I', 'NATIONAL HISTORIC PRESERVATION ACT', 3, 'Review under section 106 shall be limited to the area of potential effects']]],
+  ['D', 'TAX PROVISIONS', [['I', 'EXCLUSION OF CERTAIN DAMAGES', 1, 'Gross income shall not include any damages received on account of any sexual act or sexual contact']]],
+]
+const weightedToc = []
+const weightedBody = []
+let secNo = 0
+for (const [d, dName, titles] of hr2347Parts) {
+  weightedToc.push(`DIVISION ${d}--${dName}`)
+  weightedBody.push(`DIVISION ${d}--${dName}`)
+  for (const [t, tName, count, sentence] of titles) {
+    weightedToc.push(`TITLE ${t}--${tName}`)
+    weightedBody.push(`TITLE ${t}--${tName}`)
+    for (let k = 0; k < count; k++) {
+      secNo++
+      const num = `${d.charCodeAt(0) - 64}${t.length}${String(secNo).padStart(3, '0')}`
+      weightedToc.push(`Sec. ${num}. Provision ${secNo}.`)
+      weightedBody.push(`SEC. ${num}. PROVISION ${secNo}. ${sentence}. ${filler(1800)}`)
+    }
+  }
+}
+const weightedBill = stripReplacedPreamble(`${preamble} SECTION 1. SHORT TITLE; TABLE OF CONTENTS. (a) Short Title.--This Act may be cited as the \`\`Bipartisan American Affordability and Jobs Act of 2026''. (b) Table of Contents.--The table of contents for this Act is as follows: Sec. 1. Short title; table of contents. ${weightedToc.join(' ')} ${weightedBody.join(' ')}`)
+const weightedSections = weightedBill.split(/\s+(?=(?:SEC\.|SECTION)\s*\d{1,6}[A-Z]?\.\s+[A-Z])/)
+const groups = groupBillParts(weightedSections)
+assert.deepEqual(groups.map(g => [g.name, g.sections.length, Math.round(g.share * 100)]), [
+  ['DIVISION A--EXPEDITING FEDERAL PERMITTING', 32, 82],
+  ['DIVISION B--DATA CENTER RATEPAYER PROTECTION', 3, 8],
+  ['DIVISION C--HISTORIC PRESERVATION', 3, 8],
+  ['DIVISION D--TAX PROVISIONS', 1, 3],
+])
+// No divisions or titles in the body: no weighting (the older overview runs).
+assert.equal(groupBillParts(inserted.split(/\s+(?=(?:SEC\.|SECTION)\s*\d{1,6}[A-Z]?\.\s+[A-Z])/)), null)
+const openingsIn = (content, d) => ((content.split(`\n[DIVISION ${d}--`)[1] || '').split('\n\n[DIVISION')[0].match(/\[\.\.\.\]/g) || []).length
+for (const [q, opts] of [['What does this bill do?', {}], ['What are the tradeoffs?', { overview: true }], ['Is this bill good or bad?', { overview: true }]]) {
+  const pick = selectSectionsForQuestion(weightedBill, q, { maxWords: 4000, ...opts })
+  assert.equal(pick.strategy, 'question_overview', q)
+  assert.match(pick.content, /Bipartisan American Affordability and Jobs Act of 2026/, q)
+  assert.match(pick.content, /HOW THE BILL'S TEXT IS DIVIDED[^\n]*\n- DIVISION A--EXPEDITING FEDERAL PERMITTING: about 82% of the text \(32 sections\)\n- DIVISION B--DATA CENTER RATEPAYER PROTECTION: about 8%/, q)
+  // Room in proportion to share: permitting gets far more than data centers,
+  // and the one-section tax division still appears.
+  const words = d => ((pick.content.split(`\n[DIVISION ${d}--`)[1] || '').split('\n\n[DIVISION')[0]).split(/\s+/).length
+  assert.ok(words('A') > 4 * words('B'), `${q}: A ${words('A')} vs B ${words('B')}`)
+  assert.equal(openingsIn(pick.content, 'A'), 32, q)
+  assert.equal(openingsIn(pick.content, 'D'), 1, q)
+  assert.match(pick.content, /Gross income shall not include any damages/, q)
+  assert.doesNotMatch(pick.content, /Internal Revenue Code of 1986 to exclude/, q)
+  assert.ok(wordCount(pick.content) <= 4300, `${q}: ${wordCount(pick.content)} words`)
+}
+// Without the flag a tradeoffs question has nothing to search for.
+assert.equal(selectSectionsForQuestion(weightedBill, 'What are the tradeoffs?', { maxWords: 4000 }), null)
+// The tax exclusion is answerable by name.
+const taxPick = selectSectionsForQuestion(weightedBill, 'Does the bill exclude lawsuit damages from gross income?', { maxWords: 4000 })
+assert.equal(taxPick.strategy, 'question_sections')
+assert.match(taxPick.content, /Gross income shall not include any damages received on account of any sexual act or sexual contact/)
+
+// 3. An exemption claim is checked against bill text, not a summary. A
+// summary puts sentences from different sections side by side, which can
+// look like support the text doesn't give.
+const exText = `SEC. 2. FINDINGS. Federal correctional facilities employ incarcerated workers. ${filler(120)} SEC. 9. EFFECTIVE DATE. This Act shall not apply to work performed before the date of enactment.`
+const exSummary = 'STRUCTURED SUMMARY: Federal correctional facilities employ incarcerated workers. EFFECTIVE DATE: This Act shall not apply to work performed before the date of enactment.'
+const fedClaim = 'The bill does not apply to federal correctional facilities.'
+assert.deepEqual(unsupportedExemptionClaims(fedClaim, exSummary), [])
+assert.deepEqual(unsupportedExemptionClaims(fedClaim, exText), [fedClaim])
 
 console.log('✓ bill question guardrail tests passed')
