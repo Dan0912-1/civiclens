@@ -111,10 +111,11 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
     swipeStart.current = null
   }
 
-  function openDetail() {
+  // `hash: '#ask'` lands on Ask CapitolKey (BillQA scrolls to it on mount).
+  function openDetail(hash = '') {
     // billHref → clean /states/... for state bills; /bill/...?legiscan_id= for
     // federal (and sessionless state bills) so the detail page resolves as before.
-    navigate(billHref(bill), {
+    navigate(`${billHref(bill)}${hash}`, {
       state: { bill, analysis, returnTo: `${location.pathname}${location.search}` },
     })
   }
@@ -175,7 +176,7 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
 
       {/* Title — clickable to detail page */}
       <h3 className={styles.title}>
-        <button className={styles.titleLink} onClick={openDetail}>
+        <button className={styles.titleLink} onClick={() => openDetail()}>
           {bill.title}
         </button>
       </h3>
@@ -297,6 +298,17 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
                   })}
                 </div>
               )}
+
+              {/* The footer row is already full on a phone, so the way into
+                  Ask CapitolKey from the feed lives in the expanded view. */}
+              <button
+                type="button"
+                className={styles.askLink}
+                onClick={e => { e.stopPropagation(); openDetail('#ask') }}
+              >
+                <span className={styles.askLinkIcon} aria-hidden="true">?</span>
+                <span>Have a question about this bill? <strong>Ask CapitolKey →</strong></span>
+              </button>
             </div>
           )}
 
