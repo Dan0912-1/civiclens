@@ -40,7 +40,24 @@ export default defineConfig({
           'og-image.png',
           'apple-touch-icon.png',
         ],
+        // Pages come from the network first. The default answered every
+        // navigation with the precached index.html, so the first visit after
+        // a deploy showed the OLD build (QA: old title, no nav links, two
+        // <main>) until the new worker took over and reloaded. NetworkFirst
+        // serves the new HTML whenever online and falls back to the last copy
+        // offline. Hashed assets stay precached; index.html is no-cache at
+        // the edge (vercel.json).
+        navigateFallback: null,
         runtimeCaching: [
+          {
+            urlPattern: ({ request }) => request.mode === 'navigate',
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'pages',
+              networkTimeoutSeconds: 4,
+              expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 7 },
+            },
+          },
           {
             urlPattern: /\/api\/bill\//,
             handler: 'StaleWhileRevalidate',

@@ -381,6 +381,9 @@ export default function App() {
           <Route path="/topics/:slug" element={<TopicPage />} />
           <Route path="/bill/:congress/:type/:number" element={<BillDetail />} />
           <Route path="/states/:state/:session/:type/:number" element={<BillDetail />} />
+          {/* No session: resolves to the latest session's bill and redirects
+              to its full URL (BillDetail). */}
+          <Route path="/states/:state/:type/:number" element={<BillDetail />} />
           <Route path="/about"     element={<About />} />
           <Route path="/contact"   element={<Contact />} />
           <Route path="/support"   element={<Contact />} />

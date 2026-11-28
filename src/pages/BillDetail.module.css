@@ -245,11 +245,37 @@
   white-space: nowrap;
 }
 
-@media (max-width: 480px) {
-  /* Shrink labels enough that INTRODUCED + COMMITTEE fit their flex slots
-     on narrow phones without wrapping. */
-  .progressLabel { font-size: 0.55rem; letter-spacing: 0.01em; }
-  .progressDate { font-size: 0.52rem; }
+/* Desktop shows a label under every dot; the summary line is for phones. */
+.progressNow {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  /* Five labels can't share 390px: "PASSED HOUSE" wrapped to two lines and
+     INTRODUCED ran into COMMITTEE (QA). The dots stay; the labels are
+     visually hidden (screen readers keep them) and one line under the bar
+     names the current stage. */
+  .progressLabel,
+  .progressDate {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .progressNow {
+    display: block;
+    margin: calc(-1 * var(--space-sm)) 0 var(--space-md);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--navy);
+    text-align: center;
+  }
   .progressDot { width: 10px; height: 10px; }
   .progressLine { top: 4px; }
 }

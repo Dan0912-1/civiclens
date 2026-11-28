@@ -13,7 +13,8 @@ import { classifyActionDate, describeLatestAction, formatActionDate } from '../s
 import { computeScore } from '../api/billRanker.js'
 import { normalizeStatus, laterStage } from '../api/billSync.js'
 import { deriveStage, stageBadge, alignOutcomeDates } from '../api/billStatus.js'
-import { stageLabels } from '../src/lib/billStage.js'
+import { stageLabels, outcomeLabels } from '../src/lib/billStage.js'
+import { isCurrentLink } from '../src/lib/navLinks.js'
 
 const TODAY = '2026-09-28'
 let passed = 0
@@ -170,6 +171,26 @@ check('alignOutcomeDates: the signed dot takes the signing action\'s date', () =
   const history = [{ date: '2026-02-10', action: 'Referred to Joint Committee on Public Health' }, { date: '2026-05-07', action: 'Signed by the Governor' }]
   assert.deepEqual(alignOutcomeDates(progress, history).map(p => p.date), ['2026-02-10', '2026-05-07'])
   assert.deepEqual(alignOutcomeDates(progress, []).map(p => p.date), ['2026-02-10', '2026-05-04'])
+})
+
+
+// QA: HR 2347 had passed both chambers and still read "If it passes".
+check('outcomeLabels: wording follows the stage', () => {
+  assert.deepEqual(outcomeLabels('passed_both'), { passes: 'If it becomes law', fails: "If it's vetoed or stalls" })
+  assert.deepEqual(outcomeLabels('in_committee'), { passes: 'If it passes', fails: 'If it fails' })
+  assert.equal(outcomeLabels('enacted').fails, 'What it replaced')
+  assert.equal(outcomeLabels('vetoed').passes, 'If it had passed')
+})
+// QA: on /about the About link had no active state.
+check('isCurrentLink: desktop nav marks the current page', () => {
+  assert.equal(isCurrentLink('/about', '/about'), true)
+  assert.equal(isCurrentLink('/about', '/about/'), true)
+  assert.equal(isCurrentLink('/classroom', '/classroom/abc123'), true)
+  assert.equal(isCurrentLink('/topics', '/topics/housing'), true)
+  assert.equal(isCurrentLink('/search', '/search', '?q=tax'), true)
+  assert.equal(isCurrentLink('/search', '/search', '?ask=1'), false)
+  assert.equal(isCurrentLink('/search?ask=1', '/search', '?ask=1'), true)
+  assert.equal(isCurrentLink('/about', '/'), false)
 })
 
 console.log(`\n${passed} action-date checks passed`)

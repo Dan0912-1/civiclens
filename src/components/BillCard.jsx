@@ -5,7 +5,7 @@ import SharePostModal from './SharePostModal'
 import { makeBillId } from '../lib/billId'
 import { billHref, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from './RepsPanel'
-import { stageToDot, stageLabels } from '../lib/billStage'
+import { stageToDot, stageLabels, outcomeLabels } from '../lib/billStage'
 import { haptic } from '../lib/haptics'
 import { splitActionText } from '../lib/actionLinks'
 import { describeLatestAction } from '../lib/actionDate'
@@ -246,11 +246,11 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
           {expanded && (
             <div className={styles.detail}>
               <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}>✅ If it passes</div>
+                <div className={styles.scenarioLabel}>✅ {outcomeLabels(bill.statusStage).passes}</div>
                 <p>{analysis.if_it_passes}</p>
               </div>
               <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}>⏸ If it fails</div>
+                <div className={styles.scenarioLabel}>⏸ {outcomeLabels(bill.statusStage).fails}</div>
                 <p>{analysis.if_it_fails}</p>
               </div>
 

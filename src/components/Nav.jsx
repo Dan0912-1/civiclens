@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import { isCurrentLink } from '../lib/navLinks'
 import { useAuth } from '../context/AuthContext'
 import AuthModal from './AuthModal.jsx'
 import logoSrc from '../assets/logo.png'
@@ -121,7 +122,7 @@ export default function Nav() {
               everything here is also in it. */}
           <div className={styles.desktopLinks}>
             {DESKTOP_LINKS.map(({ to, label }) => {
-              const current = `${pathname}${search}` === to || (to === '/search' && pathname === '/search' && !search.includes('ask=1'))
+              const current = isCurrentLink(to, pathname, search)
               return (
                 <Link
                   key={to}
