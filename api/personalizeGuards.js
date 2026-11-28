@@ -116,6 +116,40 @@ const READS_AS_PERSONAL_RE = /\byou(?:r|rs|'re|'ll|'d|'ve)?\b/i
 const READER_STATE_NAMES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming', DC: 'the District of Columbia' }
 const TOPIC_PHRASES = { education: 'education policy', healthcare: 'health policy', economy: 'economic policy', environment: 'environmental policy', technology: 'technology policy', housing: 'housing policy', 'civil rights': 'civil rights', immigration: 'immigration policy', community: 'community issues' }
 
+const escapeForRegExp = str => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// "Washington" that isn't the state: the capital ("Washington, D.C.", "the
+// City of Washington" in an enrolled bill's enacting clause, "enacted at
+// Washington"), and places and people named for George Washington. "in
+// Washington" stays: "land in Washington" usually is the state.
+const WASHINGTON_NOT_STATE_RE = /\bWashington\s*,?\s*(?:D\.?\s?C\b\.?|(?:the\s+)?District\s+of\s+Columbia\b)|\b(?:City\s+of|at)\s+Washington\b(?!\s+State\b)|\b(?:George|Booker\s+T\.?|Martha)\s+Washington\b|\bWashington\s+(?:Metropolitan|Monument|Dulles|National\s+(?:Airport|Cathedral)|Navy\s+Yard|Headquarters|Memorial|Post)\b/gi
+
+/**
+ * Whether bill text names the reader's state. A name only counts as itself:
+ * "West Virginia" isn't Virginia (any longer state name built on this one is
+ * excluded, by lookbehind and lookahead), and Washington, D.C. isn't
+ * Washington state.
+ */
+export function namesState(text, code) {
+  const key = String(code || '').toUpperCase()
+  const full = READER_STATE_NAMES[key]
+  if (!full) return false
+  const name = full.replace(/^the /, '')
+  let hay = String(text || '')
+  if (key === 'DC' && /\bWashington\s*,?\s*D\.?\s?C\b/i.test(hay)) return true
+  if (key === 'WA') hay = hay.replace(WASHINGTON_NOT_STATE_RE, ' ')
+  const before = []
+  const after = []
+  for (const other of Object.values(READER_STATE_NAMES)) {
+    const o = other.replace(/^the /, '')
+    if (o === name) continue
+    if (o.endsWith(` ${name}`)) before.push(escapeForRegExp(o.slice(0, -name.length).trim()))
+    if (o.startsWith(`${name} `)) after.push(escapeForRegExp(o.slice(name.length).trim()))
+  }
+  const lookbehind = before.length ? `(?<!\\b(?:${before.join('|')})\\s+)` : ''
+  const lookahead = after.length ? `(?!\\s+(?:${after.join('|')})\\b)` : ''
+  return new RegExp(`${lookbehind}\\b${escapeForRegExp(name)}\\b${lookahead}`, 'i').test(hay)
+}
+
 /**
  * One honest sentence of relevance when the model gave none. Claims only
  * what the bill's jurisdiction (and, for federal bills, whether its text
@@ -132,7 +166,7 @@ export function relevanceLine({ bill = {}, profile = {}, topic = '', sourceText 
     const where = READER_STATE_NAMES[billState]
     return where ? `It's a ${where} bill, so it doesn't apply in ${home}, where you live.` : ''
   }
-  if (new RegExp(`\\b${home.replace(/^the /, '')}\\b`, 'i').test(String(sourceText || ''))) return `Some of its provisions name ${home}, where you live.`
+  if (namesState(sourceText, profile.state)) return `Some of its provisions name ${home}, where you live.`
   return `Nothing in it is specific to ${home}, where you live${follow}.`
 }
 

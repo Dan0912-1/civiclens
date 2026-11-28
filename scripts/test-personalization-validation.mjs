@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { validateFundingClaims } from '../api/personalizationValidation.js'
-import { findOverreach, overreachCorrection, overreachLabel, relevanceLine, repairOverreach } from '../api/personalizeGuards.js'
+import { findOverreach, namesState, overreachCorrection, overreachLabel, relevanceLine, repairOverreach } from '../api/personalizeGuards.js'
 
 const allowableUseText = 'Existing education program funds may be used for artificial intelligence literacy and training.'
 
@@ -94,6 +94,22 @@ const crossettFixed = repairOverreach(structuredClone(crossett), imp)
 assert.equal(crossettFixed.summary, `${crossett.summary} Nothing in it is specific to Connecticut, where you live; it matters most if you follow environmental policy.`)
 // Arkansas reader: the text names their state, so don't say it isn't specific to them.
 assert.equal(relevanceLine({ bill: { state: 'US' }, profile: { state: 'AR' }, topic: 'Environment', sourceText: crossettText }), 'Some of its provisions name Arkansas, where you live.')
+// A state name only counts as that state (PR review): Washington, D.C. isn't
+// Washington state, and West Virginia isn't Virginia.
+const dcOnly = 'Begun and held at the City of Washington on Monday, the sixth day of January. The Administrator shall relocate the headquarters office to Washington, D.C., and maintain a field office in Washington, DC and in Washington D.C. within the District of Columbia. This Act was enacted at Washington. The George Washington Memorial Parkway is unaffected.'
+assert.equal(namesState(dcOnly, 'WA'), false)
+assert.equal(relevanceLine({ bill: { state: 'US' }, profile: { state: 'WA' }, topic: 'Economy', sourceText: dcOnly }), 'Nothing in it is specific to Washington, where you live; it matters most if you follow economic policy.')
+assert.equal(namesState(dcOnly, 'DC'), true)
+assert.equal(namesState('The Secretary shall convey national forest land in Washington and in the State of Washington to Washington State University.', 'WA'), true)
+assert.equal(namesState('Funds go to Spokane, Washington.', 'WA'), true)
+const wvOnly = 'The Secretary shall designate the Monongahela National Forest in West Virginia as a wilderness study area, in consultation with the Governor of WEST VIRGINIA and west virginia counties.'
+assert.equal(namesState(wvOnly, 'VA'), false)
+assert.equal(relevanceLine({ bill: { state: 'US' }, profile: { state: 'VA' }, topic: 'Environment', sourceText: wvOnly }), 'Nothing in it is specific to Virginia, where you live; it matters most if you follow environmental policy.')
+assert.equal(namesState(wvOnly, 'WV'), true)
+assert.equal(namesState(`${wvOnly} The George Washington National Forest in Virginia is included.`, 'VA'), true)
+// Arkansas still matches its own name, and Kansas doesn't match inside it.
+assert.equal(namesState(crossettText, 'AR'), true)
+assert.equal(namesState(crossettText, 'KS'), false)
 assert.equal(relevanceLine({ bill: { state: 'CT', isStateBill: true }, profile: { state: 'CT' }, topic: 'Environment' }), 'It applies in Connecticut, where you live; it matters most if you follow environmental policy.')
 assert.equal(relevanceLine({ bill: { state: 'TX', isStateBill: true }, profile: { state: 'CT' }, topic: 'Housing' }), "It's a Texas bill, so it doesn't apply in Connecticut, where you live.")
 assert.equal(relevanceLine({ bill: { state: 'US' }, profile: {} }), '')
