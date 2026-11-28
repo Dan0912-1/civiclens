@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
+import { billPageTitle, billPageDescription, setMetaDescription } from '../lib/pageMeta'
 import { useAuth } from '../context/AuthContext'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import { getApiBase } from '../lib/api'
@@ -13,7 +14,7 @@ import { markComplete, markCompleteAnon, getMyClassrooms, createAssignment } fro
 import { completeGoogleAssignment, gradeReasonMessage, googleErrorMessage, getGoogleAssignmentMeta } from '../lib/googleClassroom'
 import GoogleAssignModal from '../components/GoogleAssignModal.jsx'
 import { makeBillId, makeCongressBillId, sameBillId } from '../lib/billId'
-import { billHref, congressGovUrl, congressGovTextUrl, isRepFinderUrl, trimDanglingConnector } from '../lib/billUrl'
+import { billHref, congressGovUrl, congressGovTextUrl, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from '../components/RepsPanel'
 import BillQA from '../components/BillQA'
 import { stageToDot, stageLabels } from '../lib/billStage'
@@ -113,6 +114,12 @@ function BillTextBlock({ block, showDeleted, styles }) {
   return <p className={`${styles.billTextParagraph} ${deletedClass}`}>{body}</p>
 }
 
+// Personalization request limits (see requestPersonalization).
+const PERSONALIZE_ATTEMPTS = 2
+const PERSONALIZE_ATTEMPT_TIMEOUT_MS = 20000
+const PERSONALIZE_SLOW_MS = 8000
+const PROFILE_LOOKUP_TIMEOUT_MS = 8000
+
 export default function BillDetail() {
   // This component backs two routes:
   //   federal  /bill/:congress/:type/:number
@@ -158,6 +165,7 @@ export default function BillDetail() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [personalizationError, setPersonalizationError] = useState(false)
+  const [personalizeSlow, setPersonalizeSlow] = useState(false)
   const [noProfile, setNoProfile] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [bookmarked, setBookmarked] = useState(false)
@@ -201,6 +209,7 @@ export default function BillDetail() {
     setDetail(null)
     setError('')
     setPersonalizationError(false)
+    setPersonalizeSlow(false)
     setNoProfile(false)
     setShareMsg('')
     setBookmarked(false)
@@ -550,6 +559,12 @@ export default function BillDetail() {
           const data = await resp.json()
           if (cancelled) return
           setDetail(data.bill || data)
+          // A stored state bill reached at /bill/0/<type>/<n>?legiscan_id=...
+          // moves to its clean /states/... URL (same page, no reload).
+          const canonicalPath = data.bill?.canonicalPath
+          if (!isStateRoute && typeof canonicalPath === 'string' && canonicalPath.startsWith('/states/')) {
+            navigate(`${canonicalPath}${window.location.hash}`, { replace: true, state: location.state })
+          }
           if (!bill && data.bill) {
             setBill({
               congress: data.bill.congress,
@@ -580,12 +595,72 @@ export default function BillDetail() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [congress, type, number, state, session])
 
-  // Re-fetch personalization once bill data loads. Same cancellation pattern
-  // so a pending Bill A request can't overwrite Bill B's analysis after
-  // navigation.
+  // Personalization. QA saw "Personalizing this bill for you..." for 45+
+  // seconds on HR 2347's first load. Two causes: a request had no retry and
+  // only gave up after 30s, and if sign-in finished while it was in flight,
+  // the effect's cleanup dropped its response while requestedRef stopped the
+  // re-run from asking again, so the spinner never ended. Now a request is
+  // tied to the route (currentRouteIdRef) instead of an effect run: a
+  // response for the bill on screen is always used. Each attempt has its own
+  // timeout, a timeout or server error gets one retry, a "still working" note
+  // shows after a few seconds, and a failure ends in a message with a retry.
+  const currentRouteId = makeCongressBillId(type, number, congress)
+  const currentRouteIdRef = useRef(currentRouteId)
+  currentRouteIdRef.current = currentRouteId
+
+  async function requestPersonalization(billArg, routeId) {
+    const isCurrent = () => currentRouteIdRef.current === routeId
+    // A profile lookup that waits on the network can't hold the page hostage.
+    const profile = await Promise.race([
+      resolveProfile(user, isPersonalizable),
+      new Promise(r => setTimeout(() => r(isPersonalizable(readCachedProfile()) ? readCachedProfile() : null), PROFILE_LOOKUP_TIMEOUT_MS)),
+    ])
+    if (!isCurrent()) return
+    if (!profile) {
+      setNoProfile(true)
+      // Let the effect ask again once the student signs in.
+      requestedRef.current = null
+      return
+    }
+    setNoProfile(false)
+    setPersonalizationError(false)
+    setPersonalizeSlow(false)
+    const slowTimer = setTimeout(() => { if (isCurrent()) setPersonalizeSlow(true) }, PERSONALIZE_SLOW_MS)
+    try {
+      for (let attempt = 0; attempt < PERSONALIZE_ATTEMPTS; attempt++) {
+        try {
+          const resp = await fetch(`${API_BASE}/api/personalize`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ bill: billArg, profile }),
+            signal: AbortSignal.timeout(PERSONALIZE_ATTEMPT_TIMEOUT_MS),
+          })
+          if (!isCurrent()) return
+          if (resp.ok) {
+            const data = await resp.json()
+            if (!isCurrent()) return
+            if (data.analysis) { setAnalysis(data.analysis); return }
+            break // an answer without an analysis won't improve on a retry
+          }
+          // Client errors won't change on a retry; server errors and rate
+          // limits might.
+          if (resp.status < 500 && resp.status !== 429) break
+        } catch {
+          if (!isCurrent()) return
+          // Timeout or network error: retry once.
+        }
+        if (attempt + 1 < PERSONALIZE_ATTEMPTS) await new Promise(r => setTimeout(r, 800))
+      }
+      if (isCurrent()) setPersonalizationError(true)
+    } finally {
+      clearTimeout(slowTimer)
+      if (isCurrent()) setPersonalizeSlow(false)
+    }
+  }
+
+  // Ask for personalization once bill data loads.
   useEffect(() => {
     if (!bill || analysis) return
-    let cancelled = false
     // Abort if the loaded bill doesn't match the current route — can happen
     // mid-navigation before the route-param effect has reset bill state.
     // Compare on the Congress (type/number/congress) axis, not makeBillId,
@@ -598,7 +673,6 @@ export default function BillDetail() {
       bill.number ?? bill.bill_number,
       bill.congress,
     )
-    const currentRouteId = makeCongressBillId(type, number, congress)
     if (!sameBillId(billCongressId, currentRouteId)) return
     if (requestedRef.current === currentRouteId) return
 
@@ -608,63 +682,16 @@ export default function BillDetail() {
     // flips.
     if (!isPersonalizable(readCachedProfile()) && authLoading) return
 
-    async function run() {
-      const profile = await resolveProfile(user, isPersonalizable)
-      if (cancelled) return
-      if (!profile) { setNoProfile(true); return }
-      setNoProfile(false)
-      // Mark only once we're actually going to POST, so a run that ended in
-      // the profile prompt can still re-check after the student signs in.
-      requestedRef.current = currentRouteId
-      setPersonalizationError(false)
-      try {
-        const resp = await fetch(`${API_BASE}/api/personalize`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ bill, profile }),
-          signal: AbortSignal.timeout(30000),
-        })
-        if (cancelled) return
-        if (resp.ok) {
-          const data = await resp.json()
-          if (cancelled) return
-          if (data.analysis) setAnalysis(data.analysis)
-          else setPersonalizationError(true)
-        } else {
-          setPersonalizationError(true)
-        }
-      } catch {
-        if (!cancelled) setPersonalizationError(true)
-      }
-    }
-    run()
-    return () => { cancelled = true }
-  }, [bill, analysis, congress, type, number, user, authLoading])
+    requestedRef.current = currentRouteId
+    requestPersonalization(bill, currentRouteId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bill, analysis, currentRouteId, user, authLoading])
 
   // Manual retry handler used by the "Try again" button in the UI.
-  async function retryPersonalization() {
+  function retryPersonalization() {
     if (!bill) return
-    const profile = await resolveProfile(user, isPersonalizable)
-    if (!profile) { setNoProfile(true); return }
-    setNoProfile(false)
-    setPersonalizationError(false)
-    try {
-      const resp = await fetch(`${API_BASE}/api/personalize`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bill, profile }),
-        signal: AbortSignal.timeout(30000),
-      })
-      if (resp.ok) {
-        const data = await resp.json()
-        if (data.analysis) setAnalysis(data.analysis)
-        else setPersonalizationError(true)
-      } else {
-        setPersonalizationError(true)
-      }
-    } catch {
-      setPersonalizationError(true)
-    }
+    requestedRef.current = currentRouteIdRef.current
+    requestPersonalization(bill, currentRouteIdRef.current)
   }
 
   // Mobile resilience: if the app was backgrounded while a personalization
@@ -685,6 +712,19 @@ export default function BillDetail() {
   const gcrManual = !!gcrAssignmentId && gcrMeta?.autoSubmit === false
 
   const displayTitle = bill?.title || detail?.title || `${type.toUpperCase()} ${number}`
+
+  // A unique <title> and description per bill ("HR 2347: Bipartisan American
+  // Affordability and Jobs Act of 2026 | CapitolKey"). Every bill page used
+  // to read "CapitolKey". Same text for every reader: nothing from the
+  // profile or the personalized summary.
+  const metaTitle = bill?.title || detail?.title || ''
+  const metaState = isStateRoute ? state : (bill?.isStateBill ? bill?.state : null)
+  const metaAction = [bill?.latestAction, detail?.latestAction?.text].find(a => a && a !== 'No recent action') || ''
+  useEffect(() => {
+    const meta = { type, number, title: metaTitle, state: metaState, congress: isStateRoute ? null : congress, latestAction: metaAction }
+    document.title = billPageTitle(meta)
+    return setMetaDescription(billPageDescription(meta))
+  }, [type, number, metaTitle, metaState, congress, isStateRoute, metaAction])
 
   // Sponsors. The API now returns a display-ready `name` plus the pieces that
   // identify the seat, so the page no longer stitches a name out of
@@ -929,7 +969,7 @@ export default function BillDetail() {
             label that reflects the terminal state. */}
         {stageToDot(detail?.statusStage) > 0 && (() => {
           const current = stageToDot(detail.statusStage)
-          const labels = stageLabels(detail.statusStage)
+          const labels = stageLabels(detail.statusStage, detail.originChamber || type)
           const eventToStage = {
             1: 1, // Introduced
             9: 2, // Referred to committee
@@ -1051,8 +1091,8 @@ export default function BillDetail() {
                     const parts = splitActionText(a.how)
                     const hasFinder = parts.some(p => p.href && isRepFinderUrl(p.href))
                     const shown = hasFinder
-                      ? trimDanglingConnector(parts.filter(p => !(p.href && isRepFinderUrl(p.href))))
-                      : parts
+                      ? dropLinks(parts, isRepFinderUrl)
+                      : dropLinks(parts, () => false)
                     return (
                     <div key={i} className={styles.actionCard}>
                       <div className={styles.actionTitle}>{a.action}</div>
@@ -1086,8 +1126,12 @@ export default function BillDetail() {
             </div>
           </div>
         ) : personalizationError ? (
-          <div className={styles.loadingAnalysis}>
-            <span>Personalization unavailable right now.</span>
+          <div className={styles.loadingAnalysis} role="status">
+            <span>
+              Your personal summary is taking longer than usual. The bill&apos;s
+              details, progress and full text are below, and you can still ask
+              questions about it.
+            </span>
             <button
               className={styles.retryBtn}
               onClick={() => retryPersonalization()}
@@ -1117,9 +1161,13 @@ export default function BillDetail() {
             </button>
           </div>
         ) : (
-          <div className={styles.loadingAnalysis}>
+          <div className={styles.loadingAnalysis} role="status">
             <div className={styles.spinner} />
-            <span>Personalizing this bill for you...</span>
+            <span>
+              {personalizeSlow
+                ? 'Still working on your personal summary. Long bills take a little longer.'
+                : 'Personalizing this bill for you...'}
+            </span>
           </div>
         )}
 
@@ -1306,10 +1354,14 @@ export default function BillDetail() {
                   <span className={styles.metaValue}>{detail.introducedDate}</span>
                 </div>
               )}
-              {detail.committees?.count > 0 && (
+              {(detail.committees?.names?.length > 0 || detail.committees?.count > 0) && (
                 <div className={styles.metaItem}>
-                  <span className={styles.metaLabel}>Committees</span>
-                  <span className={styles.metaValue}>{detail.committees.count} committee(s) assigned</span>
+                  <span className={styles.metaLabel}>{(detail.committees.names?.length || detail.committees.count) === 1 ? 'Committee' : 'Committees'}</span>
+                  <span className={styles.metaValue}>
+                    {detail.committees.names?.length
+                      ? detail.committees.names.join('; ')
+                      : `${detail.committees.count} ${detail.committees.count === 1 ? 'committee' : 'committees'}`}
+                  </span>
                 </div>
               )}
             </div>

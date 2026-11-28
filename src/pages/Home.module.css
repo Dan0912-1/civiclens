@@ -130,6 +130,10 @@
 }
 
 .ctaPrimary {
+  /* A link styled as a button (crawlable, opens in a new tab). */
+  display: inline-block;
+  text-align: center;
+  text-decoration: none;
   background: var(--navy);
   color: var(--white);
   padding: 14px 28px;
@@ -148,6 +152,10 @@
 }
 
 .ctaSecondary {
+  /* A link styled as a button (crawlable, opens in a new tab). */
+  display: inline-block;
+  text-align: center;
+  text-decoration: none;
   background: transparent;
   color: var(--navy);
   padding: 14px 28px;
@@ -478,6 +486,10 @@
 }
 
 .searchChip {
+  /* A link styled as a button (crawlable, opens in a new tab). */
+  display: inline-block;
+  text-align: center;
+  text-decoration: none;
   padding: 6px 12px;
   border: 1px solid var(--border);
   border-radius: 1px;

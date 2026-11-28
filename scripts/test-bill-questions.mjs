@@ -765,4 +765,17 @@ const fedClaim = 'The bill does not apply to federal correctional facilities.'
 assert.deepEqual(unsupportedExemptionClaims(fedClaim, exSummary), [])
 assert.deepEqual(unsupportedExemptionClaims(fedClaim, exText), [fedClaim])
 
+
+// ─── Round 5: site-wide QA (2026-11-28) ──────────────────────────────────────
+// Fallback quotes were sometimes an ALL-CAPS section heading or a list
+// fragment ending in "; and". Headings are skipped, joiners trimmed, and a
+// complete sentence beats a fragment.
+const doeText = 'SEC. 301. PUBLIC ANNOUNCEMENT REQUIREMENTS FOR DEPARTMENT OF ENERGY ACTIONS AND PUBLIC NOTICE OF ENERGY PROJECTS. (a) In General.--The Secretary of Energy shall publish a public announcement of each energy project approval on the Department website not later than 30 days after the approval. (b) Contents.--Each announcement shall include-- (1) the name of the energy project and the public notice date; and (2) the location of the energy project.'
+const doeQuote = bestSupportingQuote('The bill requires the Department of Energy to publish a public announcement of energy project approvals within 30 days.', 'What does this bill do?', doeText)
+assert.equal(doeQuote, 'The Secretary of Energy shall publish a public announcement of each energy project approval on the Department website not later than 30 days after the approval.')
+const fragOnly = 'SEC. 5. NOTICE. Each announcement shall include-- (1) the name of the energy project and the public notice date of the energy project; and (2) other things.'
+const fragQuote = bestSupportingQuote('Each announcement must include the name of the energy project and its public notice date.', 'q', fragOnly)
+assert.ok(fragQuote && !/;\s*and$|\band$/.test(fragQuote), fragQuote)
+assert.equal(bestSupportingQuote('Public announcement requirements for Department of Energy actions and public notice of energy projects.', 'q', 'SEC. 301. PUBLIC ANNOUNCEMENT REQUIREMENTS FOR DEPARTMENT OF ENERGY ACTIONS AND PUBLIC NOTICE OF ENERGY PROJECTS.'), null)
+
 console.log('✓ bill question guardrail tests passed')

@@ -23,6 +23,7 @@
 // post-office-naming resolutions.
 
 import { SITE_URL } from './seoConfig.js'
+import { deriveStage } from './billStatus.js'
 
 const TOPIC_BILL_LIMIT = 24                 // bills shown per topic page
 const TOPIC_RENDER_TTL = 1000 * 60 * 60 * 6 // 6h — bill catalog changes slowly
@@ -237,7 +238,7 @@ async function fetchTopicBills(supabase, topic, limit = TOPIC_BILL_LIMIT) {
 
   const { data, error } = await supabase
     .from('bills')
-    .select('congress_bill_id, bill_type, bill_number, title, description, crs_summary, status_stage, latest_action_date, topics, feed_priority_score')
+    .select('congress_bill_id, bill_type, bill_number, title, description, crs_summary, status_stage, latest_action, latest_action_date, topics, feed_priority_score')
     .eq('jurisdiction', 'US')
     .eq('feed_eligible', true)
     .not('congress_bill_id', 'is', null)
@@ -293,6 +294,7 @@ function buildTopicBillView(row, explainer) {
   const parsed = topicBillPath(row.congress_bill_id)
   if (!parsed) return null
   const summarySrc = (explainer?.summary || row.crs_summary || row.description || '').trim()
+  const stage = row.status_stage || row.latest_action ? deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.bill_type }) : ''
   return {
     id: row.congress_bill_id,
     path: parsed.path,
@@ -300,8 +302,9 @@ function buildTopicBillView(row, explainer) {
     congressLabel: parsed.congressLabel,
     title: (row.title || '').trim() || parsed.billLabel,
     summary: summarySrc ? clampText(summarySrc, 240) : '',
-    statusStage: row.status_stage || '',
-    statusLabel: TOPIC_STAGE_LABELS[row.status_stage] || '',
+    // Same stage as the app shows everywhere else (api/billStatus.js).
+    statusStage: stage,
+    statusLabel: TOPIC_STAGE_LABELS[stage] || '',
     latestActionDate: row.latest_action_date ? String(row.latest_action_date).slice(0, 10) : '',
     topics: Array.isArray(row.topics) ? row.topics : [],
     hasExplainer: !!explainer,

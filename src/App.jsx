@@ -129,7 +129,12 @@ export default function App() {
   // more specific canonical (e.g. TopicPage) may still override it.
   useEffect(() => {
     const base = pathname.split('/').slice(0, 2).join('/')
-    document.title = PAGE_TITLES[pathname] || PAGE_TITLES[base] || 'CapitolKey'
+    // Bill pages title themselves from the bill's number and name
+    // (BillDetail, via src/lib/pageMeta.js). This effect runs after the
+    // page's own, so setting it here would overwrite theirs with "CapitolKey".
+    if (base !== '/bill' && base !== '/states') {
+      document.title = PAGE_TITLES[pathname] || PAGE_TITLES[base] || 'CapitolKey'
+    }
 
     let link = document.head.querySelector('link[rel="canonical"]')
     if (!link) {
@@ -373,6 +378,10 @@ export default function App() {
           <Route path="/settings"  element={<Settings />} />
           <Route path="/admin"          element={<Admin />} />
           <Route path="/educators" element={<Navigate to="/classroom" replace />} />
+          {/* Also 301s in vercel.json for direct visits and crawlers. */}
+          <Route path="/classrooms" element={<Navigate to="/classroom" replace />} />
+          <Route path="/ask" element={<Navigate to="/search?ask=1" replace />} />
+          <Route path="/faq" element={<Navigate to="/about#faq" replace />} />
           <Route path="/classroom"       element={<TeacherDashboard />} />
           <Route path="/classroom/join"  element={<JoinClassroom />} />
           <Route path="/classroom/join/:code" element={<JoinClassroom />} />

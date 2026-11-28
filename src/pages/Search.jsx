@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { useSearchParams, useNavigate, useLocation } from 'react-router-dom'
+import { useSearchParams, useNavigate, useLocation, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import {
   getBookmarks, addBookmark, removeBookmark,
@@ -92,7 +92,15 @@ export default function Search() {
   // Filters
   const [activeTab, setActiveTab] = useState(initialTab)
   const [chamberFilter, setChamberFilter] = useState('All')
-  const [selectedState, setSelectedState] = useState(profile?.state || '')
+  // The state is part of the URL (?q=prison&tab=state&state=CT), so a state
+  // search can be shared or reloaded. QA: the URL dropped it.
+  const [selectedState, setSelectedState] = useState(() => {
+    const fromUrl = String(searchParams.get('state') || '').toUpperCase()
+    return US_STATES.some(s => s.code === fromUrl) ? fromUrl : (profile?.state || '')
+  })
+  function searchParamsFor(q, tab, stateCode = selectedState || profile?.state || '') {
+    return tab === 'state' && stateCode ? { q, tab, state: stateCode } : { q, tab }
+  }
 
   // Personalization state
   const [analyses, setAnalyses] = useState({})
@@ -112,6 +120,13 @@ export default function Search() {
   useEffect(() => {
     if (activeTabParam !== activeTab) setActiveTab(activeTabParam)
   }, [activeTabParam])
+
+  // Back/forward between state searches follows the URL's state.
+  const stateParam = String(searchParams.get('state') || '').toUpperCase()
+  useEffect(() => {
+    if (stateParam && stateParam !== selectedState && US_STATES.some(s => s.code === stateParam)) setSelectedState(stateParam)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stateParam])
 
   // Single AbortController shared by EVERY fetch path (URL-driven effect,
   // load-more, retry, state-select). Each new search aborts the previous one,
@@ -195,20 +210,20 @@ export default function Search() {
     e.preventDefault()
     const q = inputValue.trim()
     if (!q || q.length < 2) return
-    setSearchParams({ q, tab: activeTab })
+    setSearchParams(searchParamsFor(q, activeTab))
   }
 
   function handleTabSwitch(tab) {
     setActiveTab(tab)
     setChamberFilter('All')
     if (activeQuery) {
-      setSearchParams({ q: activeQuery, tab })
+      setSearchParams(searchParamsFor(activeQuery, tab))
     }
   }
 
   function handleChipClick(topic) {
     setInputValue(topic)
-    setSearchParams({ q: topic, tab: activeTab })
+    setSearchParams(searchParamsFor(topic, activeTab))
   }
 
   function handleLoadMore() {
@@ -381,11 +396,13 @@ export default function Search() {
             <>
               <select
                 className={styles.stateSelect}
+                aria-label="State"
                 value={selectedState}
                 onChange={e => {
                   const code = e.target.value
                   setSelectedState(code)
                   setChamberFilter('All')
+                  if (activeQuery) setSearchParams(searchParamsFor(activeQuery, 'state', code), { replace: true })
                 }}
               >
                 <option value="">Select a state</option>
@@ -415,9 +432,9 @@ export default function Search() {
         {!profile && hasSearched && bills.length > 0 && (
           <div className={styles.profileHint}>
             Want personalized explanations?{' '}
-            <button className={styles.profileHintLink} onClick={() => navigate('/profile', { state: { returnTo: `/search?${searchParams.toString()}` } })}>
+            <Link className={styles.profileHintLink} to="/profile" state={{ returnTo: `/search?${searchParams.toString()}` }}>
               Set up your profile
-            </button>{' '}
+            </Link>{' '}
             to unlock the Personalize button on each bill.
           </div>
         )}

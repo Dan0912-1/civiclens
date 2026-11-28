@@ -12,6 +12,8 @@ import assert from 'node:assert/strict'
 import { classifyActionDate, describeLatestAction, formatActionDate } from '../src/lib/actionDate.js'
 import { computeScore } from '../api/billRanker.js'
 import { normalizeStatus, laterStage } from '../api/billSync.js'
+import { deriveStage, stageBadge, alignOutcomeDates } from '../api/billStatus.js'
+import { stageLabels } from '../src/lib/billStage.js'
 
 const TODAY = '2026-09-28'
 let passed = 0
@@ -125,6 +127,49 @@ check('laterStage: never moves a bill backward, but terminal stages can change',
   assert.equal(laterStage('passed_both', 'enacted'), 'enacted')
   assert.equal(laterStage('failed', 'in_committee'), 'in_committee')
   assert.equal(laterStage(undefined, 'in_committee'), 'in_committee')
+})
+
+
+// QA: HR 2347 read INTRODUCED on its search card, "In Congress" on the
+// homepage and "Passed" on its page. One derivation now feeds all three.
+check('deriveStage: HR 2347 reads the same from every source', () => {
+  const lastAction = 'Message on Senate action sent to the House.'
+  // Search card: action text only, plus the bill type.
+  assert.equal(deriveStage({ lastAction, originChamber: 'hr' }), 'passed_both')
+  // A stored row that still says introduced.
+  assert.equal(deriveStage({ storedStage: 'introduced', lastAction, originChamber: 'House' }), 'passed_both')
+  // LegiScan progress that only got as far as engrossed.
+  assert.equal(deriveStage({ progress: [{ event: 1 }, { event: 2 }], lastAction, originChamber: 'House' }), 'passed_both')
+  assert.deepEqual(stageBadge('passed_both', 'hr'), { label: 'Passed both chambers', kind: 'passed' })
+})
+check('deriveStage: never moves backward, outcomes win, loose "failed" only alone', () => {
+  assert.equal(deriveStage({ storedStage: 'passed_one', lastAction: 'Referred to the Committee on Finance.', originChamber: 'hr' }), 'passed_one')
+  assert.equal(deriveStage({ storedStage: 'passed_both', lastAction: 'Signed by the Governor', originChamber: 'sb' }), 'enacted')
+  assert.equal(deriveStage({ progress: [{ event: 1 }, { event: 8 }], lastAction: 'Referred to committee' }), 'enacted')
+  assert.equal(deriveStage({ storedStage: 'passed_one', lastAction: 'Motion to recommit failed', originChamber: 'hr' }), 'passed_one')
+  assert.equal(deriveStage({ lastAction: 'Failed to pass' }), 'failed')
+  assert.equal(deriveStage({}), 'introduced')
+})
+check('stageBadge: passed one chamber names the chamber', () => {
+  assert.equal(stageBadge('passed_one', 'House').label, 'Passed House')
+  assert.equal(stageBadge('passed_one', 's').label, 'Passed Senate')
+  assert.equal(stageBadge('in_committee', 'hr').label, 'In committee')
+})
+// QA: feed cards said FLOOR VOTE for bills in the second chamber's committee.
+check('stageLabels: dot 3 says which chamber passed it once one has', () => {
+  assert.equal(stageLabels('passed_one', 'hr')[2], 'Passed House')
+  assert.equal(stageLabels('passed_one', 'sb')[2], 'Passed Senate')
+  assert.equal(stageLabels('passed_both', 'House')[3], 'Passed both')
+  assert.equal(stageLabels('in_committee', 'hr')[2], 'Floor Vote')
+  assert.equal(stageLabels('vetoed', 'hr')[4], 'Vetoed')
+})
+// QA: a Connecticut bill showed "Signed 2026-05-04" above "Signed by the
+// Governor · 2026-05-07".
+check('alignOutcomeDates: the signed dot takes the signing action\'s date', () => {
+  const progress = [{ date: '2026-02-10', event: 1 }, { date: '2026-05-04', event: 8 }]
+  const history = [{ date: '2026-02-10', action: 'Referred to Joint Committee on Public Health' }, { date: '2026-05-07', action: 'Signed by the Governor' }]
+  assert.deepEqual(alignOutcomeDates(progress, history).map(p => p.date), ['2026-02-10', '2026-05-07'])
+  assert.deepEqual(alignOutcomeDates(progress, []).map(p => p.date), ['2026-02-10', '2026-05-04'])
 })
 
 console.log(`\n${passed} action-date checks passed`)

@@ -95,9 +95,30 @@
   background: var(--cream);
 }
 
-.billCard:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
+.billCard:focus-within {
+  border-color: var(--navy);
+}
+
+/* Stretched link: the title's link covers the whole card. */
+.billLink {
+  color: inherit;
+  text-decoration: none;
+}
+
+.billLink::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.billLink:focus-visible {
+  outline: none;
+}
+
+.billLink:focus-visible::after {
+  outline: 3px solid var(--navy);
+  outline-offset: -3px;
 }
 
 .billCardTop {
@@ -291,6 +312,12 @@
 }
 
 .profileHint {
+  /* Above the card's stretched link so it gets its own clicks. */
+  position: relative;
+  z-index: 1;
+  display: block;
+  text-align: center;
+  text-decoration: none;
   background: transparent;
   color: var(--amber);
   border: 1px dashed var(--amber);

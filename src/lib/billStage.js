@@ -44,11 +44,30 @@ export function stageToDot(stage) {
   return n ? STAGE_TO_DOT[n] : 0
 }
 
+const PAST_ONE_CHAMBER = new Set(['passed_one', 'passed_both', 'enacted', 'vetoed'])
+
+// "House"/"Senate" from an origin chamber or a bill type ("hr", "s", "sb").
+function chamberOf(originChamber) {
+  const c = String(originChamber ?? '').toLowerCase().replace(/\./g, '').trim()
+  if (!c) return null
+  if (c.includes('senate') || /^s(?:b|r|cr|jr|jres|res|conres)?$/.test(c)) return 'Senate'
+  if (c.includes('house') || c.includes('assembly') || /^(?:hr|h|hb|hjres|hres|hconres|ab|a)$/.test(c)) return 'House'
+  return null
+}
+
 // Returns the 5 labels for the dot row, with the last label swapped for
-// terminal-but-not-signed outcomes.
-export function stageLabels(stage) {
+// terminal-but-not-signed outcomes. Dot 3 is "Floor Vote" only while that's
+// the next step: once a chamber has passed the bill it reads "Passed House"
+// (or Senate). Feed cards said FLOOR VOTE for bills already in the second
+// chamber's committee ("Received in the Senate and referred to...").
+export function stageLabels(stage, originChamber) {
   const n = normalizeStage(stage)
   const labels = DEFAULT_LABELS.slice()
+  if (n && PAST_ONE_CHAMBER.has(n)) {
+    const chamber = chamberOf(originChamber)
+    labels[2] = chamber ? `Passed ${chamber}` : 'Passed 1 chamber'
+    labels[3] = 'Passed both'
+  }
   if (n === 'vetoed') labels[4] = 'Vetoed'
   else if (n === 'failed') labels[4] = 'Failed'
   return labels
