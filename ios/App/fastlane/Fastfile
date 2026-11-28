@@ -1,0 +1,180 @@
+# frozen_string_literal: true
+
+# CapitolKey iOS release lanes. Run from ios/App:  bundle exec fastlane ios release
+#
+# Inputs (environment variables, set by .github/workflows/ios-release.yml):
+#   MARKETING_VERSION             e.g. 1.2.0
+#   BUILD_NUMBER                  e.g. 4  (already written into the Xcode project)
+#   DESTINATION                   testflight (default) | app_store
+#   WHATS_NEW                     release notes / "What to Test" (required for app_store)
+#   APP_STORE_CONNECT_ISSUER_ID   ASC API key issuer id (UUID)
+#   APP_STORE_CONNECT_KEY_ID      ASC API key id (10 chars)
+#   APP_STORE_CONNECT_API_KEY     RAW contents of the AuthKey_XXXX.p8 file (not base64)
+
+require "fileutils"
+require "shellwords"
+require "tmpdir"
+
+default_platform(:ios)
+
+BUNDLE_ID = "com.danieljacius.capitolkey"
+TEAM_ID = "S6AS72Z2CF"
+# This is an SPM-only Capacitor project: there is no App.xcworkspace (no CocoaPods),
+# so we build the .xcodeproj directly.
+XCODE_PROJECT = "App.xcodeproj"
+SCHEME = "App"
+BUILD_DIR = File.expand_path("../build", __dir__)
+
+# --- helpers -----------------------------------------------------------------
+
+def require_env!(name)
+  value = ENV[name].to_s.strip
+  UI.user_error!("Missing required environment variable #{name}") if value.empty?
+  value
+end
+
+# The .p8 may arrive with real newlines (normal) or with literal "\n" sequences
+# if it was pasted into a single-line field. Accept both.
+def asc_key_content
+  raw = require_env!("APP_STORE_CONNECT_API_KEY")
+  raw = raw.gsub('\n', "\n") unless raw.include?("\n")
+  raw.strip + "\n"
+end
+
+def asc_api_key
+  app_store_connect_api_key(
+    key_id: require_env!("APP_STORE_CONNECT_KEY_ID"),
+    issuer_id: require_env!("APP_STORE_CONNECT_ISSUER_ID"),
+    key_content: asc_key_content,
+    is_key_content_base64: false,
+    duration: 1200, # max allowed; spaceship re-issues the token as needed
+    in_house: false
+  )
+end
+
+# xcodebuild needs the key as a FILE for -authenticationKeyPath (cloud signing).
+# It is written to a private temp dir (never inside build/, so it can't end up
+# in an uploaded artifact) and removed in `ensure`.
+def write_signing_key_file
+  dir = Dir.mktmpdir("asc-key", ENV["RUNNER_TEMP"] || Dir.tmpdir)
+  File.chmod(0o700, dir)
+  path = File.join(dir, "AuthKey_#{require_env!('APP_STORE_CONNECT_KEY_ID')}.p8")
+  File.write(path, asc_key_content, perm: 0o600)
+  [dir, path]
+end
+
+def signing_xcargs(key_path)
+  [
+    "-allowProvisioningUpdates",
+    "-authenticationKeyPath", key_path.shellescape,
+    "-authenticationKeyID", require_env!("APP_STORE_CONNECT_KEY_ID").shellescape,
+    "-authenticationKeyIssuerID", require_env!("APP_STORE_CONNECT_ISSUER_ID").shellescape
+  ].join(" ")
+end
+
+# --- lanes -------------------------------------------------------------------
+
+platform :ios do
+  desc "Print/write the next TestFlight build number for MARKETING_VERSION (latest + 1)"
+  lane :next_build_number do
+    api_key = asc_api_key
+    latest = latest_testflight_build_number(
+      api_key: api_key,
+      app_identifier: BUNDLE_ID,
+      version: require_env!("MARKETING_VERSION"),
+      initial_build_number: 0
+    ).to_i
+    next_number = latest + 1
+    UI.success("Latest TestFlight build for #{ENV['MARKETING_VERSION']}: #{latest}; next: #{next_number}")
+    out = File.join(ENV["RUNNER_TEMP"] || Dir.tmpdir, "next_build_number.txt")
+    File.write(out, next_number.to_s)
+    next_number
+  end
+
+  desc "Build, sign (automatic, API key), upload to TestFlight; optionally submit to App Store review"
+  lane :release do
+    version = require_env!("MARKETING_VERSION")
+    build = require_env!("BUILD_NUMBER")
+    destination = (ENV["DESTINATION"] || "testflight").strip
+    whats_new = ENV["WHATS_NEW"].to_s.strip
+
+    UI.user_error!("DESTINATION must be testflight or app_store (got #{destination})") unless %w[testflight app_store].include?(destination)
+    UI.user_error!("WHATS_NEW is required when DESTINATION=app_store") if destination == "app_store" && whats_new.empty?
+
+    api_key = asc_api_key
+    key_dir, key_path = write_signing_key_file
+    metadata_dir = Dir.mktmpdir("deliver-metadata")
+
+    begin
+      FileUtils.mkdir_p(File.join(BUILD_DIR, "logs"))
+
+      build_app(
+        project: XCODE_PROJECT,
+        scheme: SCHEME,
+        configuration: "Release",
+        export_method: "app-store",
+        export_team_id: TEAM_ID,
+        # Automatic signing with the API key (cloud-managed certs/profiles).
+        xcargs: signing_xcargs(key_path),
+        export_xcargs: signing_xcargs(key_path),
+        export_options: {
+          method: "app-store",
+          teamID: TEAM_ID,
+          signingStyle: "automatic",
+          uploadSymbols: true,
+          manageAppVersionAndBuildNumber: false
+        },
+        clean: true,
+        output_directory: BUILD_DIR,
+        output_name: "CapitolKey.ipa",
+        buildlog_path: File.join(BUILD_DIR, "logs"),
+        silent: true
+      )
+
+      ipa = lane_context[SharedValues::IPA_OUTPUT_PATH]
+      UI.user_error!("build_app did not produce an IPA") if ipa.to_s.empty? || !File.exist?(ipa)
+
+      # skip_waiting_for_build_processing is true for a plain TestFlight upload
+      # (fast, but TestFlight then can't set "What to Test" because the build
+      # isn't processed yet). For app_store we DO wait, so the build is
+      # processed before it's attached to the review submission.
+      testflight_args = {
+        api_key: api_key,
+        app_identifier: BUNDLE_ID,
+        ipa: ipa,
+        skip_waiting_for_build_processing: destination != "app_store",
+        distribute_external: false
+      }
+      testflight_args[:changelog] = whats_new unless whats_new.empty?
+      upload_to_testflight(**testflight_args)
+
+      if destination == "app_store"
+        upload_to_app_store(
+          api_key: api_key,
+          app_identifier: BUNDLE_ID,
+          app_version: version,
+          build_number: build,
+          skip_binary_upload: true, # already uploaded by upload_to_testflight
+          skip_screenshots: true,
+          # "What's New" is mandatory for an update. deliver only sends it when
+          # skip_metadata is false, so we point it at an EMPTY metadata dir:
+          # nothing else (description, keywords, ...) gets touched.
+          skip_metadata: false,
+          metadata_path: metadata_dir,
+          release_notes: { "en-US" => whats_new },
+          submit_for_review: true,
+          automatic_release: false, # you click "Release" after approval
+          force: true, # no HTML preview prompt in CI
+          run_precheck_before_submit: false,
+          submission_information: {
+            export_compliance_uses_encryption: false, # Info.plist: ITSAppUsesNonExemptEncryption = false
+            add_id_info_uses_idfa: false # no IDFA/AdSupport in the code; ignored by newer fastlane
+          }
+        )
+      end
+    ensure
+      FileUtils.rm_rf(key_dir)
+      FileUtils.rm_rf(metadata_dir)
+    end
+  end
+end

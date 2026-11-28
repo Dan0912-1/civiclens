@@ -1,0 +1,4 @@
+# App identity for fastlane. No credentials live here: the App Store Connect
+# API key is read from environment variables in the Fastfile.
+app_identifier("com.danieljacius.capitolkey")
+team_id("S6AS72Z2CF") # Apple Developer Team ID (matches DEVELOPMENT_TEAM in the Xcode project)
