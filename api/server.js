@@ -3539,7 +3539,9 @@ const ASK_CACHE_TTL = 6 * 60 * 60 * 1000
 const ASK_STAGE_LABELS = {
   pending: 'Introduced; not yet passed by either chamber',
   passed_one: 'Passed one chamber; the other chamber has not passed it yet',
-  passed_both: 'Passed both chambers; waiting on the executive (President or Governor)',
+  // Covers both an identical text awaiting signature and versions that still
+  // differ (HR 2347: the Senate passed a substitute the House hasn't taken up).
+  passed_both: 'Passed both chambers. If the versions differ, both chambers must agree on one text before it goes to the President or Governor',
   enacted: 'Signed into law',
   dead: 'Vetoed, failed, or withdrawn',
 }

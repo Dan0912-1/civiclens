@@ -264,7 +264,21 @@ function classifyTopics(subjects, title, fullText = null) {
 }
 
 // ─── Status normalization ──────────────────────────────────────────────────
-function normalizeStatus(rawStatus, latestAction) {
+// `originChamber` ("House"/"Senate", or a federal bill type) lets an action by
+// the *other* chamber count: a House bill whose latest action is "Passed
+// Senate with an amendment" or "Message on Senate action sent to the House"
+// has passed both chambers. Without it, HR 2347 (passed by the House, then by
+// the Senate with a substitute) read "introduced": that message matched none
+// of the patterns below. Optional, so state callers are unchanged.
+function originOf(originChamber) {
+  const c = String(originChamber || '').toLowerCase().trim()
+  if (!c) return null
+  if (c === 'house' || /^h(?:r|jres|res|conres)$/.test(c)) return 'house'
+  if (c === 'senate' || /^s(?:jres|res|conres)?$/.test(c)) return 'senate'
+  return null
+}
+
+function normalizeStatus(rawStatus, latestAction, originChamber = null) {
   // Both status descriptor and latest-action text carry stage signal; callers
   // often pass one empty (e.g. Congress.gov sync passes '' for rawStatus), so
   // we scan the combined string instead of treating them separately.
@@ -277,10 +291,50 @@ function normalizeStatus(rawStatus, latestAction) {
   if (/\bvetoed\b/.test(combined)) return 'vetoed'
   if (/\b(failed|defeated|withdrawn|tabled|died)\b/.test(combined)) return 'failed'
   if (/passed\s+both|enrolled|presented\s+to\s+(the\s+)?(president|governor)/.test(combined)) return 'passed_both'
+  const origin = originOf(originChamber)
+  // "S.Amdt.1234 ... agreed to in Senate" is one amendment passing, not the
+  // bill. Keep it away from the chamber rules below.
+  const amendmentAction = /\bamdt\b|\bamendment\s+(?:sa\s*)?\d/.test(combined)
+  if (origin && !amendmentAction) {
+    const other = origin === 'house' ? 'senate' : 'house'
+    // The second chamber passed it, possibly in a different version. Both
+    // chambers have now voted it through; differences get resolved next.
+    const bothPassed = new RegExp(
+      `passed\\s+(?:the\\s+)?${other}|agreed\\s+to\\s+in\\s+(?:the\\s+)?${other}`
+      + `|message\\s+on\\s+${other}\\s+action\\s+(?:sent\\s+to\\s+the\\s+${origin}|received\\s+in\\s+(?:the\\s+)?${origin})`
+      + `|resolving\\s+differences|conference\\s+report|${origin}\\s+agreed\\s+to\\s+(?:the\\s+)?${other}\\s+amendment`
+      + `|agree\\s+to\\s+the\\s+${other}\\s+amendment`)
+    if (bothPassed.test(combined)) return 'passed_both'
+    // The first chamber passed it and it has moved on: its own message to
+    // the other chamber, or the other chamber receiving it ("Received in the
+    // Senate and referred to the Committee on Finance", "Held at the desk").
+    // Checked before the committee pattern, which would otherwise read the
+    // first of those as still in committee. Verified against Congress.gov's
+    // action history: for S 1288 and S 2479, "Held at the desk" is the
+    // House's action right after the Senate passed them.
+    const inSecond = new RegExp(
+      `received\\s+in\\s+(?:the\\s+)?${other}|held\\s+at\\s+the\\s+desk`
+      + `|message\\s+on\\s+${origin}\\s+action\\s+sent\\s+to\\s+the\\s+${other}`)
+    if (inSecond.test(combined)) return 'passed_one'
+  }
+  // A resolution adopted by its chamber ("Resolution agreed to in Senate
+  // without amendment..."). For a simple resolution that is its final vote.
+  if (!amendmentAction && /\bresolution\s+agreed\s+to\s+in\b/.test(combined)) return 'passed_one'
   if (/passed\s+(the\s+)?(house|senate)|\bpassed\b|engrossed/.test(combined)) return 'passed_one'
   if (/floor\s+(vote|consideration|calendar)/.test(combined)) return 'floor_vote'
   if (/committee|reported|markup|subcommittee|referred/.test(combined)) return 'in_committee'
   return 'introduced'
+}
+
+// A bill only moves forward through these. The latest action alone often
+// can't show that ("Held at the desk" after passing one chamber), so the
+// sync keeps the stored stage when a new action would rank lower. Terminal
+// stages are left out on purpose: "failed" matches loosely ("Motion to
+// recommit failed"), and a bill has to be able to leave it.
+const STAGE_RANK = { introduced: 0, in_committee: 1, floor_vote: 2, passed_one: 3, passed_both: 4 }
+function laterStage(stored, computed) {
+  if (!(stored in STAGE_RANK) || !(computed in STAGE_RANK)) return computed
+  return STAGE_RANK[stored] > STAGE_RANK[computed] ? stored : computed
 }
 
 // ─── Congress.gov sync ─────────────────────────────────────────────────────
@@ -316,6 +370,21 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
 
     if (!bills.length) break
 
+    // Stages already stored for this page, so a procedural latest action
+    // ("Held at the desk") can't drag a bill back from "passed" to
+    // "introduced". One read per page of 250; on error, sync as before.
+    const storedStages = new Map()
+    try {
+      const ids = bills.map(b => `${congress}-${b.type?.toLowerCase() || ''}-${b.number}`)
+      const { data: existing } = await supabase
+        .from('bills')
+        .select('congress_bill_id, status_stage')
+        .in('congress_bill_id', ids)
+      for (const r of existing || []) storedStages.set(r.congress_bill_id, r.status_stage)
+    } catch (err) {
+      console.warn('[sync:congress] stored-stage lookup failed, stages may regress this run:', err.message)
+    }
+
     for (const bill of bills) {
       // Stop if we've gone past our since date
       if (bill.updateDate && bill.updateDate < sinceDate) {
@@ -336,7 +405,9 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
         bill_number: billNumber,
         title: bill.title || '',
         status: bill.latestAction?.text || '',
-        status_stage: normalizeStatus('', bill.latestAction?.text),
+        // Never moves backward (see laterStage); origin chamber lets "Passed
+        // Senate" count as the second chamber for a House bill.
+        status_stage: laterStage(storedStages.get(congressBillId), normalizeStatus('', bill.latestAction?.text, bill.originChamber || billType)),
         latest_action: bill.latestAction?.text || null,
         latest_action_date: bill.latestAction?.actionDate || null,
         origin_chamber: bill.originChamber || null,
@@ -2749,6 +2820,7 @@ export {
   extractTextFromHtml,
   classifyTopics,
   normalizeStatus,
+  laterStage,
   STATE_NAMES,
   URL_SYNTHESIZERS,
 }

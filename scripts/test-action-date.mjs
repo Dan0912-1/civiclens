@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import { classifyActionDate, describeLatestAction, formatActionDate } from '../src/lib/actionDate.js'
 import { computeScore } from '../api/billRanker.js'
-import { normalizeStatus } from '../api/billSync.js'
+import { normalizeStatus, laterStage } from '../api/billSync.js'
 
 const TODAY = '2026-09-28'
 let passed = 0
@@ -86,6 +86,45 @@ check('normalizeStatus: effective-date actions are enacted', () => {
   }
   assert.equal(normalizeStatus('bill', 'Amendment to effective date adopted'), 'introduced')
   assert.equal(normalizeStatus('bill', 'Public Hearing'), 'introduced')
+})
+
+check('normalizeStatus: the second chamber acting means both passed (HR 2347)', () => {
+  // HR 2347 read "introduced" after the Senate passed it with a substitute.
+  assert.equal(normalizeStatus('', 'Message on Senate action sent to the House.', 'House'), 'passed_both')
+  assert.equal(normalizeStatus('', 'Message on Senate action sent to the House.', 'hr'), 'passed_both')
+  assert.equal(normalizeStatus('', 'Passed Senate with an amendment by Yea-Nay Vote. 60 - 38.', 'hr'), 'passed_both')
+  assert.equal(normalizeStatus('', 'Passed/agreed to in House: On motion to suspend the rules and pass the bill Agreed to by the Yeas and Nays.', 's'), 'passed_both')
+  assert.equal(normalizeStatus('', 'Message on House action received in Senate and at desk: House amendment to Senate bill.', 'Senate'), 'passed_both')
+  assert.equal(normalizeStatus('', 'Resolving differences -- House actions: On motion that the House agree to the Senate amendment Agreed to by voice vote.', 'hr'), 'passed_both')
+})
+
+check('normalizeStatus: in the second chamber means the first passed it', () => {
+  // ~600 House bills read "in committee" or "introduced" from these.
+  assert.equal(normalizeStatus('', 'Received in the Senate and Read twice and referred to the Committee on Finance.', 'hr'), 'passed_one')
+  assert.equal(normalizeStatus('', 'Received in the Senate.', 'hr'), 'passed_one')
+  // S 1288 / S 2479: the House's "Held at the desk" right after Senate passage.
+  assert.equal(normalizeStatus('', 'Held at the desk.', 's'), 'passed_one')
+  assert.equal(normalizeStatus('', 'Message on Senate action sent to the House.', 's'), 'passed_one')
+  assert.equal(normalizeStatus('', 'Resolution agreed to in Senate without amendment and with a preamble by Unanimous Consent.', 'sres'), 'passed_one')
+})
+
+check('normalizeStatus: an amendment passing is not the bill passing', () => {
+  assert.equal(normalizeStatus('', 'S.Amdt.3456 Amendment SA 3456 agreed to in Senate by Voice Vote.', 'hr'), 'introduced')
+})
+
+check('normalizeStatus: no origin chamber behaves as before (state callers)', () => {
+  assert.equal(normalizeStatus('', 'Message on Senate action sent to the House.'), 'introduced')
+  assert.equal(normalizeStatus('', 'Referred to the Committee on Ways and Means.', 'hr'), 'in_committee')
+  assert.equal(normalizeStatus('', 'On passage Passed by the Yeas and Nays: 250 - 170 (Roll no. 123).', 'hr'), 'passed_one')
+})
+
+check('laterStage: never moves a bill backward, but terminal stages can change', () => {
+  assert.equal(laterStage('passed_one', 'introduced'), 'passed_one')
+  assert.equal(laterStage('passed_both', 'in_committee'), 'passed_both')
+  assert.equal(laterStage('introduced', 'passed_one'), 'passed_one')
+  assert.equal(laterStage('passed_both', 'enacted'), 'enacted')
+  assert.equal(laterStage('failed', 'in_committee'), 'in_committee')
+  assert.equal(laterStage(undefined, 'in_committee'), 'in_committee')
 })
 
 console.log(`\n${passed} action-date checks passed`)
