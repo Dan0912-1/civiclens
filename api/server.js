@@ -21,7 +21,7 @@ import { billUpdateEmail } from './emailTemplates.js'
 import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts } from './billSync.js'
 import { runRanker } from './billRanker.js'
 import { legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, LEGISCAN_MIN_INTERVAL_MS } from './legiscanClient.js'
-import { pickBillContent, extractStructuredExcerpt, crsSummaryIsStale } from './billExcerpt.js'
+import { pickBillContent, extractStructuredExcerpt, crsSummaryIsStale, textIsWholeSubstitute } from './billExcerpt.js'
 import { loadPDFParse } from './pdfLoader.js'
 import { verifyAccessToken } from './authVerify.js'
 import { registerSitemapRoutes } from './sitemap.js'
@@ -55,6 +55,16 @@ import {
   neutralityCorrection,
   tradeoffsCorrection,
   simplifyCorrection,
+  pointsBackWithoutTopic,
+  lastReplyHasReferent,
+  whichPartReply,
+  simplifyTarget,
+  staysOnTopic,
+  splitQuestionParts,
+  unsupportedExemptionClaims,
+  exemptionCorrection,
+  removeSentences,
+  stripReplacedPreamble,
 } from './billQuestions.js'
 import { civicsLinkFor } from './stateLegislatures.js'
 import { registerBillOgImageRoutes } from './billOgImage.js'
@@ -3664,20 +3674,55 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
   const simplifyLimit = isSimplifyRequest(q) ? simplifyWordLimit(safeHistory) : null
   const usedQuotes = [...sanitizeShownQuotes(shownQuotes), ...safeHistory.map(t => t.quote).filter(Boolean)]
   const vagueFollowUp = isVagueFollowUp(q, safeHistory)
+  const pointsBack = pointsBackWithoutTopic(q)
+
+  // "Can you explain that last part more simply?" right after a refusal (or
+  // as the first question) has nothing to point at. Ask which part, with
+  // options, instead of letting the model pick some provision to simplify.
+  if (pointsBack && !lastReplyHasReferent(safeHistory)) {
+    console.log(`[ask] ${label}: follow-up points at no earlier answer${safeHistory.length ? ` (last reply: ${safeHistory[safeHistory.length - 1].kind || 'refusal'})` : ''}, asking which part`)
+    return res.json({ ...whichPartReply(safeHistory), link: null, sources: [], personalized: false })
+  }
+  // A "simpler" follow-up rewrites a specific piece of text: the last answer,
+  // or the part of it the reader names. Only when the question names nothing
+  // else ("explain the tax credit more simply" is a new question).
+  const target = simplifyLimit && pointsBack ? simplifyTarget(q, safeHistory) : null
+  const simplifyText = target?.text || null
+  const simplifyMax = target?.scope === 'part' ? Math.max(30, wordCount(target.text)) : simplifyLimit
+  // "Walk me through it section by section, who enforces it, and how it
+  // applies to state prisons": every part gets answered, or marked as not in
+  // the bill text.
+  const questionParts = wantsTradeoffs || simplifyLimit || vagueFollowUp ? [] : splitQuestionParts(q)
 
   try {
-    const billData = await loadQuestionBillData(bill)
+    const loaded = await loadQuestionBillData(bill)
+    // A whole-text substitute opens by quoting the title of the bill it
+    // replaced (HR 2347: a tax exclusion). Only the inserted text is sent,
+    // and the summary the reader saw is left out, since a cached one may
+    // have been written about the replaced text.
+    const billType = String(bill.type || '').toLowerCase().replace(/\./g, '')
+    const substitute = !bill.isStateBill && !!loaded?.text && textIsWholeSubstitute(loaded.text, billType)
+    const strippedText = substitute ? stripReplacedPreamble(loaded.text) : null
+    const billData = strippedText && strippedText !== loaded.text
+      ? { ...loaded, text: strippedText, wordCount: strippedText.split(/\s+/).length, structuredExcerpt: extractStructuredExcerpt(strippedText) }
+      : loaded
     const trustedBill = buildTrustedBill(bill, billData?.meta)
     const interests = usesProfile && Array.isArray(profile.interests) ? profile.interests : []
     const { billContent, sources, blocks } = buildBillContent(billData, {
       userInterests: interests,
-      pickText: text => selectSectionsForQuestion(text, q, { maxWords: BILL_TEXT_WORD_LIMIT }),
+      pickText: text => selectSectionsForQuestion(text, q, { maxWords: BILL_TEXT_WORD_LIMIT, parts: questionParts }),
     })
     // Excerpted text must not turn into "the bill doesn't say": the model
     // only knows the bill is silent if it saw all of it.
     let contextNote = buildContextNote(blocks)
     if (blocks.text && blocks.textStrategy !== 'full') {
       contextNote += ' Parts of this long bill were left out to fit. If the text shown doesn\'t answer the question, say the parts of the bill you can see don\'t cover it and suggest reading the full text; don\'t claim the bill doesn\'t address it.'
+    }
+    if (blocks.textStrategy === 'question_overview') {
+      contextNote += ' Describe the bill by its main parts as the table of contents lays them out. Don\'t present one provision as what the whole bill is about.'
+    }
+    if (substitute && !blocks.replaced) {
+      contextNote += ' This version replaced the bill\'s earlier text in full ("strike all after the enacting clause"). Describe only the text below.'
     }
     const billLines = [
       `- Bill: ${trustedBill.type.toUpperCase()} ${trustedBill.number} (${trustedBill.isStateBill ? `${trustedBill.state} State Legislature` : `${trustedBill.congress}th Congress`})`,
@@ -3700,14 +3745,16 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       billLines,
       contextNote,
       billContent,
-      analysis: sanitizeAnalysis(analysis),
+      analysis: substitute ? null : sanitizeAnalysis(analysis),
       history: safeHistory,
       shownQuotes: usedQuotes,
       question: q,
       questionClass,
       wantsTradeoffs,
-      simplifyLimit,
+      simplifyLimit: simplifyMax,
+      simplifyText,
       vagueFollowUp,
+      questionParts,
       correction,
     })
 
@@ -3727,7 +3774,8 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
     }
 
     // Civics answers get an official link chosen here, never by the model.
-    const finish = shaped => ({
+    // partsMissing only drives the retry above; it isn't sent to the client.
+    const finish = ({ partsMissing: _partsMissing, ...shaped }) => ({
       ...shaped,
       link: shaped.kind === 'civics' ? civicsLinkFor({ question: q, bill: trustedBill }) : null,
       sources,
@@ -3742,6 +3790,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       // (no tradeoffs on a tradeoffs question, a "simpler" answer that grew).
       // Better than nothing if every regenerate attempt fails.
       let usable = null
+      let exemptionRetried = false
       for (let attempt = 0; attempt < 3; attempt++) {
         if (!tryConsumeAnthropicQuota()) {
           throw Object.assign(new Error('Service temporarily at capacity'), { statusCode: 503 })
@@ -3762,7 +3811,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
         }
         let shaped
         try {
-          shaped = shapeModelAnswer(extractJson(llm.text), source, { question: q, usedQuotes })
+          shaped = shapeModelAnswer(extractJson(llm.text), source, { question: q, usedQuotes, parts: questionParts, quoteSource: blocks.textContent || '' })
         } catch (err) {
           lastError = err
           console.log(`[ask] ${label}: ${err.message}, retry ${attempt + 1}`)
@@ -3776,6 +3825,20 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
           correction = neutralityCorrection(violation)
           continue
         }
+        // "The bill exempts federal facilities" has to be in the bill text.
+        // One regenerate naming the sentence; after that it comes out.
+        const unsupported = unsupportedExemptionClaims(shaped.answer, source)
+        if (unsupported.length) {
+          if (!exemptionRetried && attempt < 2) {
+            exemptionRetried = true
+            correction = exemptionCorrection(unsupported[0])
+            console.warn(`[ask] ${label}: exemption claim not found in the bill text ("${unsupported[0].slice(0, 120)}"), regenerating`)
+            continue
+          }
+          console.warn(`[ask] ${label}: removed ${unsupported.length} unsupported exemption claim(s)`)
+          shaped = { ...shaped, answer: removeSentences(shaped.answer, unsupported) }
+          if (shaped.answer.length < 10) { lastError = new Error('validation: answer empty after removing unsupported claims'); continue }
+        }
         const words = wordCount(shaped.answer)
         // Asking "which part?" is only for an unnamed part ("explain that
         // part"). Anywhere else it's a non-answer.
@@ -3783,9 +3846,13 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
           ? { why: 'asked which part without cause', fix: 'Your previous draft asked which part they meant, but the question is clear: answer it directly (simplify your whole last answer if that is what they asked). Do not set "kind" to "clarify".' }
           : wantsTradeoffs && !shaped.tradeoffs && !['off_topic', 'clarify', 'civics'].includes(shaped.kind)
             ? { why: 'no tradeoffs', fix: tradeoffsCorrection() }
-            : simplifyLimit && shaped.kind !== 'clarify' && words > simplifyLimit
-              ? { why: `simpler answer too long (${words}>${simplifyLimit} words)`, fix: simplifyCorrection(words, simplifyLimit) }
-              : null
+            : simplifyMax && shaped.kind !== 'clarify' && words > simplifyMax
+              ? { why: `simpler answer too long (${words}>${simplifyMax} words)`, fix: simplifyCorrection(words, simplifyMax) }
+              : simplifyText && !staysOnTopic(shaped.answer, simplifyText)
+                ? { why: 'simpler answer changed topic', fix: 'Your previous draft talked about something the TEXT TO SIMPLIFY does not mention. Rewrite only that text, more simply, and add nothing else.' }
+                : shaped.partsMissing
+                  ? { why: `${shaped.partsMissing} of ${questionParts.length} parts unanswered`, fix: `Your previous draft did not answer every part of the question. Fill "parts" with exactly ${questionParts.length} entries, one per listed part in order. For a part the BILL block doesn't answer, set "in_bill" to false and start its answer with "The bill text doesn't say." (rule 15).` }
+                  : null
         if (softMiss && attempt < 2) {
           // A needless "which part?" is not worth showing even as a last resort.
           if (shaped.kind !== 'clarify' || vagueFollowUp) usable = shaped
@@ -3793,7 +3860,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
           console.log(`[ask] ${label}: ${softMiss.why}, regenerating`)
           continue
         }
-        console.log(`[ask] ${label} kind=${shaped.kind}${shaped.quote ? ' +quote' : ''}${shaped.tradeoffs ? ` +tradeoffs(${shaped.tradeoffs.benefits.length})` : ''}${correction ? ' (regenerated)' : ''} text=${blocks.textStrategy || 'none'} via ${llm.provider} (${llm.usage.input_tokens}→${llm.usage.output_tokens} tokens)`)
+        console.log(`[ask] ${label} kind=${shaped.kind}${shaped.quote ? ' +quote' : ''}${questionParts.length ? ` parts=${questionParts.length}` : ''}${simplifyText ? ` simplify=${target.scope}` : ''}${shaped.tradeoffs ? ` +tradeoffs(${shaped.tradeoffs.benefits.length})` : ''}${correction ? ' (regenerated)' : ''} text=${blocks.textStrategy || 'none'} via ${llm.provider} (${llm.usage.input_tokens}→${llm.usage.output_tokens} tokens)`)
         return finish(shaped)
       }
       // An answer that failed the neutrality screen is never shown.
@@ -5401,6 +5468,7 @@ function buildBillContent(billData, { userInterests = [], pickText = null } = {}
       topic_sections: `BILL TEXT — SECTIONS RELEVANT TO YOUR INTERESTS (${userInterests.join(', ')})`,
       smart_truncate: `BILL TEXT EXCERPTS (head + middle + tail of ${totalWords} words, ${billData.version})`,
       question_sections: `BILL TEXT — SECTIONS MATCHING THE READER'S QUESTION (from ${totalWords} words, ${billData.version}; gaps marked [...other sections omitted...])`,
+      question_overview: `BILL TEXT — TITLE, TABLE OF CONTENTS AND SECTION OPENINGS (from ${totalWords} words, ${billData.version})`,
     }
     const label = labelByStrategy[strategy] || `BILL TEXT (${billData.version})`
     billContent += `${label}:\n${content}\n`
@@ -5410,10 +5478,14 @@ function buildBillContent(billData, { userInterests = [], pickText = null } = {}
       strategy === 'full' ? `full bill text${via}`
       : strategy === 'topic_sections' ? `topic-filtered sections${via}`
       : strategy === 'question_sections' ? `bill sections matching your question${via}`
+      : strategy === 'question_overview' ? `the bill's table of contents and section openings${via}`
       : `sampled bill text${via}`
     sources.push(srcTail)
     blocks.text = true
     blocks.textStrategy = strategy
+    // Only the bill text, for Ask's fallback quote ("From the bill text"
+    // must never show summary wording).
+    blocks.textContent = content
   }
 
   if (!billContent) {
@@ -5451,6 +5523,7 @@ function baseContextNote(blocks) {
     const what = blocks.textStrategy === 'full' ? 'the full bill text'
       : blocks.textStrategy === 'topic_sections' ? 'sections of the bill selected for relevance to this student\'s interests'
       : blocks.textStrategy === 'question_sections' ? 'sections of a long bill selected because they match the reader\'s question; other sections are omitted'
+      : blocks.textStrategy === 'question_overview' ? 'a long bill\'s title, table of contents and the opening words of its sections (plus any sections matching the rest of the question), not its full text'
       : 'head/middle/tail excerpts of a long bill — gaps are marked with [...N words omitted...]'
     return `CONTEXT NOTE: You are reading ${what}. Base your analysis on this text.`
   }
