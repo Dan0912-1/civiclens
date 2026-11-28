@@ -28,6 +28,21 @@ import { registerSitemapRoutes } from './sitemap.js'
 import { registerBillRenderRoutes } from './billRenderer.js'
 import { registerTopicRoutes } from './topics.js'
 import { resolveStateBillRow, slugifySession } from './stateBills.js'
+import {
+  BILL_QA_SYSTEM_PROMPT,
+  ELECTORAL_RESPONSE,
+  NEUTRAL_FALLBACK,
+  QUESTION_MIN_CHARS,
+  QUESTION_MAX_CHARS,
+  normalizeQuestion,
+  sanitizeHistory,
+  classifyQuestion,
+  isPersonalQuestion,
+  findNeutralityViolation,
+  shapeModelAnswer,
+  selectSectionsForQuestion,
+  buildQuestionUserPrompt,
+} from './billQuestions.js'
 import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
 import { parseBillNumberQuery, exactBillMatches } from './billSearch.js'
@@ -2723,14 +2738,17 @@ const FAMILY_PROMPT_LABELS = {
   foster:      'foster care or group home',
 }
 
+function employmentPromptLabel(employment) {
+  return employment === 'full_time' ? 'Yes — full-time job'
+    : employment === 'part_time' ? 'Yes — part-time job'
+    : employment === 'self_employed' ? 'Yes — self-employed'
+    : employment === 'retired' ? 'No — retired'
+    : 'No'
+}
+
 function buildUserPrompt(profile, bill, billContent, contextNote = '') {
   const norm = normalizeProfile(profile)
-  const employmentLabel =
-    norm.employment === 'full_time' ? 'Yes — full-time job'
-    : norm.employment === 'part_time' ? 'Yes — part-time job'
-    : norm.employment === 'self_employed' ? 'Yes — self-employed'
-    : norm.employment === 'retired' ? 'No — retired'
-    : 'No'
+  const employmentLabel = employmentPromptLabel(norm.employment)
   const familyLabel = norm.familySituation.length
     ? norm.familySituation.map(v => FAMILY_PROMPT_LABELS[v] || v).join(', ')
     : 'Not specified'
@@ -3475,6 +3493,263 @@ app.post('/api/share-post', personalizeLimiter, async (req, res) => {
     }
   }
   res.status(502).json({ error: 'Draft generation failed', detail: lastError, retryable: true })
+})
+
+// ─── Ask about this bill (follow-up questions) ──────────────────────────────
+// A reader on a bill's detail page asks a question; the answer comes from the
+// same bill text personalization uses. The prompt, the question pre-screen,
+// the neutrality screen and quote verification live in api/billQuestions.js.
+
+// Same anonymous-NAT reasoning as the other LLM ceilings (see NOTE ON THE
+// ANONYMOUS CEILINGS): sized for a class asking at once on one school IP,
+// with an hourly ceiling so one key can't run up an open-ended bill.
+const askLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 100,
+  keyGenerator: userOrIpKey,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Lots of questions at once. Please wait a moment and try again.' },
+})
+const askHourlyLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 400,
+  keyGenerator: userOrIpKey,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'You\'ve asked a lot of questions this hour. Please try again later.' },
+})
+
+const ASK_CACHE_TTL = 6 * 60 * 60 * 1000
+const ASK_STAGE_LABELS = {
+  pending: 'Introduced; not yet passed by either chamber',
+  passed_one: 'Passed one chamber; the other chamber has not passed it yet',
+  passed_both: 'Passed both chambers; waiting on the executive (President or Governor)',
+  enacted: 'Signed into law',
+  dead: 'Vetoed, failed, or withdrawn',
+}
+
+// The same text the reader's personalized summary was built from: our bills
+// table for state bills (never client-supplied text), fetchBillContent for
+// federal ones. A state bill number can repeat across sessions, so prefer the
+// session the reader is looking at.
+// Log label (and state-bill memo key) for a question's bill. State bill
+// numbers repeat across states and sessions, so billIdentityKey's
+// type+number+congress isn't specific enough for them.
+function questionBillLabel(bill) {
+  const type = String(bill.type || '').toLowerCase().replace(/\./g, '')
+  return bill.isStateBill
+    ? `${String(bill.state || '').toUpperCase()}-${slugifySession(bill.session || '') || 'any'}-${type}${bill.number}`
+    : `US-${bill.congress}-${type}${bill.number}`
+}
+
+async function loadQuestionBillData(bill) {
+  const empty = { text: null, wordCount: 0, version: '', crsSummary: null, crsVersion: '' }
+  const billType = String(bill.type || '').toLowerCase().replace(/\./g, '')
+  if (!bill.isStateBill) {
+    return fetchBillContent(bill.congress, billType, bill.number, bill.legiscan_bill_id)
+  }
+  if (!supabase) return empty
+  // A conversation is several questions about one bill in a row, so keep the
+  // row in memory instead of paying a Supabase round trip per question.
+  const memoKey = `qa-st-${questionBillLabel(bill)}`
+  const memo = getCache(memoKey)
+  if (memo) return memo
+  const { data: rows, error } = await supabase
+    .from('bills')
+    .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, url, title, latest_action, latest_action_date, full_text, section_topic_scores, structured_excerpt')
+    .eq('jurisdiction', String(bill.state || '').toUpperCase())
+    .eq('bill_type', billType)
+    .eq('bill_number', bill.number)
+    .limit(5)
+  if (error || !rows?.length) return empty
+  const want = bill.session ? slugifySession(bill.session) : ''
+  const sameSession = want ? rows.filter(r => slugifySession(r.session) === want) : []
+  const dbBill = (sameSession.length ? sameSession : rows)
+    .slice()
+    .sort((a, b) => String(b.latest_action_date || '').localeCompare(String(a.latest_action_date || '')))[0]
+  const fromDb = !!dbBill.full_text
+  const text = dbBill.full_text || (dbBill.openstates_id ? await fetchBillText(supabase, dbBill) : null)
+  // Title and status from our own row, so the prompt never carries
+  // client-supplied metadata for a state bill (buildTrustedBill prefers meta).
+  const meta = {
+    title: dbBill.title || '',
+    latestAction: dbBill.latest_action || '',
+    latestActionDate: dbBill.latest_action_date || '',
+  }
+  const result = text
+    ? {
+      text,
+      wordCount: text.split(/\s+/).length,
+      version: fromDb ? 'local' : 'openstates_html',
+      origin: fromDb ? 'local' : undefined,
+      crsSummary: null,
+      crsVersion: '',
+      sectionTopicScores: dbBill.section_topic_scores || null,
+      structuredExcerpt: dbBill.structured_excerpt || null,
+      meta,
+    }
+    : { ...empty, meta }
+  if (text) setCache(memoKey, result, 30 * 60 * 1000)
+  return result
+}
+
+function questionProfileLines(profile) {
+  const norm = normalizeProfile(profile)
+  const family = norm.familySituation.length
+    ? norm.familySituation.map(v => FAMILY_PROMPT_LABELS[v] || v).join(', ')
+    : ''
+  return [
+    norm.state && `- State: ${norm.state}`,
+    norm.age && `- Age: ${norm.age}`,
+    `- Working: ${employmentPromptLabel(norm.employment)}`,
+    family && `- Household: ${family}`,
+    norm.interests.length && `- Top interests: ${norm.interests.join(', ')}`,
+    norm.subInterests.length && `- Specific issues: ${norm.subInterests.join(', ')}`,
+    norm.career && `- Field of work or interest: ${norm.career}`,
+    norm.additionalContext && `- Other context: ${norm.additionalContext}`,
+  ].filter(Boolean).join('\n')
+}
+
+app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) => {
+  const { bill, question, history, profile, analysis } = req.body || {}
+  if (!bill || typeof bill !== 'object' || !bill.type || bill.number == null) {
+    return res.status(400).json({ error: 'bill (with type and number) is required' })
+  }
+  const q = normalizeQuestion(question)
+  if (q.length < QUESTION_MIN_CHARS) {
+    return res.status(400).json({ error: 'Please type a question.' })
+  }
+  if (q.length > QUESTION_MAX_CHARS) {
+    return res.status(400).json({ error: `Questions must be ${QUESTION_MAX_CHARS} characters or fewer.` })
+  }
+  if (profile != null) {
+    const profileErrors = validateProfileShape(profile)
+    if (profileErrors.length) return res.status(400).json({ error: profileErrors.join(', ') })
+  }
+
+  const label = questionBillLabel(bill)
+  const questionClass = classifyQuestion(q)
+  // Elections, candidates and parties: a fixed, reviewed reply. Never generated.
+  if (questionClass === 'electoral') {
+    console.log(`[ask] ${label}: electoral question answered with the fixed reply`)
+    return res.json({ ...ELECTORAL_RESPONSE, followUps: [...ELECTORAL_RESPONSE.followUps], sources: [], personalized: false })
+  }
+
+  const safeHistory = sanitizeHistory(history)
+  const usesProfile = !!profile && isPersonalQuestion(q)
+  const bucket = billStatusBucket(bill)
+
+  try {
+    const billData = await loadQuestionBillData(bill)
+    const trustedBill = buildTrustedBill(bill, billData?.meta)
+    const interests = usesProfile && Array.isArray(profile.interests) ? profile.interests : []
+    const { billContent, sources, blocks } = buildBillContent(billData, {
+      userInterests: interests,
+      pickText: text => selectSectionsForQuestion(text, q, { maxWords: BILL_TEXT_WORD_LIMIT }),
+    })
+    // Excerpted text must not turn into "the bill doesn't say": the model
+    // only knows the bill is silent if it saw all of it.
+    let contextNote = buildContextNote(blocks)
+    if (blocks.text && blocks.textStrategy !== 'full') {
+      contextNote += ' Parts of this long bill were left out to fit. If the text shown doesn\'t answer the question, say the parts of the bill you can see don\'t cover it and suggest reading the full text; don\'t claim the bill doesn\'t address it.'
+    }
+    const billLines = [
+      `- Bill: ${trustedBill.type.toUpperCase()} ${trustedBill.number} (${trustedBill.isStateBill ? `${trustedBill.state} State Legislature` : `${trustedBill.congress}th Congress`})`,
+      `- Title: ${trustedBill.title || 'Not available'}`,
+      `- Chamber: ${trustedBill.originChamber || (trustedBill.isStateBill ? 'State legislature' : 'Congress')}`,
+      latestActionPromptLines(trustedBill),
+      `- Current stage: ${ASK_STAGE_LABELS[bucket]}`,
+      // Without it the model writes "takes effect October 1" about a date
+      // that has already passed.
+      `- Today's date: ${new Date().toISOString().slice(0, 10)}`,
+    ].join('\n')
+    // Exempt list for the neutrality screen: the bill's own words can be
+    // quoted even when they are loaded.
+    const source = `${trustedBill.title}\n${billContent}`
+
+    const promptFor = correction => buildQuestionUserPrompt({
+      profileLines: usesProfile ? questionProfileLines(profile) : '',
+      billLines,
+      contextNote,
+      billContent,
+      analysis: sanitizeAnalysis(analysis),
+      history: safeHistory,
+      question: q,
+      questionClass,
+      correction,
+    })
+
+    // The cache key is the prompt itself. Title, latest action and the
+    // summary the reader saw all arrive from the client, so keying on bill +
+    // question alone would let one edited request decide the cached answer
+    // every other student gets for that question. Hashing everything the
+    // model reads means a cached answer is only ever reused for an identical
+    // prompt. A follow-up's prompt includes its history, so only a
+    // conversation's first question is worth caching.
+    const cacheKey = safeHistory.length
+      ? null
+      : `ask-v1-${crypto.createHash('sha256').update(promptFor(null)).digest('hex').slice(0, 40)}`
+    if (cacheKey) {
+      const hit = getCache(cacheKey)
+      if (hit) return res.json(hit)
+    }
+
+    const generate = async () => {
+      let correction = null
+      let lastError = null
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (!tryConsumeAnthropicQuota()) {
+          throw Object.assign(new Error('Service temporarily at capacity'), { statusCode: 503 })
+        }
+        let llm
+        try {
+          llm = await callLLM({
+            system: BILL_QA_SYSTEM_PROMPT,
+            userPrompt: promptFor(correction),
+            maxTokens: 700,
+            temperature: 0.2,
+            timeoutMs: 25000,
+          })
+        } catch (err) {
+          lastError = err
+          await new Promise(r => setTimeout(r, 600 * 2 ** attempt + Math.floor(Math.random() * 300)))
+          continue
+        }
+        let shaped
+        try {
+          shaped = shapeModelAnswer(extractJson(llm.text), source)
+        } catch (err) {
+          lastError = err
+          console.log(`[ask] ${label}: ${err.message}, retry ${attempt + 1}`)
+          continue
+        }
+        const violation = findNeutralityViolation(shaped.answer, source)
+        if (violation) {
+          console.warn(`[ask] ${label}: neutrality screen tripped (${violation.id}: "${violation.match}")${correction ? ', using the neutral fallback' : ', regenerating'}`)
+          if (correction) break
+          correction = violation.describe
+          continue
+        }
+        console.log(`[ask] ${label} kind=${shaped.kind}${shaped.quote ? ' +quote' : ''}${correction ? ' (regenerated)' : ''} text=${blocks.textStrategy || 'none'} via ${llm.provider} (${llm.usage.input_tokens}→${llm.usage.output_tokens} tokens)`)
+        return { ...shaped, sources, personalized: usesProfile }
+      }
+      // An answer that failed the screen is never shown, even if the
+      // regenerate attempt then errored for some other reason.
+      if (correction) {
+        return { ...NEUTRAL_FALLBACK, followUps: [...NEUTRAL_FALLBACK.followUps], sources, personalized: false }
+      }
+      console.error(`[ask] ${label}: failed after retries:`, lastError?.message)
+      throw Object.assign(new Error('Could not answer right now'), { statusCode: 502 })
+    }
+
+    const result = cacheKey ? await dedup(cacheKey, generate) : await generate()
+    if (cacheKey) setCache(cacheKey, result, ASK_CACHE_TTL)
+    return res.json(result)
+  } catch (err) {
+    if (!err.statusCode) console.error(`[ask] ${label}: unexpected error:`, err.message)
+    return res.status(err.statusCode || 502).json({ error: 'Could not answer that right now. Please try again.', retryable: true })
+  }
 })
 
 // ─── Auth helper ─────────────────────────────────────────────────────────────
@@ -4946,7 +5221,10 @@ async function fetchBillContent(congress, type, number, legiscanBillId) {
 }
 
 // Build the content string for the personalization prompt
-function buildBillContent(billData, { userInterests = [] } = {}) {
+// `pickText`, when given, gets first say on which part of a long bill's text
+// to include (the question endpoint picks sections matching the question). It
+// returns { content, strategy } or null to fall back to the default picker.
+function buildBillContent(billData, { userInterests = [], pickText = null } = {}) {
   let billContent = ''
   let sources = []
   const blocks = { crs: false, structured: false, text: false, textStrategy: null }
@@ -4989,7 +5267,7 @@ function buildBillContent(billData, { userInterests = [] } = {}) {
       ? 'state legislature website'
       : billData.version === 'local' ? 'our bill database' : null
 
-    const { content, strategy } = pickBillContent(billData.text, {
+    const { content, strategy } = (pickText && pickText(billData.text)) || pickBillContent(billData.text, {
       maxWords: BILL_TEXT_WORD_LIMIT,
       userInterests,
       // Pass precomputed scores if the sync job populated them. When valid
@@ -4998,10 +5276,12 @@ function buildBillContent(billData, { userInterests = [] } = {}) {
       precomputedScores: billData.sectionTopicScores || null,
     })
 
+    const totalWords = (billData.wordCount || billData.text.split(/\s+/).length).toLocaleString()
     const labelByStrategy = {
       full: `FULL BILL TEXT (${billData.version})`,
       topic_sections: `BILL TEXT — SECTIONS RELEVANT TO YOUR INTERESTS (${userInterests.join(', ')})`,
-      smart_truncate: `BILL TEXT EXCERPTS (head + middle + tail of ${billData.wordCount.toLocaleString()} words, ${billData.version})`,
+      smart_truncate: `BILL TEXT EXCERPTS (head + middle + tail of ${totalWords} words, ${billData.version})`,
+      question_sections: `BILL TEXT — SECTIONS MATCHING THE READER'S QUESTION (from ${totalWords} words, ${billData.version}; gaps marked [...other sections omitted...])`,
     }
     const label = labelByStrategy[strategy] || `BILL TEXT (${billData.version})`
     billContent += `${label}:\n${content}\n`
@@ -5010,6 +5290,7 @@ function buildBillContent(billData, { userInterests = [] } = {}) {
     const srcTail =
       strategy === 'full' ? `full bill text${via}`
       : strategy === 'topic_sections' ? `topic-filtered sections${via}`
+      : strategy === 'question_sections' ? `bill sections matching your question${via}`
       : `sampled bill text${via}`
     sources.push(srcTail)
     blocks.text = true
@@ -5041,7 +5322,11 @@ function buildContextNote(blocks) {
     return 'CONTEXT NOTE: You have a STRUCTURED SUMMARY of the bill followed by bill-text excerpts. Describe overall scope from the structured summary; pull specific numbers, dates, and mechanisms from the excerpts.'
   }
   if (blocks.text) {
-    return `CONTEXT NOTE: You are reading ${blocks.textStrategy === 'full' ? 'the full bill text' : blocks.textStrategy === 'topic_sections' ? 'sections of the bill selected for relevance to this student\'s interests' : 'head/middle/tail excerpts of a long bill — gaps are marked with [...N words omitted...]'}. Base your analysis on this text.`
+    const what = blocks.textStrategy === 'full' ? 'the full bill text'
+      : blocks.textStrategy === 'topic_sections' ? 'sections of the bill selected for relevance to this student\'s interests'
+      : blocks.textStrategy === 'question_sections' ? 'sections of a long bill selected because they match the reader\'s question; other sections are omitted'
+      : 'head/middle/tail excerpts of a long bill — gaps are marked with [...N words omitted...]'
+    return `CONTEXT NOTE: You are reading ${what}. Base your analysis on this text.`
   }
   return 'CONTEXT NOTE: No bill text available. Base your analysis on the bill title and the latest action, and flag uncertainty explicitly.'
 }
@@ -7756,7 +8041,9 @@ app.post('/api/feedback', feedbackLimiter, async (req, res) => {
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({ error: 'Email is invalid' })
   }
-  const feedbackType = ['feedback', 'bug', 'feature', 'other'].includes(type) ? type : 'feedback'
+  // answer_flag: a reader reporting an "Ask about this bill" answer as
+  // one-sided or wrong (src/components/BillQA.jsx).
+  const feedbackType = ['feedback', 'bug', 'feature', 'other', 'answer_flag'].includes(type) ? type : 'feedback'
   // Strip newlines from fields that go into the email Subject header to
   // prevent header injection. Bodies are fine with newlines.
   const safeName = (name || '').replace(/[\r\n]/g, ' ').slice(0, 120)
