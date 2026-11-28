@@ -28,6 +28,44 @@
   animation: fadeUp var(--dur-slow) var(--ease-out) forwards;
 }
 
+.askJump {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: var(--space-md);
+  padding: 8px 14px 8px 10px;
+  background: var(--white);
+  border: 1px solid var(--navy);
+  border-radius: 1px;
+  color: var(--navy);
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.askJump:hover {
+  background: var(--navy);
+  color: var(--white);
+}
+
+.askJumpIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid currentColor;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+@media print {
+  .askJump { display: none; }
+}
+
 .headerMeta {
   display: flex;
   align-items: center;

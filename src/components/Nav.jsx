@@ -70,6 +70,7 @@ export default function Nav() {
               <div className={styles.dropdown}>
                 <button className={styles.dropItem} onClick={() => handleNav('/')}>Home</button>
                 <button className={styles.dropItem} onClick={() => handleNav('/search')}>Search Bills</button>
+                <button className={styles.dropItem} onClick={() => handleNav('/search?ask=1')}>Ask About a Bill</button>
                 {user && (
                   <button className={styles.dropItem} onClick={() => handleNav('/bookmarks')}>Saved Bills</button>
                 )}

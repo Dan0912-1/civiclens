@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { getApiBase } from '../lib/api'
 import { getSessionSafe } from '../lib/supabase'
 import { resolveProfile, isPersonalizable } from '../lib/userProfile'
@@ -6,7 +6,10 @@ import { phCapture } from '../lib/posthog'
 import styles from './BillQA.module.css'
 
 const API_BASE = getApiBase()
-const MAX_CHARS = 300
+// Matches QUESTION_MAX_CHARS in api/billQuestions.js.
+const MAX_CHARS = 500
+// Show the character count once this close to the limit.
+const COUNT_FROM = 80
 const HISTORY_TURNS = 3
 
 const STARTERS = [
@@ -24,7 +27,10 @@ const KIND_LABELS = {
   neutral_fallback: 'Staying neutral',
   not_in_bill: 'Not in the bill text',
   off_topic: 'Outside this bill',
+  civics: 'General civics',
+  clarify: 'Quick check',
 }
+const MUTED_KINDS = new Set(['not_in_bill', 'off_topic', 'civics', 'clarify'])
 
 // Codes match the answer_flags.reason check constraint
 // (supabase/create_answer_flags_table.sql).
@@ -46,15 +52,49 @@ function friendlyError(err) {
 }
 
 /**
+ * The server keeps paragraph breaks and "- " list lines in an answer
+ * (api/billQuestions.js cleanMultiline). Render them as paragraphs and lists
+ * instead of one dense block.
+ */
+function AnswerText({ text }) {
+  const blocks = []
+  for (const chunk of String(text || '').split(/\n{2,}/)) {
+    let para = []
+    let list = []
+    const flushPara = () => { if (para.length) blocks.push({ type: 'p', lines: para }); para = [] }
+    const flushList = () => { if (list.length) blocks.push({ type: 'ul', lines: list }); list = [] }
+    for (const raw of chunk.split('\n')) {
+      const line = raw.trim()
+      if (!line) continue
+      if (line.startsWith('- ')) { flushPara(); list.push(line.slice(2)) } else { flushList(); para.push(line) }
+    }
+    flushPara()
+    flushList()
+  }
+  return (
+    <div className={styles.answer}>
+      {blocks.map((b, i) => (b.type === 'ul'
+        ? <ul key={i}>{b.lines.map((l, j) => <li key={j}>{l}</li>)}</ul>
+        : <p key={i}>{b.lines.join(' ')}</p>))}
+    </div>
+  )
+}
+
+/**
  * Follow-up questions on a bill. Answers come from the bill's own text via
  * POST /api/bill-question, which screens every reply for one-sided language
  * before it gets here. The thread lives in component state only; BillDetail
  * keys this component by bill, so moving to another bill starts fresh.
+ *
+ * The section carries id="ask", so /bill/...#ask (bill cards, the jump
+ * button on the bill page) lands here.
  */
 export default function BillQA({ bill, analysis, user, onOpenFullText }) {
   const [turns, setTurns] = useState([])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
+  const sectionRef = useRef(null)
+  const textareaRef = useRef(null)
   const lastTurnRef = useRef(null)
   const turnCountRef = useRef(0)
   // `busy` is state, so two taps before the next render would both see it
@@ -64,6 +104,13 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
   const inputId = useId()
   const hintId = useId()
 
+  // Arriving from a bill card's "Ask CapitolKey" link (or any #ask URL).
+  useEffect(() => {
+    if (window.location.hash !== '#ask') return
+    const id = setTimeout(() => sectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 150)
+    return () => clearTimeout(id)
+  }, [])
+
   // Bring the newest question into view when it's added, without yanking the
   // page around while the answer streams in below it.
   useEffect(() => {
@@ -72,19 +119,34 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
     lastTurnRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [turns.length])
 
+  // Grow the box with the question so a long one stays readable while it's
+  // being written. Capped by max-height in CSS, then it scrolls.
+  useLayoutEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    // Empty: rows={1} and min-height size it. Measuring here instead caught
+    // the box mid-layout on phones and froze it at two lines.
+    if (!input) return
+    el.style.height = `${el.scrollHeight}px`
+  }, [input])
+
   function updateTurn(id, patch) {
     setTurns(prev => prev.map(t => (t.id === id ? { ...t, ...patch } : t)))
   }
 
   async function ask(raw, source = 'typed', { replaceId } = {}) {
-    const q = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, MAX_CHARS)
-    if (q.length < 3 || inFlightRef.current) return
+    const q = String(raw || '').replace(/\s+/g, ' ').trim()
+    // Over the limit is refused, never trimmed: a cut question gets an
+    // answer to something the student didn't ask.
+    if (q.length < 3 || q.length > MAX_CHARS || inFlightRef.current) return
     inFlightRef.current = true
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const history = turns
       .filter(t => t.status === 'done' && t.answer && t.id !== replaceId)
       .slice(-HISTORY_TURNS)
-      .map(t => ({ q: t.q, a: t.answer }))
+      // The quote rides along so the server can avoid showing it again.
+      .map(t => ({ q: t.q, a: t.answer, quote: t.quote || undefined }))
 
     setTurns(prev => [...prev.filter(t => t.id !== replaceId), { id, q, status: 'pending' }])
     if (source === 'typed') setInput('')
@@ -125,10 +187,17 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
         kind: data.kind || 'answer',
         answer: data.answer || '',
         quote: data.quote || null,
+        tradeoffs: data.tradeoffs || null,
+        link: data.link?.url ? data.link : null,
         followUps: Array.isArray(data.followUps) ? data.followUps : [],
         personalized: !!data.personalized,
       })
-      phCapture('bill_question_answered', { source, kind: data.kind || 'answer', has_quote: !!data.quote })
+      phCapture('bill_question_answered', {
+        source,
+        kind: data.kind || 'answer',
+        has_quote: !!data.quote,
+        has_tradeoffs: !!data.tradeoffs,
+      })
     } catch (err) {
       updateTurn(id, { status: 'error', error: friendlyError(err) })
     } finally {
@@ -176,9 +245,10 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
 
   const last = turns[turns.length - 1]
   const remaining = MAX_CHARS - input.length
+  const overLimit = remaining < 0
 
   return (
-    <section className={styles.qa} aria-labelledby={headingId}>
+    <section id="ask" ref={sectionRef} className={styles.qa} aria-labelledby={headingId}>
       <header className={styles.header}>
         <div className={styles.headerText}>
           <span className={styles.eyebrow}>Ask CapitolKey</span>
@@ -239,17 +309,40 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
                   {t.status === 'done' && (
                     <>
                       {KIND_LABELS[t.kind] && (
-                        <span className={`${styles.kindLabel} ${t.kind === 'not_in_bill' || t.kind === 'off_topic' ? styles.kindMuted : ''}`}>
+                        <span className={`${styles.kindLabel} ${MUTED_KINDS.has(t.kind) ? styles.kindMuted : ''}`}>
                           {KIND_LABELS[t.kind]}
                         </span>
                       )}
-                      <p className={styles.answer}>{t.answer}</p>
+                      <AnswerText text={t.answer} />
+
+                      {t.tradeoffs && (
+                        <div className={styles.tradeoffs}>
+                          <div className={styles.tradeoffCol}>
+                            <div className={styles.tradeoffHeading}>Possible benefits</div>
+                            <ul>{t.tradeoffs.benefits.map((b, i) => <li key={i}>{b}</li>)}</ul>
+                          </div>
+                          <div className={styles.tradeoffCol}>
+                            <div className={styles.tradeoffHeading}>Possible costs</div>
+                            <ul>{t.tradeoffs.costs.map((c, i) => <li key={i}>{c}</li>)}</ul>
+                          </div>
+                          <p className={styles.tradeoffNote}>
+                            Both lists come from what the bill requires. Which matters more is your call.
+                          </p>
+                        </div>
+                      )}
 
                       {t.quote && (
                         <figure className={styles.quote}>
                           <figcaption className={styles.quoteLabel}>From the bill text</figcaption>
                           <blockquote className={styles.quoteText}>&ldquo;{t.quote}&rdquo;</blockquote>
                         </figure>
+                      )}
+
+                      {t.link && (
+                        <p className={styles.learnMore}>
+                          Learn more:{' '}
+                          <a href={t.link.url} target="_blank" rel="noopener noreferrer">{t.link.label} ↗</a>
+                        </p>
                       )}
 
                       {t.kind === 'not_in_bill' && onOpenFullText && (
@@ -289,7 +382,11 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
                       )}
 
                       {t === last && t.followUps?.length > 0 && (
-                        <div className={`${styles.chips} ${styles.followUps}`} role="group" aria-label="Suggested follow-up questions">
+                        <div
+                          className={`${styles.chips} ${styles.followUps}`}
+                          role="group"
+                          aria-label={t.kind === 'clarify' ? 'Pick the part you mean' : 'Suggested follow-up questions'}
+                        >
                           {t.followUps.map(f => (
                             <button key={f} type="button" className={styles.chip} onClick={() => ask(f, 'follow_up')} disabled={busy}>
                               {f}
@@ -311,32 +408,52 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
         onSubmit={e => { e.preventDefault(); ask(input, 'typed') }}
       >
         <label htmlFor={inputId} className={styles.srOnly}>Ask a question about this bill</label>
-        <input
+        <textarea
           id={inputId}
-          className={styles.input}
-          type="text"
+          ref={textareaRef}
+          className={`${styles.input} ${overLimit ? styles.inputOver : ''}`}
+          rows={1}
           value={input}
-          onChange={e => setInput(e.target.value.slice(0, MAX_CHARS))}
+          onChange={e => setInput(e.target.value)}
+          onKeyDown={e => {
+            // Enter asks, Shift+Enter is a new line. isComposing keeps an IME
+            // (Chinese, Japanese, Korean input) from sending mid-word.
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              ask(input, 'typed')
+            }
+          }}
           placeholder={turns.length ? 'Ask a follow-up…' : 'Ask anything about this bill…'}
-          maxLength={MAX_CHARS}
           enterKeyHint="send"
           autoComplete="off"
+          aria-invalid={overLimit || undefined}
           aria-describedby={hintId}
         />
-        <button type="submit" className={styles.send} disabled={busy || input.trim().length < 3}>
+        <button type="submit" className={styles.send} disabled={busy || overLimit || input.trim().length < 3}>
           {busy ? 'Asking…' : 'Ask'}
         </button>
       </form>
       <div id={hintId} className={styles.hint}>
-        <span>AI can make mistakes. Check the full text for anything important, and leave out personal details like your name or school.</span>
-        {remaining <= 50 && <span className={styles.counter}>{remaining} left</span>}
+        {overLimit ? (
+          <span className={styles.overLimit} role="alert">
+            Your question is {-remaining} {-remaining === 1 ? 'character' : 'characters'} over the {MAX_CHARS}-character limit. Shorten it to ask.
+          </span>
+        ) : (
+          <span>AI can make mistakes. Check the full text for anything important, and leave out personal details like your name or school.</span>
+        )}
+        {remaining <= COUNT_FROM && (
+          <span className={`${styles.counter} ${overLimit ? styles.counterOver : ''}`}>
+            {input.length}/{MAX_CHARS}
+          </span>
+        )}
       </div>
 
       <details className={styles.rules}>
         <summary className={styles.rulesSummary}>How CapitolKey keeps answers neutral</summary>
         <ul className={styles.rulesList}>
-          <li>Answers come only from this bill&apos;s text and its official summary.</li>
+          <li>Answers about this bill come only from its text and official summary. General civics questions get a short textbook answer and a link to an official source.</li>
           <li>No opinions on whether the bill is good or bad, and no advice on what to support.</li>
+          <li>Pros and cons come in equal numbers, all from what the bill requires.</li>
           <li>No predictions about whether it will pass.</li>
           <li>Nothing about which party or politician is right. Questions about elections and candidates get the same fixed reply every time.</li>
           <li>Every answer is checked for one-sided wording before you see it, and quotes are only shown if they match the bill word for word.</li>

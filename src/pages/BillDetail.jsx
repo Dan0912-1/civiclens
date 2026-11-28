@@ -903,6 +903,24 @@ export default function BillDetail() {
               </p>
             )
           })()}
+          {/* Ask CapitolKey sits below the analysis (or the profile prompt),
+              which put it about two screens down for a first-time visitor.
+              This keeps it one tap from the top. */}
+          {bill && (
+            <button
+              type="button"
+              className={styles.askJump}
+              onClick={() => {
+                const section = document.getElementById('ask')
+                if (!section) return
+                section.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                section.querySelector('textarea')?.focus({ preventScroll: true })
+              }}
+            >
+              <span className={styles.askJumpIcon} aria-hidden="true">?</span>
+              Ask a question about this bill
+            </button>
+          )}
         </div>
 
         {/* Bill progress timeline. LegiScan event IDs → 1..5 dot position.

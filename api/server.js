@@ -44,7 +44,16 @@ import {
   buildQuestionUserPrompt,
   sanitizeAnswerFlag,
   buildFlagAlertEmail,
+  isTradeoffQuestion,
+  isSimplifyRequest,
+  isVagueFollowUp,
+  simplifyWordLimit,
+  wordCount,
+  neutralityCorrection,
+  tradeoffsCorrection,
+  simplifyCorrection,
 } from './billQuestions.js'
+import { civicsLinkFor } from './stateLegislatures.js'
 import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
 import { parseBillNumberQuery, exactBillMatches } from './billSearch.js'
@@ -3637,12 +3646,17 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
   // Elections, candidates and parties: a fixed, reviewed reply. Never generated.
   if (questionClass === 'electoral') {
     console.log(`[ask] ${label}: electoral question answered with the fixed reply`)
-    return res.json({ ...ELECTORAL_RESPONSE, followUps: [...ELECTORAL_RESPONSE.followUps], sources: [], personalized: false })
+    return res.json({ ...ELECTORAL_RESPONSE, followUps: [...ELECTORAL_RESPONSE.followUps], link: null, sources: [], personalized: false })
   }
 
   const safeHistory = sanitizeHistory(history)
   const usesProfile = !!profile && isPersonalQuestion(q)
   const bucket = billStatusBucket(bill)
+  const wantsTradeoffs = isTradeoffQuestion(q)
+  // A "simpler" answer must come back shorter than the one it rewrites.
+  const simplifyLimit = isSimplifyRequest(q) ? simplifyWordLimit(safeHistory) : null
+  const usedQuotes = safeHistory.map(t => t.quote).filter(Boolean)
+  const vagueFollowUp = isVagueFollowUp(q, safeHistory)
 
   try {
     const billData = await loadQuestionBillData(bill)
@@ -3681,6 +3695,9 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       history: safeHistory,
       question: q,
       questionClass,
+      wantsTradeoffs,
+      simplifyLimit,
+      vagueFollowUp,
       correction,
     })
 
@@ -3699,9 +3716,22 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       if (hit) return res.json(hit)
     }
 
+    // Civics answers get an official link chosen here, never by the model.
+    const finish = shaped => ({
+      ...shaped,
+      link: shaped.kind === 'civics' ? civicsLinkFor({ question: q, bill: trustedBill }) : null,
+      sources,
+      personalized: usesProfile,
+    })
+
     const generate = async () => {
       let correction = null
       let lastError = null
+      let neutralityStrikes = 0
+      // A draft that passed the neutrality screen but missed a softer check
+      // (no tradeoffs on a tradeoffs question, a "simpler" answer that grew).
+      // Better than nothing if every regenerate attempt fails.
+      let usable = null
       for (let attempt = 0; attempt < 3; attempt++) {
         if (!tryConsumeAnthropicQuota()) {
           throw Object.assign(new Error('Service temporarily at capacity'), { statusCode: 503 })
@@ -3711,7 +3741,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
           llm = await callLLM({
             system: BILL_QA_SYSTEM_PROMPT,
             userPrompt: promptFor(correction),
-            maxTokens: 700,
+            maxTokens: 900,
             temperature: 0.2,
             timeoutMs: 25000,
           })
@@ -3722,7 +3752,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
         }
         let shaped
         try {
-          shaped = shapeModelAnswer(extractJson(llm.text), source)
+          shaped = shapeModelAnswer(extractJson(llm.text), source, { question: q, usedQuotes })
         } catch (err) {
           lastError = err
           console.log(`[ask] ${label}: ${err.message}, retry ${attempt + 1}`)
@@ -3730,18 +3760,31 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
         }
         const violation = findNeutralityViolation(shaped.answer, source)
         if (violation) {
-          console.warn(`[ask] ${label}: neutrality screen tripped (${violation.id}: "${violation.match}")${correction ? ', using the neutral fallback' : ', regenerating'}`)
-          if (correction) break
-          correction = violation.describe
+          neutralityStrikes++
+          console.warn(`[ask] ${label}: neutrality screen tripped (${violation.id}: "${violation.match}")${neutralityStrikes >= 2 ? ', not retrying again' : ', regenerating'}`)
+          if (neutralityStrikes >= 2) break
+          correction = neutralityCorrection(violation)
           continue
         }
-        console.log(`[ask] ${label} kind=${shaped.kind}${shaped.quote ? ' +quote' : ''}${correction ? ' (regenerated)' : ''} text=${blocks.textStrategy || 'none'} via ${llm.provider} (${llm.usage.input_tokens}→${llm.usage.output_tokens} tokens)`)
-        return { ...shaped, sources, personalized: usesProfile }
+        const words = wordCount(shaped.answer)
+        const softMiss = wantsTradeoffs && !shaped.tradeoffs && !['off_topic', 'clarify', 'civics'].includes(shaped.kind)
+          ? tradeoffsCorrection()
+          : simplifyLimit && shaped.kind !== 'clarify' && words > simplifyLimit
+            ? simplifyCorrection(words, simplifyLimit)
+            : null
+        if (softMiss && attempt < 2) {
+          usable = shaped
+          correction = softMiss
+          console.log(`[ask] ${label}: ${wantsTradeoffs && !shaped.tradeoffs ? 'no tradeoffs' : `simpler answer too long (${words}>${simplifyLimit} words)`}, regenerating`)
+          continue
+        }
+        console.log(`[ask] ${label} kind=${shaped.kind}${shaped.quote ? ' +quote' : ''}${shaped.tradeoffs ? ` +tradeoffs(${shaped.tradeoffs.benefits.length})` : ''}${correction ? ' (regenerated)' : ''} text=${blocks.textStrategy || 'none'} via ${llm.provider} (${llm.usage.input_tokens}→${llm.usage.output_tokens} tokens)`)
+        return finish(shaped)
       }
-      // An answer that failed the screen is never shown, even if the
-      // regenerate attempt then errored for some other reason.
-      if (correction) {
-        return { ...NEUTRAL_FALLBACK, followUps: [...NEUTRAL_FALLBACK.followUps], sources, personalized: false }
+      // An answer that failed the neutrality screen is never shown.
+      if (usable) return finish(usable)
+      if (neutralityStrikes) {
+        return { ...NEUTRAL_FALLBACK, followUps: [...NEUTRAL_FALLBACK.followUps], link: null, sources, personalized: false }
       }
       console.error(`[ask] ${label}: failed after retries:`, lastError?.message)
       throw Object.assign(new Error('Could not answer right now'), { statusCode: 502 })

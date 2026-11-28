@@ -25,7 +25,7 @@ create table if not exists public.answer_flags (
   bill_type         text not null check (char_length(bill_type) <= 16),
   bill_number       text not null check (char_length(bill_number) <= 16),
   bill_title        text check (char_length(bill_title) <= 300),
-  question          text not null check (char_length(question) between 1 and 300),
+  question          text not null check (char_length(question) between 1 and 500),
   answer            text not null check (char_length(answer) between 1 and 1200),
   quote             text check (char_length(quote) <= 600),
   page_path         text check (char_length(page_path) <= 300)

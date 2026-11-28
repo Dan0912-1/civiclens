@@ -53,6 +53,10 @@ const SUGGESTION_CHIPS = [
 
 export default function Search() {
   const [searchParams, setSearchParams] = useSearchParams()
+  // Arrived from the menu's "Ask About a Bill". Held in state because every
+  // search rewrites the query string, and the hint should outlast the first
+  // search.
+  const [askMode] = useState(() => searchParams.get('ask') === '1')
   const navigate = useNavigate()
   const location = useLocation()
   const { user, loading: authLoading } = useAuth()
@@ -319,6 +323,13 @@ export default function Search() {
           <h1 className={styles.heading}>Search Bills</h1>
           <p className={styles.subhead}>Search federal and state legislation by keyword, topic, or bill number.</p>
         </div>
+
+        {askMode && (
+          <p className={styles.profileHint}>
+            <strong>Ask CapitolKey</strong> answers your questions about any bill, using the bill&apos;s own text.
+            Find a bill below, open it, and tap <strong>Ask a question about this bill</strong>.
+          </p>
+        )}
 
         {/* Search card */}
         <div className={styles.searchCard}>

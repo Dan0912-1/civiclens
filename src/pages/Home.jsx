@@ -213,8 +213,9 @@ export default function Home() {
           </h1>
           <p className={styles.subhead}>
             Real bills, explained for your life. Track legislation in
-            Congress and your state legislature in plain language and see
-            how it affects you personally. Nonpartisan. Built by a student.
+            Congress and your state legislature in plain language, see how
+            it affects you personally, and ask questions about any bill.
+            Nonpartisan. Built by a student.
           </p>
           <div className={styles.ctaRow}>
             <button
@@ -320,6 +321,12 @@ export default function Home() {
             <div className={styles.timelineDot}>03</div>
             <div className={styles.timelineLabel}>See Your Impact</div>
             <div className={styles.timelineSub}>Plain-language analysis</div>
+          </div>
+          <div className={styles.timelineLine} />
+          <div className={styles.timelineStep}>
+            <div className={styles.timelineDot}>04</div>
+            <div className={styles.timelineLabel}>Ask Questions</div>
+            <div className={styles.timelineSub}>Answered from the bill</div>
           </div>
         </div>
       </section>
