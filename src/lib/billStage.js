@@ -88,3 +88,19 @@ export function outcomeLabels(stage) {
   if (n === 'vetoed' || n === 'failed') return { passes: 'If it had passed', fails: 'What stays in place' }
   return { passes: 'If it passes', fails: 'If it fails' }
 }
+
+/**
+ * The bill the page posts to /api/personalize, with the detail payload's
+ * stage. The bill object a page starts from can be a search hit or feed
+ * card whose stage was guessed from its latest action alone: CT HB 5323
+ * ("Public Act 26-45") arrived as introduced while the detail payload, read
+ * from our stored stage, said enacted. The page labeled the fields "Now
+ * that it's law" and the prompt wrote "If the bill becomes law". Returns the
+ * same object when nothing changes, so it's safe inside a state setter.
+ */
+export function billWithDetailStage(bill, detail) {
+  if (!bill) return bill
+  const stage = normalizeStage(detail?.statusStage) ? detail.statusStage : null
+  if (!stage || bill.statusStage === stage) return bill
+  return { ...bill, statusStage: stage }
+}

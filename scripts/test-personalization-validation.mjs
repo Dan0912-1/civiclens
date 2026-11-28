@@ -180,4 +180,23 @@ for (const ok of [
 // The reader's own words back it.
 assert.deepEqual(findOverreach({ summary: 'Because you drink well water, the testing rule reaches your home.' }, { ...detailProfile, additionalContext: 'We drink well water at home' }).filter(f => f.kind === 'assumed'), [])
 
+// PR #156 review: the profile's employment field backs a work claim, and a
+// water bill's "your drinking water supply" isn't a claim about the reader.
+const assumedIn = (summary, profile) => findOverreach({ summary }, profile).filter(f => f.kind === 'assumed').map(f => f.match)
+const worksLine = 'As someone who works part-time in Connecticut, the scheduling rules apply to your shifts.'
+assert.deepEqual(assumedIn(worksLine, { ...detailProfile, employment: 'part_time' }), [])
+assert.deepEqual(assumedIn('As a Connecticut adult who has a full-time job, the rules apply to you.', { ...detailProfile, employment: 'full_time' }), [])
+assert.deepEqual(assumedIn(worksLine, feedProfile), ['As someone who works'])
+assert.deepEqual(assumedIn(worksLine, { ...detailProfile, employment: 'none' }), ['As someone who works'])
+assert.deepEqual(assumedIn('As a resident who is retired, the pension change reaches you.', { ...detailProfile, employment: 'retired' }), [])
+assert.deepEqual(assumedIn('As a resident who is retired, the pension change reaches you.', detailProfile), ['As a resident who is'])
+for (const generic of [
+  'Under the bill, your drinking water supply would be tested each year in Connecticut, where you live.',
+  'Your water supply would be tested for lead under the bill, which applies in Connecticut, where you live.',
+  'The bill aims to protect your well-being through school health centers in Connecticut, where you live.',
+]) assert.deepEqual(assumedIn(generic, feedProfile), [], generic)
+// A habit or a private well is still a claim.
+assert.deepEqual(assumedIn('Your well would be tested every year.', feedProfile), ['Your well'])
+assert.deepEqual(assumedIn('Since you drink bottled water, the labels would change for you.', feedProfile), ['you drink'])
+
 console.log('✓ personalization funding-accuracy tests passed')

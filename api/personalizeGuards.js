@@ -50,17 +50,31 @@ const SPECULATION_RE = /\b(?:could|might|may)\s+(?:also\s+|eventually\s+|indirec
 // services the reader uses can only be written as a conditional ("if you
 // drink bottled water...").
 const ASSUMED_FACT_RES = [
-  // "As a Connecticut resident who drinks bottled water"
-  /\bas\s+an?\s+(?:[\w-]+\s+){0,4}?(?:resident|reader|person|teen(?:ager)?|adult|individual|consumer|customer|patient|\d{1,2}-year-old)\s+who\s+(?!(?:lives?|follows?|cares?|is\s+interested|are\s+interested)\b)\w+/i,
+  // "As a Connecticut resident who drinks bottled water", "as someone who works"
+  /\bas\s+(?:someone|somebody|an?\s+(?:[\w-]+\s+){0,4}?(?:resident|reader|person|teen(?:ager)?|adult|individual|consumer|customer|patient|\d{1,2}-year-old))\s+who\s+(?!(?:lives?|follows?|cares?|is\s+interested|are\s+interested)\b)\w+/i,
   // "you are ... not currently receiving services", "you're enrolled in Medicaid"
   /\byou(?:'re|\s+are)\b[^.!?;]{0,60}?\b(?:(?:not\s+)?(?:currently\s+)?(?:receiving|getting\s+(?:services|benefits|treatment|care)|enrolled\s+in|covered\s+by|on\s+medication|taking\s+medication|diagnosed|disabled|pregnant|insured|uninsured)|(?:a|an)\s+(?:patient|client|recipient|beneficiary|smoker|vaper|driver|consumer)\b)/i,
   // "you drink bottled water", "you don't currently receive services"
   /\byou\s+(?:do\s+not\s+|don't\s+)?(?:currently\s+|regularly\s+|often\s+|usually\s+|already\s+|probably\s+|likely\s+)?(?:drink|smoke|vape|eat|drive|commute|receive\s+(?:services|benefits|treatment|care|medication)|take\s+(?:medication|prescriptions?)|use\s+(?:services|a\s+wheelchair|tobacco|e-cigarettes))\b/i,
-  // "your disability", "your diagnosis", "your IEP"
-  /\byour\s+(?:disability|diagnosis|condition|medications?|prescriptions?|treatment|therapy|therapist|caseworker|IEP|504\s+plan|health\s+(?:plan|insurance|condition)|insurance\s+plan|benefits|drinking\s+water|water\s+supply|well)\b/i,
+  // "your disability", "your diagnosis", "your IEP", "your well". Not "your
+  // drinking water" or "your water supply": a water bill describes that as
+  // what gets tested ("your drinking water supply would be tested"), which
+  // asserts nothing about the reader. The habit ("you drink bottled water")
+  // is the pattern above.
+  /\byour\s+(?:disability|diagnosis|condition|medications?|prescriptions?|treatment|therapy|therapist|caseworker|IEP|504\s+plan|health\s+(?:plan|insurance|condition)|insurance\s+plan|benefits|well(?![-\w]))/i,
 ]
 // "If you drink bottled water", "whether you receive services": conditional, fine.
 const CONDITIONAL_BEFORE_RE = /\b(?:if|unless|whether|when|once|in\s+case)\s+(?:you|your)\b[^.!?]*$/i
+// Work and retirement the profile's own fields can back ("as someone who
+// works part-time" when the profile says they work).
+const WORKING = new Set(['part_time', 'full_time', 'self_employed'])
+const WORK_CLAIM_RE = /\bwho\s+(?:works?|has\s+(?:a|an)\s+(?:[\w-]+\s+)?job|is\s+employed|holds\s+(?:a|an)\s+(?:[\w-]+\s+)?job|is\s+self-employed)\b/i
+const RETIRED_CLAIM_RE = /\bwho\s+(?:is\s+|has\s+)?retired\b/i
+function backedByProfileFields(match, profile) {
+  if (WORK_CLAIM_RE.test(match)) return WORKING.has(profile.employment)
+  if (RETIRED_CLAIM_RE.test(match)) return profile.employment === 'retired'
+  return false
+}
 const ASSUMED_FILLER = new Set(['currently', 'receiving', 'person', 'resident', 'reader', 'usually', 'already', 'regularly', 'probably', 'likely'])
 function assumedFact(sentence, profile) {
   for (const re of ASSUMED_FACT_RES) {
@@ -68,6 +82,8 @@ function assumedFact(sentence, profile) {
     if (!m) continue
     const youAt = m.index + Math.max(0, m[0].toLowerCase().indexOf('you'))
     if (CONDITIONAL_BEFORE_RE.test(sentence.slice(0, youAt + 4))) continue
+    // The match ends at the verb after "who"; check the phrase it opens.
+    if (backedByProfileFields(sentence.slice(m.index, m.index + m[0].length + 40), profile)) continue
     // Backed when the reader's own words name the same thing ("I use a
     // wheelchair", "I drink well water").
     const own = `${profile.additionalContext || ''} ${profile.career || ''}`.toLowerCase()

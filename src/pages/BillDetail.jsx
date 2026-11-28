@@ -17,7 +17,7 @@ import { makeBillId, makeCongressBillId, sameBillId } from '../lib/billId'
 import { billHref, congressGovUrl, congressGovTextUrl, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from '../components/RepsPanel'
 import BillQA from '../components/BillQA'
-import { stageToDot, stageLabels, outcomeLabels } from '../lib/billStage'
+import { stageToDot, stageLabels, outcomeLabels, billWithDetailStage } from '../lib/billStage'
 import { isReadBillAction, splitActionText } from '../lib/actionLinks'
 import { describeLatestAction } from '../lib/actionDate'
 import { formatBillText } from '../lib/billText'
@@ -578,7 +578,9 @@ export default function BillDetail() {
           // hidden until a reload.
           if (data.bill) {
             const b = data.bill
-            setBill(prev => prev || {
+            // A bill passed in from search or the feed keeps its fields, but
+            // takes the detail payload's stored stage (billWithDetailStage).
+            setBill(prev => prev ? billWithDetailStage(prev, b) : {
               congress: b.congress,
               type: b.type,
               number: b.number,
@@ -591,6 +593,7 @@ export default function BillDetail() {
               state: b.state,
               session: b.session,
               isStateBill: b.state && b.state !== 'US',
+              statusStage: b.statusStage,
             })
           }
         } else {
@@ -687,6 +690,11 @@ export default function BillDetail() {
     )
     if (!sameBillId(billCongressId, currentRouteId)) return
     if (requestedRef.current === currentRouteId) return
+    // Wait for the detail payload: its stored stage decides the tense the
+    // summary is written in, and a bill passed in from search may carry a
+    // stage guessed from its latest action. If the detail request fails,
+    // loading ends and the bill goes as it is.
+    if (!detail && loading) return
 
     // Nothing usable cached and auth hasn't settled yet: wait. Declaring "no
     // profile" while `user` is still null would prompt a signed-in student to
@@ -695,15 +703,15 @@ export default function BillDetail() {
     if (!isPersonalizable(readCachedProfile()) && authLoading) return
 
     requestedRef.current = currentRouteId
-    requestPersonalization(bill, currentRouteId)
+    requestPersonalization(billWithDetailStage(bill, detail), currentRouteId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bill, analysis, currentRouteId, user, authLoading])
+  }, [bill, detail, loading, analysis, currentRouteId, user, authLoading])
 
   // Manual retry handler used by the "Try again" button in the UI.
   function retryPersonalization() {
     if (!bill) return
     requestedRef.current = currentRouteIdRef.current
-    requestPersonalization(bill, currentRouteIdRef.current)
+    requestPersonalization(billWithDetailStage(bill, detail), currentRouteIdRef.current)
   }
 
   // Mobile resilience: if the app was backgrounded while a personalization
