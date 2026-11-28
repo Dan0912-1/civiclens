@@ -51,6 +51,14 @@ function friendlyError(err) {
   return err?.message || 'Could not answer that right now. Please try again.'
 }
 
+// The text of an earlier turn as the server should see it.
+function historyAnswer(turn) {
+  const t = turn.tradeoffs
+  if (!t?.benefits?.length) return turn.answer
+  const list = items => items.map(i => `- ${i}`).join('\n')
+  return `${turn.answer}\n\nPossible benefits:\n${list(t.benefits)}\n\nPossible costs:\n${list(t.costs || [])}`
+}
+
 /**
  * The server keeps paragraph breaks and "- " list lines in an answer
  * (api/billQuestions.js cleanMultiline). Render them as paragraphs and lists
@@ -145,8 +153,11 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
     const history = turns
       .filter(t => t.status === 'done' && t.answer && t.id !== replaceId)
       .slice(-HISTORY_TURNS)
-      // The quote rides along so the server can avoid showing it again.
-      .map(t => ({ q: t.q, a: t.answer, quote: t.quote || undefined }))
+      // The quote rides along so the server can avoid showing it again. The
+      // kind tells it a refusal apart from a real answer ("explain that last
+      // part" after a refusal gets "which part?"), and a tradeoffs answer
+      // carries its lists, which are what "simplify that" means there.
+      .map(t => ({ q: t.q, a: historyAnswer(t), kind: t.kind, quote: t.quote || undefined }))
 
     setTurns(prev => [...prev.filter(t => t.id !== replaceId), { id, q, status: 'pending' }])
     if (source === 'typed') setInput('')

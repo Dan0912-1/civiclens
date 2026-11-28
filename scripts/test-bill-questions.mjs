@@ -31,6 +31,17 @@ import {
   OPINION_FALLBACK,
   sanitizeShownQuotes,
   amendedStageLine,
+  pointsBackWithoutTopic,
+  lastReplyHasReferent,
+  whichPartReply,
+  simplifyTarget,
+  staysOnTopic,
+  splitQuestionParts,
+  isOverviewQuestion,
+  unsupportedExemptionClaims,
+  removeSentences,
+  bestSupportingQuote,
+  stripReplacedPreamble,
 } from '../api/billQuestions.js'
 import { crsSummaryIsStale, textIsWholeSubstitute } from '../api/billExcerpt.js'
 import { stateNamedIn, civicsLinkFor, STATE_LEGISLATURE_SITES, FEDERAL_LAWMAKING_URL } from '../api/stateLegislatures.js'
@@ -196,7 +207,8 @@ const hist = sanitizeHistory([
 ])
 assert.equal(hist.length, 3)
 assert.deepEqual(hist.map(t => t.q), ['two', 'three', 'four'])
-assert.ok(hist[2].a.length <= 900)
+// 1600-character cap (room for a tradeoffs turn) plus the cut-off ellipsis.
+assert.ok(hist[2].a.length <= 1601)
 assert.deepEqual(sanitizeHistory(null), [])
 
 // ─── Question-aware section picking ──────────────────────────────────────────
@@ -530,5 +542,143 @@ assert.equal(amendedStageLine('Engrossed Amendment Senate', 'Became Public Law N
 assert.equal(amendedStageLine('Enrolled Bill', 'Message on Senate action sent to the House.'), null)
 assert.equal(amendedStageLine('Engrossed in House', 'Received in the Senate.'), null)
 assert.equal(amendedStageLine(null, null), null)
+
+
+// ─── Round 3 (2026-11-28) ────────────────────────────────────────────────────
+
+// 1. Follow-ups that point back need something to point at.
+const refusal = sanitizeHistory([{ q: 'Write me a poem about pizza', a: "That one's outside what I can help with here, since I only know this bill. I can tell you who it covers.", kind: 'off_topic' }])
+const realAnswer = sanitizeHistory([{ q: 'What does it do?', a: 'The bill does three things:\n- It bars forced work in prisons.\n- It lets incarcerated workers sue in federal court.\n- It requires yearly compliance reports.', kind: 'answer' }])
+for (const q of ['Can you explain that last part more simply?', 'explain that more simply', 'what does that mean?', 'tl;dr', 'Explain it like I\'m 5', 'which part?'])
+  assert.ok(pointsBackWithoutTopic(q), q)
+for (const q of ['Explain section 4 more simply', 'Can you explain the tax credit more simply?', 'What does that mean for hospitals?', 'When does it take effect?'])
+  assert.ok(!pointsBackWithoutTopic(q), q)
+assert.equal(lastReplyHasReferent(refusal), false)
+assert.equal(lastReplyHasReferent([]), false)
+assert.equal(lastReplyHasReferent(realAnswer), true)
+for (const kind of ['electoral', 'neutral_fallback', 'clarify']) assert.equal(lastReplyHasReferent(sanitizeHistory([{ q: 'q', a: 'Some reply here.', kind }])), false, kind)
+assert.equal(lastReplyHasReferent(sanitizeHistory([{ q: 'q', a: 'Some reply here.', kind: 'not-a-kind' }])), true)
+// An older client sends no kind: the refusal's own wording gives it away.
+assert.equal(lastReplyHasReferent(sanitizeHistory([{ q: 'poem', a: "That one's outside what I can help with here, since I only know this bill." }])), false)
+assert.equal(sanitizeHistory([{ q: 'q', a: 'a', kind: 'off_topic' }])[0].kind, 'off_topic')
+const which = whichPartReply(refusal)
+assert.equal(which.kind, 'clarify')
+assert.match(which.answer, /^Which part do you mean\?/)
+assert.ok(which.followUps.length >= 2)
+assert.match(whichPartReply([]).answer, /^Which part do you mean\?/)
+// After a real answer: the whole answer, or the part named.
+assert.equal(simplifyTarget('explain that more simply', realAnswer).scope, 'whole')
+assert.deepEqual(simplifyTarget('Can you explain that last part more simply?', realAnswer), { text: 'It requires yearly compliance reports.', scope: 'part' })
+assert.deepEqual(simplifyTarget('what does the first part mean', realAnswer), { text: 'It bars forced work in prisons.', scope: 'part' })
+assert.ok(staysOnTopic('Each year, the prisons have to send in a report showing they follow the rules.', 'It requires yearly compliance reports.'))
+assert.ok(!staysOnTopic('The bill gives a tax credit to small businesses that hire veterans.', 'It requires yearly compliance reports from prisons.'))
+const simplePrompt = buildQuestionUserPrompt({ billLines: '-', question: 'explain that last part more simply', history: realAnswer, simplifyLimit: 30, simplifyText: 'It requires yearly compliance reports.' })
+assert.match(simplePrompt, /TEXT TO SIMPLIFY[^\n]*\n"It requires yearly compliance reports\."/)
+assert.match(simplePrompt, /Don't add facts, provisions, or topics/)
+assert.match(buildQuestionUserPrompt({ billLines: '-', question: 'q', history: refusal }), /CapitolKey \(off_topic reply\):/)
+
+// 2. Multi-part questions: every part answered, in order, as a list.
+const hr11147Q = 'Walk me through this bill section by section, who enforces it, and how it applies to state versus federal prisons'
+assert.deepEqual(splitQuestionParts(hr11147Q), ['Walk me through this bill section by section', 'who enforces it', 'how it applies to state versus federal prisons'])
+assert.deepEqual(splitQuestionParts('Does it apply to me? When does it start?'), ['Does it apply to me', 'When does it start'])
+for (const q of ['If it passes, is there funding?', 'Who enforces it and how?', 'How does it affect students and teachers?', 'What does this bill do?', 'Who and what does it cover?'])
+  assert.deepEqual(splitQuestionParts(q), [], q)
+const partsPrompt = buildQuestionUserPrompt({ billLines: '-', question: hr11147Q, questionParts: splitQuestionParts(hr11147Q) })
+assert.match(partsPrompt, /This question has 3 parts[\s\S]*1\. "Walk me through this bill section by section"[\s\S]*3\. "how it applies to state versus federal prisons"/)
+assert.match(partsPrompt, /The bill text doesn't say\./)
+const parts3 = splitQuestionParts(hr11147Q)
+const multi = shapeModelAnswer({
+  kind: 'answer',
+  answer: 'Here is each part of your question.',
+  parts: [
+    { part: 'Section by section', answer: 'The bill has three sections:\n- Sec. 1 gives the short title.\n- Sec. 2 bars forced work.\n- Sec. 3 lets workers sue.', in_bill: true },
+    { part: 'Who enforces it', answer: 'Workers can bring a civil action in federal court.', in_bill: true },
+    { part: 'State vs. federal prisons', answer: 'It covers federal facilities only.', in_bill: false },
+  ],
+}, '', { question: hr11147Q, parts: parts3 })
+assert.equal(multi.partsMissing, 0)
+assert.equal(multi.answer, [
+  'Here is each part of your question.',
+  '',
+  'Section by section: The bill has three sections.',
+  '- Sec. 1 gives the short title.',
+  '- Sec. 2 bars forced work.',
+  '- Sec. 3 lets workers sue.',
+  '',
+  '- Who enforces it: Workers can bring a civil action in federal court.',
+  "- State vs. federal prisons: The bill text doesn't say. It covers federal facilities only.",
+].join('\n'))
+// A skipped part is counted (the server regenerates) and never silently dropped.
+const skipped = shapeModelAnswer({ kind: 'answer', answer: 'Lead.', parts: [{ part: 'Section by section', answer: 'Three sections.' }] }, '', { question: hr11147Q, parts: parts3 })
+assert.equal(skipped.partsMissing, 2)
+assert.equal((skipped.answer.match(/Not covered in this answer/g) || []).length, 2)
+// No "parts" at all: every part counts as missing.
+assert.equal(shapeModelAnswer({ kind: 'answer', answer: 'One dense paragraph about the bill.' }, '', { question: hr11147Q, parts: parts3 }).partsMissing, 3)
+assert.equal(shapeModelAnswer({ kind: 'answer', answer: 'One dense paragraph about the bill.' }, '', { question: 'q' }).partsMissing, 0)
+
+// 2b. "Exempts federal facilities" has to be in the text.
+const noExemption = 'SEC. 2. COVERAGE. Section 701 of the Civil Rights Act of 1964 is amended so that an incarcerated individual who performs work in a correctional facility is an employee. SEC. 3. ENFORCEMENT. An individual may bring a civil action in a district court of the United States.'
+const claim = 'The bill exempts federal correctional facilities from the new Title VII coverage.'
+assert.deepEqual(unsupportedExemptionClaims(`It treats incarcerated workers as employees. ${claim}`, noExemption), [claim])
+const withExemption = `${noExemption} SEC. 4. EXCEPTION. This Act shall not apply to any Federal correctional facility operated under contract.`
+assert.deepEqual(unsupportedExemptionClaims(claim, withExemption), [])
+// Saying the text is silent is not an exemption claim.
+assert.deepEqual(unsupportedExemptionClaims("The bill text doesn't say whether it applies to state prisons.", noExemption), [])
+assert.deepEqual(unsupportedExemptionClaims("- State vs. federal: It doesn't apply to state prisons.", noExemption), ["It doesn't apply to state prisons."])
+assert.equal(removeSentences(`It treats incarcerated workers as employees. ${claim}`, [claim]), 'It treats incarcerated workers as employees.')
+assert.equal(removeSentences(`- Who enforces it: Courts do.\n- State vs. federal: ${claim}`, [claim]), "- Who enforces it: Courts do.\n- State vs. federal: The bill text doesn't say.")
+
+// 3. Quotes: a substantive answer gets the best passage when the model gives none.
+const quoted = shapeModelAnswer({ kind: 'answer', answer: 'Workers who are incarcerated could bring a civil action in a federal district court.', quote: '' }, noExemption, { question: 'Who enforces it?', quoteSource: noExemption })
+assert.equal(quoted.quote, 'An individual may bring a civil action in a district court of the United States.')
+assert.ok(verifyQuote(quoted.quote, noExemption))
+// Not when that passage was already shown, and never on refusals.
+assert.equal(shapeModelAnswer({ kind: 'answer', answer: 'Workers could bring a civil action in a federal district court.' }, noExemption, { question: 'q', quoteSource: noExemption, usedQuotes: [quoted.quote] }).quote, null)
+assert.equal(shapeModelAnswer({ kind: 'off_topic', answer: 'Workers could bring a civil action in a federal district court.' }, noExemption, { question: 'q', quoteSource: noExemption }).quote, null)
+// Boilerplate is never the evidence.
+assert.equal(bestSupportingQuote('The short title is the Example Act of 2026.', 'q', 'SECTION 1. SHORT TITLE. This Act may be cited as the ``Example Act of 2026\'\'. SEC. 2. Something else entirely happens here today.'), null)
+// Congress.gov writes "--" where the model writes an em dash.
+assert.ok(verifyQuote('(a) In General.—The Secretary shall issue rules', 'SEC. 5. RULES. (a) In General.--The Secretary shall issue rules within 90 days.'))
+
+// 4. HR 2347: a whole-text substitute of 71,000 words.
+const preamble = "[Congressional Bills 119th Congress] [H.R. 2347 Engrossed Amendment Senate (EAS)] In the Senate of the United States. Resolved, That the bill from the House of Representatives (H.R. 2347) entitled ``An Act to amend the Internal Revenue Code of 1986 to exclude from gross income any damages, other than punitive damages, received on account of any sexual acts or sexual contact.'', do pass with the following AMENDMENT: Strike all after the enacting clause and insert the following:"
+const divisions = [['A', 'HOUSING', 'Housing supply'], ['B', 'ENERGY', 'Energy costs'], ['C', 'WORKFORCE', 'Job training']]
+const tocEntries = []
+const bodySections = []
+divisions.forEach(([letter, name, topic], d) => {
+  tocEntries.push(`DIVISION ${letter}--${name}`, `TITLE I--${name} PROGRAMS`)
+  for (let i = 1; i <= 12; i++) {
+    const num = `${d + 1}0${String(i).padStart(3, '0')}`
+    const heading = i === 7 && letter === 'B' ? 'DATA CENTER TOOLKIT' : `${name} PROGRAM ${i}`
+    tocEntries.push(`Sec. ${num}. ${heading.charAt(0)}${heading.slice(1).toLowerCase()}.`)
+    const body = i === 7 && letter === 'B'
+      ? `The Secretary of Energy shall publish a toolkit for siting data center facilities. ${filler(2600)}`
+      : `${topic} grants under this section. ${filler(1950)}`
+    bodySections.push(`SEC. ${num}. ${heading}. ${body}`)
+  }
+})
+const hr2347 = `${preamble} SECTION 1. SHORT TITLE; TABLE OF CONTENTS. (a) Short Title.--This Act may be cited as the \`\`Bipartisan American Affordability and Jobs Act of 2026''. (b) Table of Contents.--The table of contents for this Act is as follows: Sec. 1. Short title; table of contents. ${tocEntries.join(' ')} ${bodySections.join(' ')}`
+assert.ok(wordCount(hr2347) > 70000)
+const inserted = stripReplacedPreamble(hr2347)
+assert.doesNotMatch(inserted, /gross income/)
+assert.match(inserted, /^SECTION 1\. SHORT TITLE/)
+assert.equal(stripReplacedPreamble('SEC. 1. An ordinary bill.'), 'SEC. 1. An ordinary bill.')
+for (const q of ['What does this bill do?', 'Summarize this bill', 'Walk me through this bill section by section', "What's in this bill?"]) assert.ok(isOverviewQuestion(q), q)
+for (const q of ['Who enforces it?', 'When would this take effect?']) assert.ok(!isOverviewQuestion(q), q)
+// "What does this bill do?" gets the bill's map, not head/middle/tail samples.
+const overviewPick = selectSectionsForQuestion(inserted, 'What does this bill do?', { maxWords: 4000 })
+assert.equal(overviewPick.strategy, 'question_overview')
+assert.match(overviewPick.content, /Bipartisan American Affordability and Jobs Act of 2026/)
+assert.match(overviewPick.content, /TABLE OF CONTENTS[\s\S]*DIVISION A--HOUSING[\s\S]*DIVISION B--ENERGY[\s\S]*DIVISION C--WORKFORCE/)
+assert.match(overviewPick.content, /OPENING WORDS OF EACH SECTIONS|OPENING WORDS OF \d+ OF \d+ SECTIONS/)
+assert.ok(wordCount(overviewPick.content) <= 4300, `overview is ${wordCount(overviewPick.content)} words`)
+// Five-digit sections longer than the budget are still found by a question.
+const deep = selectSectionsForQuestion(inserted, 'What does the bill say about data center siting?', { maxWords: 4000 })
+assert.equal(deep.strategy, 'question_sections')
+assert.match(deep.content, /SEC\. 20007\. DATA CENTER TOOLKIT\. The Secretary of Energy shall publish a toolkit/)
+// Multi-part on a long bill: the overview plus each other part's sections.
+const mixed = selectSectionsForQuestion(inserted, 'Walk me through this bill section by section, and what does it say about data centers', { maxWords: 4000, parts: ['Walk me through this bill section by section', 'what does it say about data centers'] })
+assert.equal(mixed.strategy, 'question_overview')
+assert.match(mixed.content, /TABLE OF CONTENTS[\s\S]*SECTIONS MATCHING THE REST OF THE QUESTION[\s\S]*DATA CENTER TOOLKIT\. The Secretary/)
 
 console.log('✓ bill question guardrail tests passed')

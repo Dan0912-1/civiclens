@@ -313,9 +313,14 @@
 }
 
 .metaNote {
-  color: var(--text-secondary);
+  /* Small mono labels read lighter than their color: thin strokes at ~11px
+     anti-alias toward the background. Darker ink, a step up in size and a
+     heavier weight keep them well past WCAG AA (4.5:1) as rendered, not
+     just on paper. */
+  color: var(--navy-light);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
+  font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -324,9 +329,10 @@
   padding: 0;
   background: none;
   border: none;
-  color: var(--text-secondary);
+  color: var(--navy-light);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
+  font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   text-decoration: underline;
@@ -499,15 +505,17 @@
   justify-content: space-between;
   gap: var(--space-md);
   margin-top: var(--space-sm);
-  color: var(--text-secondary);
-  font-size: 0.8rem;
+  color: var(--navy-light);
+  font-size: 0.85rem;
   line-height: 1.4;
 }
 
 .counter {
   flex-shrink: 0;
+  color: var(--navy-light);
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.78rem;
+  font-weight: 500;
 }
 
 .counterOver,
