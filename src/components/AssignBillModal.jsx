@@ -4,6 +4,7 @@ import { getApiBase } from '../lib/api'
 import { createAssignment } from '../lib/classroom'
 import { makeBillId } from '../lib/billId'
 import styles from './AssignBillModal.module.css'
+import { formatBillNumber } from '../lib/pageMeta'
 
 const API = getApiBase()
 
@@ -273,7 +274,7 @@ export default function AssignBillModal({ classroomId, onClose, onAssigned }) {
                     >
                       <div className={styles.resultHeader}>
                         <span className={styles.resultBillNum}>
-                          {bill.type || bill.bill_type} {bill.number || bill.bill_number}
+                          {formatBillNumber(bill.type || bill.bill_type, bill.number || bill.bill_number)}
                         </span>
                         <span className={styles.resultMeta}>
                           <span className={styles.badge}>{jurisdiction}</span>
@@ -306,7 +307,7 @@ export default function AssignBillModal({ classroomId, onClose, onAssigned }) {
               <div className={styles.selectedBillHeader}>
                 <div className={styles.selectedBillIdGroup}>
                   <span className={styles.resultBillNum}>
-                    {selected.type || selected.bill_type} {selected.number || selected.bill_number}
+                    {formatBillNumber(selected.type || selected.bill_type, selected.number || selected.bill_number)}
                   </span>
                   <span className={styles.badge}>
                     {selected.state && selected.state !== 'US' ? selected.state : 'Federal'}

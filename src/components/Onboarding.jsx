@@ -2,21 +2,23 @@ import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import styles from './Onboarding.module.css'
 
+// Same messaging as the homepage hero (src/pages/Home.jsx). Shown only on
+// the native app's first launch (see App.jsx).
 const SLIDES = [
   {
-    eyebrow: 'Mission',
-    title: 'The Definitive Record of American Legislation.',
-    body: 'CapitolKey tracks active bills using government bill text plus verified legislative data providers.',
+    eyebrow: 'Your laws, your future',
+    title: 'What laws are shaping your life?',
+    body: 'Real bills from Congress and your state legislature, explained in plain language.',
   },
   {
-    eyebrow: 'Method',
-    title: 'Data-Driven Analysis. Verified Sources.',
-    body: 'Every bill is filtered by jurisdiction, status, sponsor, and committee, then contextualized for your state and age.',
+    eyebrow: 'How it works',
+    title: 'Set your state and interests.',
+    body: 'Get matched bills, see how each one could affect you, and ask questions about any bill.',
   },
   {
-    eyebrow: 'Standard',
-    title: 'Nonpartisan. Independently Operated.',
-    body: 'CapitolKey reports legislative impact without editorial spin. No endorsements. No agenda.',
+    eyebrow: 'Nonpartisan',
+    title: 'No sides. No spin.',
+    body: 'CapitolKey explains what a bill does. It never tells you what to think or how to vote.',
   },
 ]
 

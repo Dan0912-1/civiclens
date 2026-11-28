@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { loadProfile } from '../lib/userProfile'
@@ -52,39 +52,25 @@ const TOPICS = [
 // character, indefinitely.
 function HeroDemo() {
   const [billIndex, setBillIndex] = useState(0)
-  const [typedTitle, setTypedTitle] = useState('')
-  const [showSummary, setShowSummary] = useState(false)
   const [fading, setFading] = useState(false)
-  const intervalRef = useRef(null)
 
   const bill = DEMO_BILLS[billIndex]
 
-  // Typing effect for bill title
+  // The card used to type its title a character at a time and hide the
+  // summary until typing finished, so a screenshot, a crawler or a screen
+  // reader caught "H.R. |" over an empty body (QA). The whole card renders
+  // at once now; the examples just cross-fade, and not at all for readers
+  // who ask for reduced motion.
   useEffect(() => {
-    setTypedTitle('')
-    setShowSummary(false)
-    setFading(false)
-    let i = 0
-    let summaryTimer
-    const title = DEMO_BILLS[billIndex].title
-    intervalRef.current = setInterval(() => {
-      i++
-      setTypedTitle(title.slice(0, i))
-      if (i >= title.length) {
-        clearInterval(intervalRef.current)
-        summaryTimer = setTimeout(() => setShowSummary(true), 300)
-      }
-    }, 40)
-    return () => { clearInterval(intervalRef.current); clearTimeout(summaryTimer) }
-  }, [billIndex])
-
-  // Cycle through bills
-  useEffect(() => {
+    let reduced = false
+    try { reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch { /* old browsers */ }
+    if (reduced) return
     let fadeTimer
     const timer = setTimeout(() => {
       setFading(true)
       fadeTimer = setTimeout(() => {
         setBillIndex(prev => (prev + 1) % DEMO_BILLS.length)
+        setFading(false)
       }, 400)
     }, 9000)
     return () => { clearTimeout(timer); clearTimeout(fadeTimer) }
@@ -102,28 +88,21 @@ function HeroDemo() {
           <div className={styles.demoTag} style={{ background: bill.tagBg, color: bill.tagColor }}>
             {bill.tag}
           </div>
+          <span className={styles.demoExample}>Example</span>
           <span className={`${styles.demoChamberPill} ${bill.chamber === 'House' ? styles.chamberHouse : styles.chamberSenate}`}>
             {bill.chamber}
           </span>
         </div>
         <div className={styles.demoTitle}>
-          {/* typedTitle sits in its own span so React rewrites the span's
-              textContent instead of removing a bare text node when it resets
-              to ''. Google Translate swaps bare text nodes out, and removing
-              one it replaced crashed the page (JAVASCRIPT-REACT-1Z). */}
-          <span>{typedTitle}</span><span className={styles.cursor}>|</span>
+          {bill.title}
         </div>
-        {showSummary && (
-          <div className={styles.demoSummary}>
-            {bill.summary}
-          </div>
-        )}
-        {showSummary && (
-          <div className={styles.demoRelevance}>
-            <span className={styles.relevanceDot} />
-            Relevance: {bill.relevance}/10
-          </div>
-        )}
+        <div className={styles.demoSummary}>
+          {bill.summary}
+        </div>
+        <div className={styles.demoRelevance}>
+          <span className={styles.relevanceDot} />
+          Relevance: {bill.relevance}/10
+        </div>
       </div>
       <div className={styles.demoDots}>
         {DEMO_BILLS.map((_, i) => (

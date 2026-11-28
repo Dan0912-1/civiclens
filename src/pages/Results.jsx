@@ -18,6 +18,7 @@ import BillCard from '../components/BillCard.jsx'
 import { makeBillId, stripBillForPersonalize } from '../lib/billId'
 import { getSessionNote } from '../lib/stateSessions'
 import styles from './Results.module.css'
+import { formatBillNumber } from '../lib/pageMeta'
 
 const API_BASE = getApiBase()
 const BILLS_PER_PAGE = 3
@@ -596,7 +597,7 @@ export default function Results() {
                     }}
                   >
                     <span className={styles.assignmentBillNum}>
-                      {bd.type || bd.bill_type} {bd.number || bd.bill_number}
+                      {formatBillNumber(bd.type || bd.bill_type, bd.number || bd.bill_number)}
                     </span>
                     <span className={styles.assignmentTitle}>
                       {(bd.title || a.bill_id).slice(0, 80)}

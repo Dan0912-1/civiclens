@@ -5,8 +5,16 @@ import AuthModal from './AuthModal.jsx'
 import logoSrc from '../assets/logo.png'
 import styles from './Nav.module.css'
 
+const DESKTOP_LINKS = [
+  { to: '/search', label: 'Search' },
+  { to: '/search?ask=1', label: 'Ask' },
+  { to: '/topics', label: 'Topics' },
+  { to: '/classroom', label: 'Classrooms' },
+  { to: '/about', label: 'About' },
+]
+
 export default function Nav() {
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const { user, signOut } = useAuth()
   const [showAuth, setShowAuth] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -108,6 +116,24 @@ export default function Nav() {
             <img src={logoSrc} alt="CapitolKey home" className={styles.logoIcon} />
             <span className={styles.logoText}>CapitolKey</span>
           </Link>
+
+          {/* The main destinations, visible on desktop. Phones keep the menu;
+              everything here is also in it. */}
+          <div className={styles.desktopLinks}>
+            {DESKTOP_LINKS.map(({ to, label }) => {
+              const current = `${pathname}${search}` === to || (to === '/search' && pathname === '/search' && !search.includes('ask=1'))
+              return (
+                <Link
+                  key={to}
+                  to={to}
+                  className={`${styles.link} ${current ? styles.active : ''}`}
+                  aria-current={current ? 'page' : undefined}
+                >
+                  {label}
+                </Link>
+              )
+            })}
+          </div>
 
           {/* Auth — pushed to far right */}
           <div className={styles.auth}>
