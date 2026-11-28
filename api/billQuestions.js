@@ -509,3 +509,78 @@ export function buildQuestionUserPrompt({
   parts.push('Answer the QUESTION. Follow the JSON schema exactly.')
   return parts.join('\n\n')
 }
+
+// ─── Flagged answers ─────────────────────────────────────────────────────────
+//
+// "Flag this answer" posts here (POST /api/answer-flags → answer_flags table,
+// supabase/create_answer_flags_table.sql). Everything arrives from the client,
+// so every field is checked and capped to the table's own limits, and nothing
+// that identifies the reader is accepted at all.
+
+export const FLAG_REASONS = Object.freeze({
+  takes_a_side: 'Takes a side',
+  inaccurate: 'Wrong or made up',
+  other: 'Something else',
+})
+
+const FLAGGABLE_KINDS = new Set([...MODEL_KINDS, 'electoral', 'neutral_fallback'])
+
+// Returns { row } ready to insert, or { error } for a 400.
+export function sanitizeAnswerFlag(body) {
+  const b = body && typeof body === 'object' ? body : {}
+  if (!Object.hasOwn(FLAG_REASONS, b.reason)) {
+    return { error: `reason must be one of: ${Object.keys(FLAG_REASONS).join(', ')}` }
+  }
+  const bill = b.bill && typeof b.bill === 'object' ? b.bill : null
+  if (!bill) return { error: 'bill is required' }
+  const isState = !!bill.isStateBill
+  const jurisdiction = isState ? String(bill.state || '').toUpperCase() : 'US'
+  const type = String(bill.type ?? '').toLowerCase().replace(/[^a-z]/g, '')
+  const number = String(bill.number ?? '').trim()
+  if (!/^[A-Z]{2}$/.test(jurisdiction) || !type || type.length > 16 || !/^[0-9A-Za-z-]{1,16}$/.test(number)) {
+    return { error: 'bill must include a valid type, number, and state' }
+  }
+  const question = cleanText(b.question, QUESTION_MAX_CHARS)
+  const answer = cleanText(b.answer, 1200)
+  if (!question || !answer) return { error: 'question and answer are required' }
+  const page = typeof b.page === 'string' && /^\/[^?#\s]*$/.test(b.page) ? b.page.slice(0, 300) : null
+  return {
+    row: {
+      reason: b.reason,
+      reply_kind: FLAGGABLE_KINDS.has(b.kind) ? b.kind : 'answer',
+      personalized: b.personalized === true,
+      bill_jurisdiction: jurisdiction,
+      bill_session: cleanText(String(isState ? (bill.session ?? '') : (bill.congress ?? '')), 40) || null,
+      bill_type: type,
+      bill_number: number,
+      bill_title: cleanText(bill.title, 300) || null,
+      question,
+      answer,
+      quote: cleanText(b.quote, 600) || null,
+      page_path: page,
+    },
+  }
+}
+
+// The alert email deliberately leaves out the question and answer. Those
+// stay in answer_flags, where the one-year deletion the Privacy policy
+// promises actually runs; a copy in an inbox would outlive it.
+export function buildFlagAlertEmail(row, adminUrl) {
+  const billLabel = row.bill_jurisdiction === 'US'
+    ? `${row.bill_type.toUpperCase()} ${row.bill_number}${row.bill_session ? ` (${row.bill_session}th Congress)` : ''}`
+    : `${row.bill_jurisdiction} ${row.bill_type.toUpperCase()} ${row.bill_number}${row.bill_session ? ` (${row.bill_session} session)` : ''}`
+  const reason = FLAG_REASONS[row.reason] || row.reason
+  return {
+    subject: `[CapitolKey] Answer flagged: ${reason} (${billLabel})`.replace(/[\r\n]/g, ' '),
+    text: [
+      'Someone flagged an Ask CapitolKey answer.',
+      '',
+      `Reason: ${reason}`,
+      `Bill: ${billLabel}${row.bill_title ? `, ${row.bill_title}` : ''}`,
+      `Reply type: ${row.reply_kind}${row.personalized ? ' (used their profile)' : ''}`,
+      '',
+      `Read the question and answer under "Flagged answers" in the admin dashboard: ${adminUrl}`,
+      'They are not included in this email so they stay covered by the one-year deletion in the privacy policy.',
+    ].join('\n'),
+  }
+}

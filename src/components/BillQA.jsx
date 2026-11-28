@@ -26,7 +26,13 @@ const KIND_LABELS = {
   off_topic: 'Outside this bill',
 }
 
-const FLAG_REASONS = ['Takes a side', 'Wrong or made up', 'Something else']
+// Codes match the answer_flags.reason check constraint
+// (supabase/create_answer_flags_table.sql).
+const FLAG_REASONS = [
+  { code: 'takes_a_side', label: 'Takes a side' },
+  { code: 'inaccurate', label: 'Wrong or made up' },
+  { code: 'other', label: 'Something else' },
+]
 
 function friendlyError(err) {
   // AbortSignal.timeout rejects with a TimeoutError, not an AbortError.
@@ -133,26 +139,36 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
 
   async function sendFlag(turn, reason) {
     updateTurn(turn.id, { flag: 'sending' })
-    const billLabel = `${String(bill.type || '').toUpperCase()} ${bill.number}${bill.isStateBill ? ` (${bill.state})` : bill.congress ? ` (${bill.congress}th Congress)` : ''}`
-    const message = [
-      `Reason: ${reason}`,
-      `Bill: ${billLabel}${bill.title ? `, ${bill.title}` : ''}`.slice(0, 300),
-      `Reply type: ${turn.kind}`,
-      `Question: ${turn.q}`,
-      `Answer: ${turn.answer}`,
-      turn.quote ? `Quote shown: ${turn.quote}` : '',
-      `Page: ${window.location.pathname}`,
-    ].filter(Boolean).join('\n').slice(0, 2000)
     try {
-      const resp = await fetch(`${API_BASE}/api/feedback`, {
+      // Saved to answer_flags with no account, email or IP attached (see the
+      // Privacy policy). The server never reads a user here, so no auth
+      // header is sent.
+      const resp = await fetch(`${API_BASE}/api/answer-flags`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'answer_flag', message }),
+        body: JSON.stringify({
+          reason: reason.code,
+          kind: turn.kind,
+          personalized: !!turn.personalized,
+          question: turn.q,
+          answer: turn.answer,
+          quote: turn.quote || undefined,
+          bill: {
+            type: bill.type,
+            number: bill.number,
+            congress: bill.congress,
+            state: bill.state,
+            session: bill.session,
+            isStateBill: bill.isStateBill,
+            title: bill.title,
+          },
+          page: window.location.pathname,
+        }),
         signal: AbortSignal.timeout(15000),
       })
       if (!resp.ok) throw new Error('flag failed')
       updateTurn(turn.id, { flag: 'sent' })
-      phCapture('bill_answer_flagged', { reason, kind: turn.kind })
+      phCapture('bill_answer_flagged', { reason: reason.code, kind: turn.kind })
     } catch {
       updateTurn(turn.id, { flag: 'error' })
     }
@@ -262,8 +278,8 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
                         <div className={styles.flagChoices} role="group" aria-label="What's wrong with this answer?">
                           <span className={styles.flagPrompt}>What&apos;s wrong with it?</span>
                           {FLAG_REASONS.map(reason => (
-                            <button key={reason} type="button" className={styles.flagChoice} onClick={() => sendFlag(t, reason)}>
-                              {reason}
+                            <button key={reason.code} type="button" className={styles.flagChoice} onClick={() => sendFlag(t, reason)}>
+                              {reason.label}
                             </button>
                           ))}
                           <button type="button" className={styles.linkBtn} onClick={() => updateTurn(t.id, { flag: undefined })}>

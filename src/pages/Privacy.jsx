@@ -29,8 +29,10 @@ export default function Privacy() {
             If you ask a question about a bill, we send your question, the
             bill's text, and your anonymized profile to our AI providers so they
             can answer it. We don't store your questions, with one exception: if
-            you flag an answer as one-sided or wrong, we save that question and
-            answer so we can review it.
+            you flag an answer as one-sided or wrong, we save the question, the
+            answer, the bill, and the reason you picked so the CapitolKey team
+            can review it. A flagged answer isn't linked to your name, email,
+            account, or IP address, and we delete it one year after you flag it.
           </p>
         </div>
 
@@ -200,6 +202,10 @@ export default function Privacy() {
             and any questions you ask are not saved to an account and are
             retained only as part of our AI providers' normal request logs,
             subject to their own retention policies.
+          </p>
+          <p>
+            Answers you flag in Ask CapitolKey are deleted automatically one
+            year after you flag them.
           </p>
         </div>
 

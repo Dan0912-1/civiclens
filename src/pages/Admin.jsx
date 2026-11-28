@@ -42,6 +42,7 @@ export default function Admin() {
   const [inputToken, setInputToken] = useState('')
   const [stats, setStats] = useState(null)
   const [feedback, setFeedback] = useState(null)
+  const [flags, setFlags] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
@@ -50,9 +51,14 @@ export default function Admin() {
     setError('')
     try {
       const headers = { 'x-admin-token': adminToken }
-      const [statsRes, fbRes] = await Promise.all([
+      const [statsRes, fbRes, flagData] = await Promise.all([
         fetch(`${API}/api/admin/stats`, { headers }),
         fetch(`${API}/api/admin/feedback?limit=20`, { headers }),
+        // A flags failure (say, the answer_flags table missing on a fresh
+        // database) must not take the rest of the dashboard down with it.
+        fetch(`${API}/api/admin/answer-flags?limit=20`, { headers })
+          .then(r => (r.ok ? r.json() : { data: [] }))
+          .catch(() => ({ data: [] })),
       ])
       if (statsRes.status === 403) {
         setAuthed(false)
@@ -65,6 +71,7 @@ export default function Admin() {
       const fbData = await fbRes.json()
       setStats(statsData)
       setFeedback(fbData.data || [])
+      setFlags(flagData.data || [])
     } catch (e) {
       setError(e.message || 'Failed to fetch admin data')
     }
@@ -385,6 +392,51 @@ export default function Admin() {
               </div>
             ))}
           </div>
+        </div>
+
+        {/* Flagged Ask CapitolKey answers (answer_flags; deleted after a year) */}
+        <div className={styles.panel} style={{ marginBottom: 'var(--space-xl)' }}>
+          <div className={styles.panelTitle}>Flagged answers</div>
+          {flags && flags.length > 0 ? (
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Reason</th>
+                  <th>Bill</th>
+                  <th>Question and answer</th>
+                  <th>When</th>
+                </tr>
+              </thead>
+              <tbody>
+                {flags.map(f => {
+                  const bill = `${f.bill_jurisdiction === 'US' ? '' : `${f.bill_jurisdiction} `}${(f.bill_type || '').toUpperCase()} ${f.bill_number}`
+                  const answer = f.answer || ''
+                  return (
+                    <tr key={f.id}>
+                      <td>
+                        <span className={styles.typeBadge}>{(f.reason || '').replace(/_/g, ' ')}</span>
+                        <div className={styles.flagMeta}>{f.reply_kind}{f.personalized ? ' · profile' : ''}</div>
+                      </td>
+                      <td>
+                        {f.page_path
+                          ? <a href={f.page_path} target="_blank" rel="noopener noreferrer">{bill}</a>
+                          : bill}
+                        {f.bill_session && <div className={styles.flagMeta}>{f.bill_session}</div>}
+                      </td>
+                      <td>
+                        <div className={styles.flagQuestion}>{f.question}</div>
+                        <div className={styles.flagAnswer} title={answer}>
+                          {answer.slice(0, 400)}{answer.length > 400 ? '…' : ''}
+                        </div>
+                        {f.quote && <div className={styles.flagMeta}>Quote shown: “{f.quote}”</div>}
+                      </td>
+                      <td><span className={styles.timeAgo}>{f.created_at ? timeAgo(f.created_at) : ''}</span></td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          ) : <p className={styles.emptyState}>No flagged answers</p>}
         </div>
 
         {/* Recent Feedback */}

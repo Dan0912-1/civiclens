@@ -16,6 +16,8 @@ import {
   buildQuestionUserPrompt,
   ELECTORAL_RESPONSE,
   NEUTRAL_FALLBACK,
+  sanitizeAnswerFlag,
+  buildFlagAlertEmail,
 } from '../api/billQuestions.js'
 
 // ─── Question pre-screen ─────────────────────────────────────────────────────
@@ -233,5 +235,73 @@ for (const fixed of [ELECTORAL_RESPONSE, NEUTRAL_FALLBACK]) {
   assert.equal(findNeutralityViolation(fixed.answer, ''), null)
   for (const f of fixed.followUps) assert.equal(classifyQuestion(f), 'ok', f)
 }
+
+// ─── Flagged answers ─────────────────────────────────────────────────────────
+const federalFlag = {
+  reason: 'takes_a_side',
+  kind: 'opinion',
+  personalized: true,
+  question: '  Should I support this?\u0000 ',
+  answer: 'CapitolKey does not take a position. The bill would require lenders to send statements.',
+  quote: 'send loan statements',
+  bill: { type: 'S', number: 5767, congress: 119, isStateBill: false, title: 'Student Loan Borrower Bill of Rights' },
+  page: '/bill/119/s/5767',
+  // Anything identifying is ignored, never stored.
+  userId: 'abc', email: 'kid@example.com', ip: '1.2.3.4',
+}
+const { row } = sanitizeAnswerFlag(federalFlag)
+assert.deepEqual(row, {
+  reason: 'takes_a_side',
+  reply_kind: 'opinion',
+  personalized: true,
+  bill_jurisdiction: 'US',
+  bill_session: '119',
+  bill_type: 's',
+  bill_number: '5767',
+  bill_title: 'Student Loan Borrower Bill of Rights',
+  question: 'Should I support this?',
+  answer: 'CapitolKey does not take a position. The bill would require lenders to send statements.',
+  quote: 'send loan statements',
+  page_path: '/bill/119/s/5767',
+})
+
+const stateRow = sanitizeAnswerFlag({
+  reason: 'inaccurate', kind: 'made_up_kind', question: 'q?', answer: 'a',
+  bill: { type: 'sb', number: '484', state: 'ct', session: '2026', isStateBill: true },
+  page: '/states/CT/2026/sb/484?assignment=abc', // query strings are dropped
+}).row
+assert.equal(stateRow.bill_jurisdiction, 'CT')
+assert.equal(stateRow.bill_session, '2026')
+assert.equal(stateRow.reply_kind, 'answer')
+assert.equal(stateRow.personalized, false)
+assert.equal(stateRow.page_path, null)
+assert.equal(stateRow.quote, null)
+
+// Caps match the table's check constraints.
+const long = sanitizeAnswerFlag({ ...federalFlag, question: 'q'.repeat(900), answer: 'a'.repeat(5000), quote: 'z'.repeat(5000) }).row
+assert.equal(long.question.length, 300)
+assert.equal(long.answer.length, 1200)
+assert.equal(long.quote.length, 600)
+
+for (const bad of [
+  { ...federalFlag, reason: 'spam' },
+  { ...federalFlag, reason: 'toString' },
+  { ...federalFlag, bill: null },
+  { ...federalFlag, bill: { ...federalFlag.bill, number: '12; drop table' } },
+  { ...federalFlag, bill: { ...federalFlag.bill, isStateBill: true, state: 'Connecticut' } },
+  { ...federalFlag, question: '   ' },
+  { ...federalFlag, answer: null },
+  null,
+]) assert.ok(sanitizeAnswerFlag(bad).error, JSON.stringify(bad))
+
+// The alert names the bill and reason but never carries the student's words.
+const email = buildFlagAlertEmail(row, 'https://capitolkey.org/admin')
+assert.match(email.subject, /Takes a side/)
+assert.match(email.subject, /S 5767 \(119th Congress\)/)
+assert.match(email.text, /https:\/\/capitolkey\.org\/admin/)
+assert.ok(!email.text.includes('Should I support this'))
+assert.ok(!email.text.includes('CapitolKey does not take a position'))
+assert.ok(!/[\r\n]/.test(email.subject))
+assert.match(buildFlagAlertEmail(stateRow, 'x').subject, /CT SB 484 \(2026 session\)/)
 
 console.log('✓ bill question guardrail tests passed')

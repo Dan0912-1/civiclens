@@ -42,6 +42,8 @@ import {
   shapeModelAnswer,
   selectSectionsForQuestion,
   buildQuestionUserPrompt,
+  sanitizeAnswerFlag,
+  buildFlagAlertEmail,
 } from './billQuestions.js'
 import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
@@ -670,6 +672,8 @@ const fcmAuth = FCM_SERVICE_ACCOUNT
 const RESEND_KEY = process.env.RESEND_API_KEY
 const RESEND_FROM = process.env.RESEND_FROM_EMAIL || 'CapitolKey <onboarding@resend.dev>'
 const resend = RESEND_KEY ? new Resend(RESEND_KEY) : null
+// Where feedback and flagged-answer alerts go.
+const TEAM_INBOX = 'capitolkeyapp@gmail.com'
 
 // ─── Supabase client (persistent cache for Claude personalizations) ──────────
 const SUPABASE_URL = process.env.SUPABASE_URL
@@ -3750,6 +3754,40 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
     if (!err.statusCode) console.error(`[ask] ${label}: unexpected error:`, err.message)
     return res.status(err.statusCode || 502).json({ error: 'Could not answer that right now. Please try again.', retryable: true })
   }
+})
+
+// ─── Flagged answers ────────────────────────────────────────────────────────
+// "Flag this answer" under an Ask CapitolKey reply. Stored in answer_flags
+// (supabase/create_answer_flags_table.sql) with no account, email or IP, and
+// deleted after a year by pg_cron, as the Privacy policy promises.
+const flagLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 30, // flags are rare; this still covers a class on one school IP
+  keyGenerator: userOrIpKey,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many flags from this network. Please try again later.' },
+})
+
+app.post('/api/answer-flags', flagLimiter, async (req, res) => {
+  const { row, error } = sanitizeAnswerFlag(req.body)
+  if (error) return res.status(400).json({ error })
+  if (!supabase) return res.status(503).json({ error: 'Flagging is unavailable right now.' })
+  try {
+    const { error: dbErr } = await supabase.from('answer_flags').insert(row)
+    if (dbErr) throw new Error(dbErr.message)
+  } catch (err) {
+    console.error('[answer-flags] insert failed:', err.message)
+    return res.status(502).json({ error: 'Could not send that flag. Please try again.' })
+  }
+  console.log(`[answer-flags] ${row.reason} on ${row.bill_jurisdiction}-${row.bill_session || '?'}-${row.bill_type}${row.bill_number} (${row.reply_kind})`)
+  if (resend) {
+    const { subject, text } = buildFlagAlertEmail(row, 'https://capitolkey.org/admin')
+    // The flag is already saved, so a failed alert only gets logged.
+    resend.emails.send({ from: RESEND_FROM, to: TEAM_INBOX, subject, text })
+      .catch(err => console.error('[answer-flags] alert email failed:', err.message))
+  }
+  res.json({ ok: true })
 })
 
 // ─── Auth helper ─────────────────────────────────────────────────────────────
@@ -8041,9 +8079,7 @@ app.post('/api/feedback', feedbackLimiter, async (req, res) => {
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({ error: 'Email is invalid' })
   }
-  // answer_flag: a reader reporting an "Ask about this bill" answer as
-  // one-sided or wrong (src/components/BillQA.jsx).
-  const feedbackType = ['feedback', 'bug', 'feature', 'other', 'answer_flag'].includes(type) ? type : 'feedback'
+  const feedbackType = ['feedback', 'bug', 'feature', 'other'].includes(type) ? type : 'feedback'
   // Strip newlines from fields that go into the email Subject header to
   // prevent header injection. Bodies are fine with newlines.
   const safeName = (name || '').replace(/[\r\n]/g, ' ').slice(0, 120)
@@ -8057,7 +8093,7 @@ app.post('/api/feedback', feedbackLimiter, async (req, res) => {
     try {
       await resend.emails.send({
         from: RESEND_FROM,
-        to: 'capitolkeyapp@gmail.com',
+        to: TEAM_INBOX,
         subject: `[CapitolKey ${feedbackType}] ${safeName || 'Anonymous'}`,
         text: [
           `Type: ${feedbackType}`,
@@ -8259,6 +8295,18 @@ app.get('/api/admin/feedback', requireAdmin, async (req, res) => {
   const { data, error } = await supabase
     .from('feedback')
     .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit)
+  if (error) return res.status(500).json({ error: 'Internal server error' })
+  res.json({ data })
+})
+
+app.get('/api/admin/answer-flags', requireAdmin, async (req, res) => {
+  if (!supabase) return res.json({ data: [] })
+  const limit = Math.min(parseInt(req.query.limit) || 50, 200)
+  const { data, error } = await supabase
+    .from('answer_flags')
+    .select('id, created_at, reason, reply_kind, personalized, bill_jurisdiction, bill_session, bill_type, bill_number, bill_title, question, answer, quote, page_path')
     .order('created_at', { ascending: false })
     .limit(limit)
   if (error) return res.status(500).json({ error: 'Internal server error' })
