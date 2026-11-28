@@ -168,6 +168,9 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
           bill,
           question: q,
           history,
+          // Every quote shown in this conversation, not just the last few
+          // turns', so none comes back later.
+          shownQuotes: turns.map(t => t.quote).filter(Boolean),
           profile: profile || undefined,
           analysis: analysis
             ? {

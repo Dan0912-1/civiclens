@@ -206,6 +206,13 @@ export default function Home() {
       <section className={styles.heroWrap}>
         <div className={styles.hero}>
         <div className={styles.heroText}>
+          {/* Testers didn't find Ask CapitolKey from the homepage: the "how it
+              works" step sits near the bottom. This is above the fold. */}
+          <button type="button" className={styles.newPill} onClick={() => navigate('/search?ask=1')}>
+            <span className={styles.newPillTag}>New</span>
+            <span>Ask CapitolKey questions about any bill</span>
+            <span aria-hidden="true">→</span>
+          </button>
           <span className={styles.eyebrow}>Your Laws, Your Future</span>
           <h1 className={styles.headline}>
             What Laws Are<br />
