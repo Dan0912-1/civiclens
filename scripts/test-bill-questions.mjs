@@ -43,6 +43,9 @@ import {
   bestSupportingQuote,
   stripReplacedPreamble,
   groupBillParts,
+  stripQuoteHeading,
+  expandToSentence,
+  normalizeAnswerLists,
 } from '../api/billQuestions.js'
 import { crsSummaryIsStale, textIsWholeSubstitute } from '../api/billExcerpt.js'
 import { stateNamedIn, civicsLinkFor, STATE_LEGISLATURE_SITES, FEDERAL_LAWMAKING_URL } from '../api/stateLegislatures.js'
@@ -185,7 +188,9 @@ const shaped = shapeModelAnswer({
   ],
 }, text)
 assert.equal(shaped.kind, 'answer')
-assert.equal(shaped.quote, 'post work schedules not less than 14 days in advance')
+// A fragment is shown as its whole sentence (QA round 6: fragments read as
+// broken quotes).
+assert.equal(shaped.quote, 'Not later than 180 days after the date of enactment of this Act, the Secretary shall issue regulations requiring each covered employer to post work schedules not less than 14 days in advance.')
 assert.deepEqual(shaped.followUps, ['Who counts as a covered employer?', 'When would this start?'])
 // Unknown kinds become a plain answer; the server-only kinds can't be claimed.
 assert.equal(shapeModelAnswer({ kind: 'electoral', answer: 'Something long enough.' }, '').kind, 'answer')
@@ -372,7 +377,8 @@ assert.match(simplifyPrompt, /at most 40 words/)
 const formatted = shapeModelAnswer({
   answer: 'The bill does two things.\n\n* It requires statements.\n• It caps late fees.\r\n\n\n\n1. Third point.',
 }, '')
-assert.equal(formatted.answer, 'The bill does two things.\n\n- It requires statements.\n- It caps late fees.\n\n- Third point.')
+// A blank line between items no longer splits the list (QA round 6).
+assert.equal(formatted.answer, 'The bill does two things.\n\n- It requires statements.\n- It caps late fees.\n- Third point.')
 
 // Quotes must fit the answer and can't repeat an earlier one.
 const loanText = 'SEC. 4. A late fee may not be charged to a borrower in an amount greater than 4 percent of the amount of the payment past due. SEC. 5. The purpose of this Act is to protect borrowers.'
@@ -777,5 +783,29 @@ const fragOnly = 'SEC. 5. NOTICE. Each announcement shall include-- (1) the name
 const fragQuote = bestSupportingQuote('Each announcement must include the name of the energy project and its public notice date.', 'q', fragOnly)
 assert.ok(fragQuote && !/;\s*and$|\band$/.test(fragQuote), fragQuote)
 assert.equal(bestSupportingQuote('Public announcement requirements for Department of Energy actions and public notice of energy projects.', 'q', 'SEC. 301. PUBLIC ANNOUNCEMENT REQUIREMENTS FOR DEPARTMENT OF ENERGY ACTIONS AND PUBLIC NOTICE OF ENERGY PROJECTS.'), null)
+
+
+// ─── Round 6 (2026-11-28) ────────────────────────────────────────────────────
+// Quotes: no run-in heading in front, and a fragment becomes its sentence.
+assert.equal(stripQuoteHeading('Limitation on Discipline.--The Director may not discipline an employee for reporting a violation.'), 'The Director may not discipline an employee for reporting a violation.')
+assert.equal(stripQuoteHeading('(b) In General.--Each agency shall report.'), 'Each agency shall report.')
+assert.equal(stripQuoteHeading('The Director shall report.'), 'The Director shall report.')
+const fairText = 'SEC. 4. FAIR TREATMENT. To carry out this section, all Federal agencies shall treat all applications for permits fairly and efficiently. SEC. 5. LIMITATION ON DISCIPLINE. (a) Limitation on Discipline.--The Director may not discipline an employee of the Bureau for reporting a violation of this Act.'
+assert.equal(expandToSentence('all Federal agencies shall treat all applications…fairly and efficiently', fairText), 'To carry out this section, all Federal agencies shall treat all applications for permits fairly and efficiently.')
+assert.equal(expandToSentence('words that are not in the text at all', fairText), null)
+const fairShaped = shapeModelAnswer({ kind: 'answer', answer: 'Agencies would have to handle permit applications fairly and efficiently.', quote: 'all Federal agencies shall treat all applications…fairly and efficiently' }, fairText, { question: 'What are the tradeoffs?' })
+assert.equal(fairShaped.quote, 'To carry out this section, all Federal agencies shall treat all applications for permits fairly and efficiently.')
+const discShaped = shapeModelAnswer({ kind: 'answer', answer: 'The Director could not discipline an employee for reporting a violation.', quote: 'Limitation on Discipline.--The Director may not discipline an employee of the Bureau for reporting a violation of this Act.' }, fairText, { question: 'q' })
+assert.equal(discShaped.quote, 'The Director may not discipline an employee of the Bureau for reporting a violation of this Act.')
+const fallbackDisc = bestSupportingQuote('The bill stops the Director from disciplining an employee of the Bureau for reporting a violation.', 'q', fairText)
+assert.equal(fallbackDisc, 'The Director may not discipline an employee of the Bureau for reporting a violation of this Act.')
+
+// Lists from "explain that more simply".
+assert.equal(normalizeAnswerLists('The bill adds a fund to:\nTrain staff\nBuy equipment\nFix buildings'), 'The bill adds a fund to:\n- Train staff\n- Buy equipment\n- Fix buildings')
+assert.equal(normalizeAnswerLists('The bill adds a fund to:\n\n- Train staff\n\n- Buy equipment'), 'The bill adds a fund to:\n- Train staff\n- Buy equipment')
+assert.equal(normalizeAnswerLists('The bill adds a fund to:\n- Train staff'), 'The bill adds a fund to train staff.')
+assert.equal(normalizeAnswerLists('It helps schools.\n\n- Train staff'), 'It helps schools.\n\nTrain staff.')
+assert.equal(normalizeAnswerLists('The bill does two things.\n\nIt funds schools. It trains staff.'), 'The bill does two things.\n\nIt funds schools. It trains staff.')
+assert.match(shapeModelAnswer({ kind: 'answer', answer: 'Simply put, the bill adds a fund to:\nTrain staff\nBuy equipment' }, '').answer, /fund to:\n- Train staff\n- Buy equipment$/)
 
 console.log('✓ bill question guardrail tests passed')

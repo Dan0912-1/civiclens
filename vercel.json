@@ -5,6 +5,18 @@
   "framework": "vite",
   "headers": [
     {
+      "source": "/((?!assets/|api/|og/|sitemap|render/|.*\\.(?:png|ico|jpg|jpeg|svg|webp|woff2?)$).*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
+    },
+    {
       "source": "/(.*)",
       "headers": [
         { "key": "X-Frame-Options", "value": "DENY" },

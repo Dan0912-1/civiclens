@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
-import { billPageTitle, billPageDescription, setMetaDescription } from '../lib/pageMeta'
+import { billPageTitle, billPageDescription, setMetaDescription, formatBillNumber } from '../lib/pageMeta'
 import { useAuth } from '../context/AuthContext'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import { getApiBase } from '../lib/api'
@@ -17,7 +17,7 @@ import { makeBillId, makeCongressBillId, sameBillId } from '../lib/billId'
 import { billHref, congressGovUrl, congressGovTextUrl, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from '../components/RepsPanel'
 import BillQA from '../components/BillQA'
-import { stageToDot, stageLabels } from '../lib/billStage'
+import { stageToDot, stageLabels, outcomeLabels } from '../lib/billStage'
 import { isReadBillAction, splitActionText } from '../lib/actionLinks'
 import { describeLatestAction } from '../lib/actionDate'
 import { formatBillText } from '../lib/billText'
@@ -559,6 +559,12 @@ export default function BillDetail() {
           const data = await resp.json()
           if (cancelled) return
           setDetail(data.bill || data)
+          // /states/ct/sb/89 (no session) resolves to the latest session's
+          // bill; move to its full URL so it can be shared and indexed.
+          if (isStateRoute && !session && data.bill?.session) {
+            const full = billHref({ ...data.bill, state: data.bill.state || state, isStateBill: true })
+            if (full.startsWith('/states/')) navigate(`${full}${window.location.hash}`, { replace: true, state: location.state })
+          }
           // A stored state bill reached at /bill/0/<type>/<n>?legiscan_id=...
           // moves to its clean /states/... URL (same page, no reload).
           const canonicalPath = data.bill?.canonicalPath
@@ -712,6 +718,25 @@ export default function BillDetail() {
   const gcrManual = !!gcrAssignmentId && gcrMeta?.autoSubmit === false
 
   const displayTitle = bill?.title || detail?.title || `${type.toUpperCase()} ${number}`
+
+  // "CT SB 89 · 2026 Session" for a state bill, "HR 2347 · 119th Congress"
+  // federally. The state page read "SB 89 · 0th Congress": it keyed off
+  // bill.isStateBill, which is unset until the bill loads (and on some
+  // payloads), while the route already says it's a state bill.
+  const isStateBillPage = isStateRoute || Boolean(bill?.isStateBill || detail?.isStateBill)
+  const headerState = String(state || bill?.state || detail?.state || '').toUpperCase()
+  const rawSession = String(bill?.session || detail?.session || session || '').trim()
+  const sessionLabel = !rawSession ? ''
+    : /session|assembly|legislature|general court/i.test(rawSession) ? rawSession
+    : `${rawSession.replace(/-/g, '–')} Session`
+  // The latest action from whichever copy has it. The state page lost the
+  // line when the bill object came without one (QA, CT SB 89).
+  const headerAction = (bill?.latestAction && bill.latestAction !== 'No recent action')
+    ? { text: bill.latestAction, date: bill.latestActionDate }
+    : (detail?.latestAction?.text ? { text: detail.latestAction.text, date: detail.latestAction.actionDate } : null)
+  const billHeaderLabel = isStateBillPage
+    ? [`${headerState ? `${headerState} ` : ''}${formatBillNumber(type, number)}`, sessionLabel].filter(Boolean).join(' · ')
+    : `${formatBillNumber(type, number)} · ${congress}th Congress`
 
   // A unique <title> and description per bill ("HR 2347: Bipartisan American
   // Affordability and Jobs Act of 2026 | CapitolKey"). Every bill page used
@@ -926,16 +951,16 @@ export default function BillDetail() {
               </span>
             )}
             <span className={styles.billId}>
-              {type.toUpperCase()} {number}{bill?.isStateBill ? ` · ${bill.state}` : ` · ${congress}th Congress`}
+              {billHeaderLabel}
             </span>
             <span className={styles.chamber}>
               {bill?.originChamber || detail?.originChamber || 'Congress'}
             </span>
           </div>
           <h1 className={styles.title}>{displayTitle}</h1>
-          {bill?.latestAction && (() => {
+          {headerAction && (() => {
             // A future date is an effective date or a scheduled event, not the last action.
-            const action = describeLatestAction(bill.latestAction, bill.latestActionDate)
+            const action = describeLatestAction(headerAction.text, headerAction.date)
             return (
               <p className={styles.action}>
                 <strong>{action.label}:</strong> {action.text}
@@ -1002,6 +1027,17 @@ export default function BillDetail() {
                   )
                 })}
               </div>
+              {/* Phones: one line naming the current stage under the dots;
+                  the per-step labels above are visually hidden there
+                  (still read by screen readers), since five of them can't
+                  fit 390px without wrapping or colliding. */}
+              <p className={styles.progressNow} aria-hidden="true">
+                {labels[current - 1]}
+                {(() => {
+                  const d = detail.progress?.find(p => eventToStage[p.event] === current)?.date
+                  return d ? ` · ${d}` : ''
+                })()}
+              </p>
 
             {detail.history?.length > 0 && (
               <>
@@ -1069,11 +1105,11 @@ export default function BillDetail() {
 
             <div className={styles.scenarios}>
               <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}>If it passes</div>
+                <div className={styles.scenarioLabel}>{outcomeLabels(detail?.statusStage || bill?.statusStage).passes}</div>
                 <p>{analysis.if_it_passes}</p>
               </div>
               <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}>If it fails</div>
+                <div className={styles.scenarioLabel}>{outcomeLabels(detail?.statusStage || bill?.statusStage).fails}</div>
                 <p>{analysis.if_it_fails}</p>
               </div>
             </div>

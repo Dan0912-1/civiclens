@@ -489,18 +489,15 @@ export default function Results() {
           const id = makeBillId(b)
           return analyses[id]?.topic_tag === activeFilter
         })
-    // Blend backend rankScore (algorithm) with Groq relevance (AI) for final ordering
-    // When relevance is available: 50% algorithm + 50% AI relevance (normalized to 0-1)
-    // When not yet personalized: fall back to algorithm score alone
-    return [...filtered].sort((a, b) => {
-      const relA = analyses[makeBillId(a)]?.relevance
-      const relB = analyses[makeBillId(b)]?.relevance
-      const algA = a.rankScore ?? 0.5
-      const algB = b.rankScore ?? 0.5
-      const scoreA = relA != null ? (algA * 0.5) + ((relA / 10) * 0.5) : algA
-      const scoreB = relB != null ? (algB * 0.5) + ((relB / 10) * 0.5) : algB
-      return scoreB - scoreA
-    })
+    // The server's ranking, and only that. The order used to blend in each
+    // card's AI relevance as it arrived, so the top three reshuffled while
+    // the reader was looking at them (QA: HR 9084, 10136, 1013 became 11057,
+    // 9084, 1013). Relevance still shows on each card. Ties keep the order
+    // the server sent.
+    return filtered
+      .map((bill, i) => ({ bill, i }))
+      .sort((a, b) => ((b.bill.rankScore ?? 0.5) - (a.bill.rankScore ?? 0.5)) || (a.i - b.i))
+      .map(x => x.bill)
   }, [activeTab, activeFilter, bills, analyses])
 
   const filteredBills = useMemo(() =>

@@ -648,6 +648,67 @@ function listifyAnswer(text) {
   }).join('\n\n')
 }
 
+// Lists the model half-formats. QA, "explain that more simply": "The bill
+// adds a fund to:" followed by unmarked lines, items split apart by blank
+// lines, and a lone "- Train staff" bullet. Short unmarked lines after a
+// colon lead-in become items, blank lines inside a list go, and a one-item
+// list folds back into its lead-in sentence.
+const lowerFirst = t => (/^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t)
+function isShortLine(line) {
+  const l = line.trim()
+  return !!l && !/:$/.test(l) && wordCount(l) <= 14
+}
+export function normalizeAnswerLists(text) {
+  // Blank lines between two list items split one list into several.
+  const lines = String(text || '').replace(/(\n- [^\n]*)\n\n+(?=- )/g, '$1\n').split('\n')
+  const out = []
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    out.push(line)
+    if (!/:\s*$/.test(line) || line.trim().startsWith('- ')) continue
+    const items = []
+    let j = i + 1
+    while (j < lines.length) {
+      const l = lines[j].trim()
+      if (!l) {
+        let k = j + 1
+        while (k < lines.length && !lines[k].trim()) k++
+        // A blank line inside the list (or between the lead-in and it).
+        if (k < lines.length && (lines[k].trim().startsWith('- ') || (!items.length && isShortLine(lines[k])))) { j = k; continue }
+        break
+      }
+      if (l.startsWith('- ') || isShortLine(l)) { items.push(l.replace(/^-\s+/, '')); j++; continue }
+      break
+    }
+    if (items.length) {
+      out.push(...items.map(it => `- ${it}`))
+      i = j - 1
+    }
+  }
+  // Fold one-item lists; drop the marker on a stray single bullet.
+  const result = []
+  for (let i = 0; i < out.length; i++) {
+    const line = out[i]
+    const isItem = line.trim().startsWith('- ')
+    const prevItem = i > 0 && out[i - 1].trim().startsWith('- ')
+    const nextItem = i + 1 < out.length && out[i + 1].trim().startsWith('- ')
+    if (isItem && !prevItem && !nextItem) {
+      const item = line.trim().replace(/^-\s+/, '').replace(/[.;,]?\s*$/, '.')
+      let p = result.length - 1
+      while (p >= 0 && !result[p].trim()) p--
+      if (p >= 0 && /:\s*$/.test(result[p])) {
+        result[p] = `${result[p].replace(/:\s*$/, '')} ${lowerFirst(item)}`
+        result.length = p + 1
+      } else {
+        result.push(item.charAt(0).toUpperCase() + item.slice(1))
+      }
+      continue
+    }
+    result.push(line)
+  }
+  return result.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
 // A long answer with no breaks at all becomes paragraphs of two sentences.
 // Answers that already use paragraphs or lists are left as written.
 function breakDenseAnswer(text) {
@@ -801,7 +862,7 @@ export function shapeModelAnswer(parsed, source = '', { question = '', usedQuote
     answer = replaceEmDashes(composed.answer)
     partsMissing = composed.missing
   } else {
-    answer = breakDenseAnswer(listifyAnswer(replaceEmDashes(cleanMultiline(parsed.answer, ANSWER_MAX_CHARS))))
+    answer = normalizeAnswerLists(breakDenseAnswer(listifyAnswer(replaceEmDashes(cleanMultiline(parsed.answer, ANSWER_MAX_CHARS)))))
     if (parts.length >= 2 && ['answer', 'not_in_bill'].includes(kind)) partsMissing = parts.length
   }
   if (answer.length < 10) throw new Error('validation: empty answer')
@@ -812,6 +873,12 @@ export function shapeModelAnswer(parsed, source = '', { question = '', usedQuote
   }
   const tradeoffs = shapeTradeoffs(parsed.tradeoffs, source)
   let quote = ['civics', 'clarify', 'off_topic'].includes(kind) ? null : verifyQuote(parsed.quote, source)
+  // The model's quote gets the same treatment: no run-in heading in front,
+  // and a fragment becomes its whole sentence or isn't shown.
+  if (quote) {
+    const trimmed = stripQuoteHeading(quote)
+    quote = isWholeSentence(trimmed) && trimmed.split(' ').length <= QUOTE_SENTENCE_MAX_WORDS ? trimmed : expandToSentence(trimmed, source)
+  }
   if (quote && (usedQuotes.some(u => sameQuote(u, quote)) || !quoteFitsAnswer(quote, answer, question))) quote = null
   // Every substantive answer shows its evidence when the bill text has it.
   // The model often leaves "quote" empty or paraphrases it (HR 2347, the
@@ -946,6 +1013,43 @@ const FALLBACK_QUOTE_MIN_WORDS = 8
 const AMENDING_INSTRUCTION_RE = /\b(?:is|are)\s+(?:further\s+|hereby\s+)?amended\b|\bby\s+(?:striking|inserting|adding|redesignating|amending|moving|transferring)\b|\b(?:striking|inserting)\s+[`"“]|\bto\s+read\s+as\s+follows\b|\b(?:adding|inserting)\s+(?:at\s+the\s+end|after|before)\b|\b(?:is|are)\s+(?:hereby\s+)?repealed\b|\bconforming\s+amendments?\b|\btechnical\s+(?:and\s+conforming\s+)?amendments?\b/i
 // Wording that carries what a provision does, for ranking.
 const SUBSTANTIVE_RE = /\b(?:shall|may\s+not|must|is\s+required|are\s+required|requires?|prohibit\w*|not\s+later\s+than|deadline|eligible|exclu\w+\s+from|establish\w*|authoriz\w+|appropriated|limit\w*|apply\s+to|applies\s+to)\b|\$\d/i
+// A run-in heading in front of the text ("Limitation on Discipline.--The
+// Director ...", "(b) In General.--Each agency"): a label, not the quote.
+// Headings use small words ("on", "of", "for"), which the old pattern, built
+// for capitalized words only, didn't allow.
+const HEADING_PREFIX_RE = /^(?=[A-Z])(?:(?:[A-Z][\w'’,-]*|of|on|and|the|for|to|in|or|by|with|a|an|from|under|against|at|as|into|over|upon|after|before)\s+){0,9}(?:[A-Z][\w'’,-]*|[a-z]+)\.(?:--|—)\s*/
+export function stripQuoteHeading(quote) {
+  return String(quote || '')
+    .replace(/^(?:``|“|")/, '')
+    .replace(/^\((?:\d{1,2}|[A-Za-z]|[ivx]{1,4})\)\s+/, '')
+    .replace(HEADING_PREFIX_RE, '')
+    .trim()
+}
+
+const isWholeSentence = q => /^[A-Z"“(]/.test(q) && /[.!?]["”']?$/.test(q) && !/…|\.\.\./.test(q)
+const QUOTE_SENTENCE_MAX_WORDS = 50
+
+// A fragment ("all Federal agencies shall treat all applications…fairly and
+// efficiently") grown to the whole sentence it sits in, when that sentence
+// is short enough to show; otherwise null and the caller skips it.
+export function expandToSentence(fragment, text) {
+  const norm = String(text || '').replace(/\s+/g, ' ')
+  const head = String(fragment || '').split(/\s*(?:\.\.\.|…)\s*/)[0].replace(/^(?:``|“|")/, '').trim().slice(0, 80)
+  if (head.split(' ').length < 3) return null
+  const at = norm.indexOf(head)
+  if (at < 0) return null
+  const window = norm.slice(Math.max(0, at - 600), at)
+  const lastBreak = [...window.matchAll(/(?:[.!?]["”']?\s+|\.--|—\s*)(?=[A-Z(`"“])/g)].pop()
+  const start = lastBreak ? at - window.length + lastBreak.index + lastBreak[0].length : at - window.length
+  const tail = norm.slice(at + head.length)
+  const end = tail.search(/[.!?](?=["”']?(?:\s+[A-Z(`"“]|\s*$))/)
+  if (end < 0) return null
+  const sentence = stripQuoteHeading(norm.slice(start, at + head.length + end + 1)).replace(/(?:''|”)\s*$/, '').trim()
+  if (!isWholeSentence(sentence) || sentence.split(' ').length > QUOTE_SENTENCE_MAX_WORDS) return null
+  if (QUOTE_BOILERPLATE_RE.test(sentence) || AMENDING_INSTRUCTION_RE.test(sentence)) return null
+  return verifyQuote(sentence, text) ? sentence : null
+}
+
 function quoteCandidates(text) {
   const out = []
   const pieces = String(text || '')
@@ -959,7 +1063,7 @@ function quoteCandidates(text) {
       .replace(/^(?:``|“)/, '')
       .replace(/^\((?:\d{1,2}|[A-Za-z]|[ivx]{1,4})\)\s+/, '')
       .replace(/^(?:SEC(?:TION)?\.?\s*\d+[A-Z]?\.\s*)/, '')
-      .replace(/^(?:[A-Z][\w'’,-]*\s+){0,6}[A-Za-z'’,-]+\.(?:--|—)\s*/, '')
+      .replace(HEADING_PREFIX_RE, '')
       .replace(/(?:''|”)\s*;?\s*(?:and|or)?\.?$/, '')
       // A section heading run in front of the text ("PUBLIC ANNOUNCEMENT
       // REQUIREMENTS FOR DEPARTMENT OF ENERGY ACTIONS. The Secretary ...").
@@ -974,11 +1078,15 @@ function quoteCandidates(text) {
     // A heading in capitals is a label, not evidence.
     const letters = piece.replace(/[^A-Za-z]/g, '')
     if (letters.length && piece.replace(/[^A-Z]/g, '').length / letters.length > 0.5) continue
-    const cut = words.length > FALLBACK_QUOTE_MAX_WORDS
-    const text = cut ? words.slice(0, FALLBACK_QUOTE_MAX_WORDS).join(' ') : piece
-    // A whole sentence reads as evidence; a clause cut off mid-list doesn't.
-    const complete = !cut && /^[A-Z"“(]/.test(text) && /[.!?]["”']?$/.test(text)
-    out.push({ text, complete })
+    // A whole sentence reads as evidence; a clause cut off mid-list doesn't
+    // (QA: "all Federal agencies shall treat all applications...fairly and
+    // efficiently"). A fragment grows to its sentence, or is skipped.
+    if (words.length <= FALLBACK_QUOTE_MAX_WORDS && isWholeSentence(piece)) {
+      out.push({ text: piece, complete: true })
+      continue
+    }
+    const whole = expandToSentence(piece, text)
+    if (whole) out.push({ text: whole, complete: true })
   }
   return out
 }

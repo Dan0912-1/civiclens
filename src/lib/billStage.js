@@ -76,3 +76,15 @@ export function stageLabels(stage, originChamber) {
 export function stagesEqual(a, b) {
   return normalizeStage(a) === normalizeStage(b)
 }
+
+// Labels for a personalized summary's two outcome fields, by stage. A bill
+// that has passed both chambers isn't waiting to "pass" (QA, HR 2347), and a
+// law can't "fail". The personalization prompt writes the fields to match
+// (api/server.js OUTCOME_PROMPTS).
+export function outcomeLabels(stage) {
+  const n = normalizeStage(stage)
+  if (n === 'passed_both') return { passes: 'If it becomes law', fails: "If it's vetoed or stalls" }
+  if (n === 'enacted') return { passes: 'Now that it’s law', fails: 'What it replaced' }
+  if (n === 'vetoed' || n === 'failed') return { passes: 'If it had passed', fails: 'What stays in place' }
+  return { passes: 'If it passes', fails: 'If it fails' }
+}

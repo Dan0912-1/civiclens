@@ -238,6 +238,16 @@
   color: var(--amber);
 }
 
+/* The current page is marked by more than color: an underline in the
+   desktop row, so it reads at a glance and without color vision. */
+.desktopLinks .active {
+  color: var(--white);
+  text-decoration: underline;
+  text-decoration-color: var(--amber);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+
 .userPill {
   width: 30px;
   height: 30px;
