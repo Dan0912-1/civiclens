@@ -302,8 +302,9 @@ function looksLikeEffectiveDate(sectionText) {
 
 // Single source of truth for the section-splitting regex. Both the
 // request-time retriever and the sync-time precomputer split the same way
-// so precomputed scores can be indexed by section position.
-const SECTION_SPLIT_REGEX = /\s+(?=(?:SEC\.?|SECTION|Sec\.?|§)\s*\d{1,4}\.?\s+[A-Z])/
+// so precomputed scores can be indexed by section position. Exported for the
+// question-aware picker in billQuestions.js, which splits the same way.
+export const SECTION_SPLIT_REGEX =/\s+(?=(?:SEC\.?|SECTION|Sec\.?|§)\s*\d{1,4}\.?\s+[A-Z])/
 
 /**
  * Sync-time precompute: score every section of a bill against ALL topic

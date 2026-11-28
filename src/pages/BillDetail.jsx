@@ -15,6 +15,7 @@ import GoogleAssignModal from '../components/GoogleAssignModal.jsx'
 import { makeBillId, makeCongressBillId, sameBillId } from '../lib/billId'
 import { billHref, congressGovUrl, congressGovTextUrl, isRepFinderUrl, trimDanglingConnector } from '../lib/billUrl'
 import RepsPanel from '../components/RepsPanel'
+import BillQA from '../components/BillQA'
 import { stageToDot, stageLabels } from '../lib/billStage'
 import { isReadBillAction, splitActionText } from '../lib/actionLinks'
 import { describeLatestAction } from '../lib/actionDate'
@@ -1102,6 +1103,32 @@ export default function BillDetail() {
             <div className={styles.spinner} />
             <span>Personalizing this bill for you...</span>
           </div>
+        )}
+
+        {/* Follow-up questions. Works without a profile or a finished
+            analysis; both just make answers more specific when present.
+            Keyed by bill so a new bill starts a new conversation. */}
+        {bill && (
+          <BillQA
+            key={`${state || 'us'}-${session || congress}-${type}-${number}`}
+            bill={{
+              type: bill.type ?? type,
+              number: bill.number ?? number,
+              congress: bill.congress ?? (isStateRoute ? undefined : congress),
+              state: bill.state ?? state ?? undefined,
+              session: bill.session ?? session ?? undefined,
+              isStateBill: Boolean(bill.isStateBill || isStateRoute),
+              legiscan_bill_id: bill.legiscan_bill_id,
+              title: displayTitle,
+              originChamber: bill.originChamber || detail?.originChamber,
+              latestAction: typeof bill.latestAction === 'string' ? bill.latestAction : bill.latestAction?.text,
+              latestActionDate: bill.latestActionDate,
+              statusStage: detail?.statusStage || bill.statusStage,
+            }}
+            analysis={analysis}
+            user={user}
+            onOpenFullText={handleOpenFullText}
+          />
         )}
 
         {/* One canonical entrance to an immersive document reader. */}

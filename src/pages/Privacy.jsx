@@ -7,7 +7,7 @@ export default function Privacy() {
 
         <div className={styles.hero}>
           <h1>Privacy Policy</h1>
-          <p>Last updated: June 24, 2026</p>
+          <p>Last updated: November 28, 2026</p>
         </div>
 
         <div className={styles.section}>
@@ -24,6 +24,15 @@ export default function Privacy() {
             cards), we record those interactions to improve your recommendations.
             On mobile, we store a device token for push notifications if you
             grant permission.
+          </p>
+          <p>
+            If you ask a question about a bill, we send your question, the
+            bill's text, and your anonymized profile to our AI providers so they
+            can answer it. We don't store your questions, with one exception: if
+            you flag an answer as one-sided or wrong, we save the question, the
+            answer, the bill, and the reason you picked so the CapitolKey team
+            can review it. A flagged answer isn't linked to your name, email,
+            account, or IP address, and we delete it one year after you flag it.
           </p>
         </div>
 
@@ -42,10 +51,11 @@ export default function Privacy() {
           <h2>What we share</h2>
           <p>
             We do not sell, rent, or share your personal information with any
-            third party for marketing or advertising purposes. Your profile data
-            is sent to our AI providers (Groq and Anthropic) solely for generating
-            personalized bill explanations. Your data is anonymized before
-            processing. No name, email, or account ID is included. Aside from
+            third party for marketing or advertising purposes. Your profile data,
+            and any questions you ask about a bill, are sent to our AI providers
+            (Groq and Anthropic) solely to generate bill explanations and answer
+            your questions. Your data is anonymized before processing. No name,
+            email, or account ID is included. Aside from
             the anonymous product-analytics events described below, no other
             third party receives your data.
           </p>
@@ -58,8 +68,8 @@ export default function Privacy() {
           </p>
           <ul style={{ color: 'var(--text-secondary)', lineHeight: 1.75, paddingLeft: '1.25rem', marginTop: '0.5rem' }}>
             <li><strong>Supabase</strong>: authentication, database, and user data storage (hosted on AWS)</li>
-            <li><strong>Groq (GPT-OSS-120B)</strong>: primary AI provider for personalized bill explanations (anonymized profile data only)</li>
-            <li><strong>Anthropic Claude AI</strong>: backup AI provider for bill explanations</li>
+            <li><strong>Groq (GPT-OSS-120B)</strong>: primary AI provider for personalized bill explanations and answers to questions about bills (anonymized profile data and your questions only)</li>
+            <li><strong>Anthropic Claude AI</strong>: backup AI provider for bill explanations and answers</li>
             <li><strong>LegiScan</strong>: provides federal and state legislation data</li>
             <li><strong>Google OAuth / Apple Sign-In</strong>: optional account authentication</li>
             <li><strong>Google Classroom API</strong>: optional; lets teachers assign bills and send grades back (see "Google Classroom integration" below)</li>
@@ -109,9 +119,11 @@ export default function Privacy() {
             <p>
               If you are under 18 and using CapitolKey through a school, your
               parent or guardian should be aware that your anonymized profile
-              data (state, age range, interests) is processed by AI to generate
-              bill explanations. No personally identifying information is shared
-              with AI providers.
+              data (state, age range, interests), and any questions you ask about
+              a bill, are processed by AI to generate bill explanations and
+              answers. No account information is shared with AI providers, and we
+              ask students to leave personal details like names and schools out
+              of their questions.
             </p>
           </div>
         </div>
@@ -187,9 +199,13 @@ export default function Privacy() {
             If you use CapitolKey without an account, your profile data exists only
             in your browser's session storage and is automatically cleared when you
             close the browser tab. The anonymized profile sent with each request
-            is not saved to an account and is retained only as part of our AI
-            provider's normal request logs, subject to their own retention
-            policies.
+            and any questions you ask are not saved to an account and are
+            retained only as part of our AI providers' normal request logs,
+            subject to their own retention policies.
+          </p>
+          <p>
+            Answers you flag in Ask CapitolKey are deleted automatically one
+            year after you flag them.
           </p>
         </div>
 
