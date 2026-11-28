@@ -571,20 +571,26 @@ export default function BillDetail() {
           if (!isStateRoute && typeof canonicalPath === 'string' && canonicalPath.startsWith('/states/')) {
             navigate(`${canonicalPath}${window.location.hash}`, { replace: true, state: location.state })
           }
-          if (!bill && data.bill) {
-            setBill({
-              congress: data.bill.congress,
-              type: data.bill.type,
-              number: data.bill.number,
-              title: data.bill.title,
-              originChamber: data.bill.originChamber,
-              latestAction: data.bill.latestAction?.text || 'No recent action',
-              latestActionDate: data.bill.latestAction?.actionDate || '',
-              url: data.bill.url,
-              legiscan_bill_id: data.bill.legiscan_bill_id,
-              state: data.bill.state,
-              session: data.bill.session,
-              isStateBill: data.bill.state && data.bill.state !== 'US',
+          // Functional update: the /states/ct/sb/89 → /states/ct/2026/sb/89
+          // redirect re-runs the reset effect above, which puts `bill` back
+          // to null after this closure captured the old value, so a plain
+          // `!bill` check skipped setting it and the Ask button stayed
+          // hidden until a reload.
+          if (data.bill) {
+            const b = data.bill
+            setBill(prev => prev || {
+              congress: b.congress,
+              type: b.type,
+              number: b.number,
+              title: b.title,
+              originChamber: b.originChamber,
+              latestAction: b.latestAction?.text || 'No recent action',
+              latestActionDate: b.latestAction?.actionDate || '',
+              url: b.url,
+              legiscan_bill_id: b.legiscan_bill_id,
+              state: b.state,
+              session: b.session,
+              isStateBill: b.state && b.state !== 'US',
             })
           }
         } else {

@@ -808,4 +808,18 @@ assert.equal(normalizeAnswerLists('It helps schools.\n\n- Train staff'), 'It hel
 assert.equal(normalizeAnswerLists('The bill does two things.\n\nIt funds schools. It trains staff.'), 'The bill does two things.\n\nIt funds schools. It trains staff.')
 assert.match(shapeModelAnswer({ kind: 'answer', answer: 'Simply put, the bill adds a fund to:\nTrain staff\nBuy equipment' }, '').answer, /fund to:\n- Train staff\n- Buy equipment$/)
 
+// ─── Round 7 (2026-11-28) ────────────────────────────────────────────────────
+// Stacked headings and opening quotes in front of inserted law text (HR 2347
+// after "Explain that more simply").
+assert.equal(stripQuoteHeading('Environmental infrastructure program or authority.-- “(A) In general.--The term “environmental infrastructure program or authority” means a program carried out by the Secretary.'), 'The term “environmental infrastructure program or authority” means a program carried out by the Secretary.')
+assert.equal(stripQuoteHeading('``(2) Exclusion.--``(A) In general.--The Secretary shall not count any project.'), 'The Secretary shall not count any project.')
+assert.equal(stripQuoteHeading('“The Secretary shall report.”'), 'The Secretary shall report.')
+assert.equal(stripQuoteHeading('Each agency shall include--'), 'Each agency shall include--')
+assert.equal(stripQuoteHeading('The term means a program.--'), 'The term means a program.--')
+const usaceDefs = 'SEC. 3. DEFINITIONS. Section 9 of the Act is amended by adding at the end the following: ``(13) Environmental infrastructure program or authority.-- ``(A) In general.--The term `environmental infrastructure program or authority\' means a program carried out by the Secretary of the Army to assist communities with water and wastewater projects. ``(B) Exclusion.--The term does not include a navigation project.\'\'.'
+const hrQuote = bestSupportingQuote('The bill defines an environmental infrastructure program as one the Secretary of the Army carries out to help communities with water and wastewater projects.', 'Explain that more simply', usaceDefs)
+assert.ok(hrQuote && /^The term/.test(hrQuote), hrQuote)
+const hrShaped = shapeModelAnswer({ kind: 'answer', answer: 'The bill defines an environmental infrastructure program as one the Secretary of the Army carries out to help communities with water and wastewater projects.', quote: 'Environmental infrastructure program or authority.-- ``(A) In general.--The term `environmental infrastructure program or authority\' means a program carried out by the Secretary of the Army to assist communities with water and wastewater projects.' }, usaceDefs, { question: 'Explain that more simply' })
+assert.ok(hrShaped.quote && /^The term/.test(hrShaped.quote), hrShaped.quote)
+
 console.log('✓ bill question guardrail tests passed')

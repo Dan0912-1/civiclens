@@ -15,6 +15,7 @@ import { normalizeStatus, laterStage } from '../api/billSync.js'
 import { deriveStage, stageBadge, alignOutcomeDates } from '../api/billStatus.js'
 import { stageLabels, outcomeLabels } from '../src/lib/billStage.js'
 import { isCurrentLink } from '../src/lib/navLinks.js'
+import { deriveFederalProgress } from '../api/federalProgress.js'
 
 const TODAY = '2026-09-28'
 let passed = 0
@@ -191,6 +192,56 @@ check('isCurrentLink: desktop nav marks the current page', () => {
   assert.equal(isCurrentLink('/search', '/search', '?ask=1'), false)
   assert.equal(isCurrentLink('/search?ask=1', '/search', '?ask=1'), true)
   assert.equal(isCurrentLink('/about', '/'), false)
+})
+
+// Federal progress dots get their dates from Congress.gov actions (QA, HR 2347:
+// mobile showed "PASSED BOTH" with no date). Congress.gov lists newest first.
+check('federal progress: dates from the actions list', () => {
+  const hr2347 = [
+    { actionDate: '2026-11-19', text: 'Passed/agreed to in Senate: Passed Senate with an amendment by Unanimous Consent.', type: 'Floor', actionCode: '17000', sourceSystem: { name: 'Library of Congress' } },
+    { actionDate: '2026-11-19', text: 'Passed Senate with an amendment by Unanimous Consent.', type: 'Floor', sourceSystem: { name: 'Senate' } },
+    { actionDate: '2026-05-01', text: 'Received in the Senate and Read twice and referred to the Committee on Environment and Public Works.', type: 'IntroReferral', sourceSystem: { name: 'Senate' } },
+    { actionDate: '2026-04-27', text: 'On passage Passed by recorded vote: 251 - 170 (Roll no. 112).', type: 'Floor', actionCode: 'H38310', sourceSystem: { name: 'House floor actions' } },
+    { actionDate: '2026-04-27', text: 'Passed/agreed to in House: On passage Passed by recorded vote: 251 - 170 (Roll no. 112).', type: 'Floor', actionCode: '8000', sourceSystem: { name: 'Library of Congress' } },
+    { actionDate: '2026-03-25', text: 'Referred to the House Committee on Transportation and Infrastructure.', type: 'IntroReferral', actionCode: 'H11100', sourceSystem: { name: 'House floor actions' } },
+    { actionDate: '2026-03-25', text: 'Introduced in House', type: 'IntroReferral', actionCode: 'Intro-H', sourceSystem: { name: 'Library of Congress' } },
+  ]
+  assert.deepEqual(deriveFederalProgress(hr2347), [
+    { date: '2026-03-25', event: 1 },
+    { date: '2026-03-25', event: 9 },
+    { date: '2026-04-27', event: 2 },
+    { date: '2026-11-19', event: 3 },
+  ])
+})
+
+check('federal progress: one chamber, law, veto, empty', () => {
+  assert.deepEqual(deriveFederalProgress([]), [])
+  assert.deepEqual(deriveFederalProgress(null), [])
+  const oneChamber = deriveFederalProgress([
+    { actionDate: '2026-06-02', text: 'Passed/agreed to in Senate: Passed Senate without amendment by Voice Vote.', actionCode: '17000' },
+    { actionDate: '2026-02-10', text: 'Read twice and referred to the Committee on Finance.', sourceSystem: { name: 'Senate' } },
+    { actionDate: '2026-02-10', text: 'Introduced in Senate', actionCode: 'Intro-S' },
+  ])
+  assert.deepEqual(oneChamber.map(p => p.event), [1, 9, 2])
+  assert.equal(oneChamber[2].date, '2026-06-02')
+  const law = deriveFederalProgress([
+    { actionDate: '2026-08-01', text: 'Became Public Law No: 119-55.', type: 'BecameLaw' },
+    { actionDate: '2026-07-20', text: 'Resolving differences -- House actions: On motion that the House agree to the Senate amendment Agreed to by voice vote.', sourceSystem: { name: 'House floor actions' } },
+    { actionDate: '2026-07-01', text: 'Passed/agreed to in Senate: Passed Senate with an amendment by Yea-Nay Vote. 60 - 38.', actionCode: '17000' },
+    { actionDate: '2026-04-01', text: 'Passed/agreed to in House: On motion to suspend the rules and pass the bill Agreed to by voice vote.', actionCode: '8000' },
+    { actionDate: '2026-01-05', text: 'Introduced in House', actionCode: 'Intro-H' },
+  ])
+  assert.deepEqual(law, [
+    { date: '2026-01-05', event: 1 },
+    { date: '2026-04-01', event: 2 },
+    { date: '2026-07-20', event: 3 },
+    { date: '2026-08-01', event: 8 },
+  ])
+  const failedVote = deriveFederalProgress([
+    { actionDate: '2026-04-01', text: 'On passage Failed by recorded vote: 200 - 220.', sourceSystem: { name: 'House floor actions' } },
+    { actionDate: '2026-01-05', text: 'Introduced in House', actionCode: 'Intro-H' },
+  ])
+  assert.deepEqual(failedVote.map(p => p.event), [1])
 })
 
 console.log(`\n${passed} action-date checks passed`)

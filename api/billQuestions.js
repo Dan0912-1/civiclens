@@ -1018,12 +1018,34 @@ const SUBSTANTIVE_RE = /\b(?:shall|may\s+not|must|is\s+required|are\s+required|r
 // Headings use small words ("on", "of", "for"), which the old pattern, built
 // for capitalized words only, didn't allow.
 const HEADING_PREFIX_RE = /^(?=[A-Z])(?:(?:[A-Z][\w'’,-]*|of|on|and|the|for|to|in|or|by|with|a|an|from|under|against|at|as|into|over|upon|after|before)\s+){0,9}(?:[A-Z][\w'’,-]*|[a-z]+)\.(?:--|—)\s*/
+// Sentence-case headings from U.S. Code style text ("Environmental
+// infrastructure program or authority.--") have lowercase words the pattern
+// above doesn't allow. A short run ending in ".--" is a heading unless it
+// reads like a clause (a verb such as "shall" or "means").
+const RUN_IN_HEADING_RE = /^([A-Z][^.;:!?]{0,110}?)\.(?:--|—)\s*/
+const CLAUSE_VERB_RE = /\b(?:shall|must|may|means|is|are|was|were|will|has|have|includes?)\b/i
+const LEADING_QUOTE_RE = /^(?:``|`|“|‘|"|')+\s*/
+const PARAGRAPH_MARK_RE = /^(?:\((?:\d{1,3}|[A-Za-z]{1,2}|[ivxIVX]{1,5})\)\s*)+/
+const SECTION_MARK_RE = /^SEC(?:TION)?\.?\s*\d+[A-Z]?\.\s*/
+// Inserted law text stacks its labels: an outer heading, an opening quote,
+// a paragraph number, an inner heading ("Environmental infrastructure program
+// or authority.-- “(A) In general.--The term ..."; HR 2347). Peel them off
+// until the text itself starts.
 export function stripQuoteHeading(quote) {
-  return String(quote || '')
-    .replace(/^(?:``|“|")/, '')
-    .replace(/^\((?:\d{1,2}|[A-Za-z]|[ivx]{1,4})\)\s+/, '')
-    .replace(HEADING_PREFIX_RE, '')
-    .trim()
+  let out = String(quote || '').trim()
+  for (let i = 0; i < 8; i++) {
+    const before = out
+    out = out.replace(LEADING_QUOTE_RE, '').replace(SECTION_MARK_RE, '').replace(PARAGRAPH_MARK_RE, '').replace(HEADING_PREFIX_RE, '')
+    const run = out.match(RUN_IN_HEADING_RE)
+    if (run && run[1].split(/\s+/).length <= 12 && !CLAUSE_VERB_RE.test(run[1])) out = out.slice(run[0].length)
+    out = out.trim()
+    if (out === before) break
+  }
+  // A closing quote with no opening one belongs to the text cut away.
+  const opens = (out.match(/“|``/g) || []).length
+  const closes = (out.match(/”|''/g) || []).length
+  if (closes > opens) out = out.replace(/([.!?])?\s*(?:”|'')\s*([.;,])?\s*$/, (m, inside, after) => inside || after || '')
+  return out.trim()
 }
 
 const isWholeSentence = q => /^[A-Z"“(]/.test(q) && /[.!?]["”']?$/.test(q) && !/…|\.\.\./.test(q)
@@ -1057,13 +1079,9 @@ function quoteCandidates(text) {
     // Sentence ends, semicolons and "(1)"/"(A)" paragraph markers.
     .split(/(?<=[.;:])\s+(?=[A-Z(`"])|\s+(?=\((?:\d{1,2}|[A-Z]|[a-z]|[ivx]{1,4})\)\s)/)
   for (let piece of pieces) {
-    piece = piece.trim()
-      // Inserted law text: drop its opening quote marks, paragraph number
-      // and run-in heading ("``(c) Deadline.--Each agency shall").
-      .replace(/^(?:``|“)/, '')
-      .replace(/^\((?:\d{1,2}|[A-Za-z]|[ivx]{1,4})\)\s+/, '')
-      .replace(/^(?:SEC(?:TION)?\.?\s*\d+[A-Z]?\.\s*)/, '')
-      .replace(HEADING_PREFIX_RE, '')
+    // Inserted law text: drop its opening quote marks, paragraph numbers
+    // and run-in headings ("``(c) Deadline.--Each agency shall").
+    piece = stripQuoteHeading(piece)
       .replace(/(?:''|”)\s*;?\s*(?:and|or)?\.?$/, '')
       // A section heading run in front of the text ("PUBLIC ANNOUNCEMENT
       // REQUIREMENTS FOR DEPARTMENT OF ENERGY ACTIONS. The Secretary ...").
