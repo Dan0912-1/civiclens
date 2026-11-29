@@ -35,9 +35,15 @@ end
 
 # The .p8 may arrive with real newlines (normal) or with literal "\n" sequences
 # if it was pasted into a single-line field. Accept both.
+# A base64-encoded .p8 is also accepted (detected by the missing PEM header).
 def asc_key_content
-  raw = require_env!("APP_STORE_CONNECT_API_KEY")
+  raw = require_env!("APP_STORE_CONNECT_API_KEY").strip
+  unless raw.include?("-----BEGIN")
+    decoded = (raw.gsub(/\s+/, "").unpack1("m") rescue "").to_s
+    raw = decoded.strip if decoded.include?("-----BEGIN")
+  end
   raw = raw.gsub('\n', "\n") unless raw.include?("\n")
+  UI.user_error!("APP_STORE_CONNECT_API_KEY is not a .p8 private key (raw or base64)") unless raw.include?("-----BEGIN")
   raw.strip + "\n"
 end
 
