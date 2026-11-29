@@ -278,4 +278,40 @@ platform :ios do
       FileUtils.rm_rf(metadata_dir)
     end
   end
+
+  desc "Release an Apple-APPROVED version (manual release). Only acts when the version is PENDING_DEVELOPER_RELEASE."
+  lane :release_approved do
+    version_string = require_env!("MARKETING_VERSION")
+    asc_api_key # sets Spaceship::ConnectAPI.token
+
+    app = Spaceship::ConnectAPI::App.find(BUNDLE_ID)
+    UI.user_error!("App #{BUNDLE_ID} not found in App Store Connect") unless app
+
+    find_version = lambda do
+      app.get_app_store_versions(
+        filter: { versionString: version_string, platform: "IOS" },
+        includes: nil
+      ).first
+    end
+    state_of = ->(v) { v.app_version_state || v.app_store_state }
+
+    version = find_version.call
+    UI.user_error!("Version #{version_string} not found for #{BUNDLE_ID}") unless version
+    before = state_of.call(version)
+    UI.message("Version #{version_string} state BEFORE: #{before} (appStoreState: #{version.app_store_state.inspect}, appVersionState: #{version.app_version_state.inspect}, releaseType: #{version.release_type.inspect})")
+
+    case before
+    when "PENDING_DEVELOPER_RELEASE"
+      version.create_app_store_version_release_request
+      UI.success("Release request created for #{version_string}")
+      sleep 5
+      after_version = find_version.call
+      after = after_version ? state_of.call(after_version) : "(not found)"
+      UI.message("Version #{version_string} state AFTER: #{after} (appStoreState: #{after_version&.app_store_state.inspect}, appVersionState: #{after_version&.app_version_state.inspect})")
+    when "READY_FOR_SALE", "READY_FOR_DISTRIBUTION", "PROCESSING_FOR_DISTRIBUTION", "PROCESSING_FOR_APP_STORE"
+      UI.success("Version #{version_string} is already released or being released (#{before}); nothing to do")
+    else
+      UI.user_error!("Version #{version_string} is in state #{before}, not PENDING_DEVELOPER_RELEASE; nothing changed")
+    end
+  end
 end
