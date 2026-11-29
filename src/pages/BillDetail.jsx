@@ -117,6 +117,9 @@ function BillTextBlock({ block, showDeleted, styles }) {
 // Personalization request limits (see requestPersonalization).
 const PERSONALIZE_ATTEMPTS = 2
 const PERSONALIZE_ATTEMPT_TIMEOUT_MS = 20000
+// The bill detail request. Personalization waits for it (it carries the
+// stored stage), so it must end; same bound as the full-text fetch.
+const DETAIL_FETCH_TIMEOUT_MS = 15000
 const PERSONALIZE_SLOW_MS = 8000
 const PROFILE_LOOKUP_TIMEOUT_MS = 8000
 
@@ -553,7 +556,13 @@ export default function BillDetail() {
             ? `${API_BASE}/api/bill/${congress}/${type}/${number}?legiscan_id=${legiscanId}`
             : `${API_BASE}/api/bill/${congress}/${type}/${number}`
         }
-        const resp = await fetch(url)
+        // Bounded like the full-text fetch: personalization waits for this
+        // request to settle (it carries the stored stage), so a request that
+        // never answers would leave the spinner up forever. A timeout lands
+        // in the catch below, loading ends, and personalization goes ahead
+        // with the bill already on screen. The error message only replaces
+        // the page when there's no bill to show (see `error && !bill`).
+        const resp = await fetch(url, { signal: AbortSignal.timeout(DETAIL_FETCH_TIMEOUT_MS) })
         if (cancelled) return
         if (resp.ok) {
           const data = await resp.json()
@@ -599,8 +608,8 @@ export default function BillDetail() {
         } else {
           setError('Could not load bill details.')
         }
-      } catch {
-        if (!cancelled) setError('Network error loading bill details.')
+      } catch (err) {
+        if (!cancelled) setError(err?.name === 'TimeoutError' ? 'Bill details took too long to load. Try again in a moment.' : 'Network error loading bill details.')
       } finally {
         if (!cancelled) setLoading(false)
       }
