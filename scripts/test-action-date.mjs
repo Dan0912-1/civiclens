@@ -13,7 +13,7 @@ import { classifyActionDate, describeLatestAction, formatActionDate } from '../s
 import { computeScore } from '../api/billRanker.js'
 import { normalizeStatus, laterStage } from '../api/billSync.js'
 import { deriveStage, stageBadge, alignOutcomeDates } from '../api/billStatus.js'
-import { stageLabels, outcomeLabels } from '../src/lib/billStage.js'
+import { stageLabels, outcomeLabels, billWithDetailStage } from '../src/lib/billStage.js'
 import { isCurrentLink } from '../src/lib/navLinks.js'
 import { deriveFederalProgress } from '../api/federalProgress.js'
 
@@ -181,6 +181,24 @@ check('outcomeLabels: wording follows the stage', () => {
   assert.deepEqual(outcomeLabels('in_committee'), { passes: 'If it passes', fails: 'If it fails' })
   assert.equal(outcomeLabels('enacted').fails, 'What it replaced')
   assert.equal(outcomeLabels('vetoed').passes, 'If it had passed')
+})
+// PR #156 review: a search hit's stage (guessed from "Public Act 26-45")
+// must not be what /api/personalize sees once the detail payload says enacted.
+check('billWithDetailStage: the detail payload\'s stage wins', () => {
+  const hit = { type: 'hb', number: 5323, state: 'CT', isStateBill: true, statusStage: 'introduced', latestAction: 'Public Act 26-45' }
+  const posted = billWithDetailStage(hit, { statusStage: 'enacted' })
+  assert.equal(posted.statusStage, 'enacted')
+  assert.equal(posted.latestAction, 'Public Act 26-45')
+  assert.equal(hit.statusStage, 'introduced', 'the original object is not mutated')
+  assert.equal(outcomeLabels(posted.statusStage).passes, outcomeLabels('enacted').passes)
+  // Nothing to change: the same object back (safe inside setBill).
+  assert.equal(billWithDetailStage(posted, { statusStage: 'enacted' }), posted)
+  assert.equal(billWithDetailStage(hit, null), hit)
+  assert.equal(billWithDetailStage(hit, { statusStage: '' }), hit)
+  assert.equal(billWithDetailStage(hit, { statusStage: 'bogus' }), hit)
+  assert.equal(billWithDetailStage(null, { statusStage: 'enacted' }), null)
+  // A bill with no stage at all gets the detail's.
+  assert.equal(billWithDetailStage({ type: 'hb', number: 1 }, { statusStage: 'passed_both' }).statusStage, 'passed_both')
 })
 // QA: on /about the About link had no active state.
 check('isCurrentLink: desktop nav marks the current page', () => {

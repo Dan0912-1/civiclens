@@ -6,8 +6,6 @@
 // after its children's, so App would otherwise win and every bill page would
 // read "CapitolKey".
 
-const DEFAULT_DESCRIPTION_SELECTOR = 'meta[name="description"]'
-
 /** "HR 2347", "SB 89", "S 12". Bill types arrive lowercase from most APIs. */
 export function formatBillNumber(type, number) {
   const t = String(type ?? '').replace(/\./g, '').trim().toUpperCase()
@@ -50,12 +48,23 @@ export function billPageDescription({ type, number, title, state, congress, late
  * previous one (for an effect cleanup).
  */
 export function setMetaDescription(content) {
-  let el = document.head.querySelector(DEFAULT_DESCRIPTION_SELECTOR)
+  return setHeadMeta(globalThis.document, 'name', 'description', content)
+}
+
+// The share-preview tags index.html ships with the homepage's text. A page
+// that sets its own <title> sets these too, or a bill page shared from the
+// browser previews as "CapitolKey: Legislation That Affects You" (QA). The
+// bot prerender (api/billRenderer.js) writes the same tags server-side.
+const SOCIAL_TITLE_TAGS = [['property', 'og:title'], ['name', 'twitter:title']]
+const DESCRIPTION_TAGS = [['name', 'description'], ['property', 'og:description'], ['name', 'twitter:description']]
+
+function setHeadMeta(doc, attr, key, content) {
+  let el = doc.head.querySelector(`meta[${attr}="${key}"]`)
   let created = false
   if (!el) {
-    el = document.createElement('meta')
-    el.setAttribute('name', 'description')
-    document.head.appendChild(el)
+    el = doc.createElement('meta')
+    el.setAttribute(attr, key)
+    doc.head.appendChild(el)
     created = true
   }
   const prev = el.getAttribute('content')
@@ -64,4 +73,29 @@ export function setMetaDescription(content) {
     if (created) el.remove()
     else el.setAttribute('content', prev ?? '')
   }
+}
+
+/** og:title / twitter:title drop the " | CapitolKey" suffix, as the prerender does. */
+export function socialTitle(pageTitle) {
+  return String(pageTitle ?? '').replace(/\s*\|\s*CapitolKey\s*$/, '').trim() || 'CapitolKey'
+}
+
+/**
+ * Sets <title>, the meta description, and the matching Open Graph and
+ * Twitter tags together. Returns a function that puts every one back (for
+ * an effect cleanup). Leave `description` out to change only the titles.
+ */
+export function setPageMeta({ title, description } = {}, doc = globalThis.document) {
+  if (!doc?.head) return () => {}
+  const restores = []
+  if (title) {
+    const prevTitle = doc.title
+    doc.title = title
+    restores.push(() => { doc.title = prevTitle })
+    for (const [attr, key] of SOCIAL_TITLE_TAGS) restores.push(setHeadMeta(doc, attr, key, socialTitle(title)))
+  }
+  if (description) {
+    for (const [attr, key] of DESCRIPTION_TAGS) restores.push(setHeadMeta(doc, attr, key, description))
+  }
+  return () => { for (const restore of restores.reverse()) restore() }
 }

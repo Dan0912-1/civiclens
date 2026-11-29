@@ -30,6 +30,7 @@ import {
 } from '../src/lib/billUrl.js'
 import { isReadBillAction, splitActionText } from '../src/lib/actionLinks.js'
 import { formatBillText } from '../src/lib/billText.js'
+import { setPageMeta, socialTitle, billPageTitle, billPageDescription } from '../src/lib/pageMeta.js'
 
 let passed = 0
 function test(name, fn) {
@@ -951,6 +952,59 @@ test('senate bills route to senators and house bills to representatives', () => 
   assert.equal(decidingChamber({ type: 'hjres', state: 'US' }), 'house')
   assert.equal(decidingChamber({ type: 'sb', state: 'CT', isStateBill: true }), 'state-upper')
   assert.equal(decidingChamber({ type: 'hb', state: 'CT', isStateBill: true }), 'state-lower')
+})
+
+// ── Share-preview tags follow the bill's <title> (QA batch 7) ─────────────
+// A minimal <head>: just what setPageMeta touches.
+function fakeDocument(tags) {
+  const make = (attrs) => {
+    const el = {
+      attrs: { ...attrs },
+      getAttribute: k => (k in el.attrs ? el.attrs[k] : null),
+      setAttribute: (k, v) => { el.attrs[k] = String(v) },
+      remove: () => { head.children.splice(head.children.indexOf(el), 1) },
+    }
+    return el
+  }
+  const head = {
+    children: tags.map(make),
+    querySelector(sel) {
+      const [, attr, value] = sel.match(/^meta\[(\w+)="([^"]+)"\]$/)
+      return head.children.find(el => el.attrs[attr] === value) || null
+    },
+    appendChild(el) { head.children.push(el) },
+  }
+  return { title: 'CapitolKey: Legislation That Affects You', head, createElement: () => make({}) }
+}
+const metaValue = (doc, attr, key) => doc.head.querySelector(`meta[${attr}="${key}"]`)?.getAttribute('content')
+test('bill page sets og:title and twitter:title with its <title>', () => {
+  const home = 'CapitolKey: Legislation That Affects You'
+  const homeDesc = 'See how real legislation affects your life, personalized to your state, age, and interests.'
+  const doc = fakeDocument([
+    { property: 'og:title', content: home },
+    { name: 'twitter:title', content: home },
+    { name: 'description', content: homeDesc },
+    { property: 'og:description', content: homeDesc },
+  ])
+  const meta = { type: 'hb', number: 5323, state: 'CT', title: 'An Act Concerning School-Based Health Centers', latestAction: 'Signed by the Governor' }
+  const restore = setPageMeta({ title: billPageTitle(meta), description: billPageDescription(meta) }, doc)
+  assert.equal(doc.title, 'CT HB 5323: An Act Concerning School-Based Health Centers | CapitolKey')
+  assert.equal(metaValue(doc, 'property', 'og:title'), 'CT HB 5323: An Act Concerning School-Based Health Centers')
+  assert.equal(metaValue(doc, 'name', 'twitter:title'), 'CT HB 5323: An Act Concerning School-Based Health Centers')
+  assert.match(metaValue(doc, 'property', 'og:description'), /^CT HB 5323, An Act Concerning School-Based Health Centers/)
+  // Missing tags are created.
+  assert.equal(metaValue(doc, 'name', 'twitter:description'), metaValue(doc, 'name', 'description'))
+  restore()
+  assert.equal(doc.title, home)
+  assert.equal(metaValue(doc, 'property', 'og:title'), home)
+  assert.equal(metaValue(doc, 'property', 'og:description'), homeDesc)
+  assert.equal(metaValue(doc, 'name', 'twitter:description'), undefined)
+  // Title only: descriptions untouched.
+  setPageMeta({ title: 'About | CapitolKey' }, doc)
+  assert.equal(metaValue(doc, 'name', 'twitter:title'), 'About')
+  assert.equal(metaValue(doc, 'name', 'description'), homeDesc)
+  assert.equal(socialTitle(home), home)
+  assert.equal(typeof setPageMeta({ title: 'x' }, null), 'function')
 })
 
 if (process.exitCode) {

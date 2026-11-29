@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
-import { billPageTitle, billPageDescription, setMetaDescription, formatBillNumber } from '../lib/pageMeta'
+import { billPageTitle, billPageDescription, setPageMeta, formatBillNumber } from '../lib/pageMeta'
 import { useAuth } from '../context/AuthContext'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import { getApiBase } from '../lib/api'
@@ -17,7 +17,7 @@ import { makeBillId, makeCongressBillId, sameBillId } from '../lib/billId'
 import { billHref, congressGovUrl, congressGovTextUrl, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from '../components/RepsPanel'
 import BillQA from '../components/BillQA'
-import { stageToDot, stageLabels, outcomeLabels } from '../lib/billStage'
+import { stageToDot, stageLabels, outcomeLabels, billWithDetailStage } from '../lib/billStage'
 import { isReadBillAction, splitActionText } from '../lib/actionLinks'
 import { describeLatestAction } from '../lib/actionDate'
 import { formatBillText } from '../lib/billText'
@@ -117,6 +117,9 @@ function BillTextBlock({ block, showDeleted, styles }) {
 // Personalization request limits (see requestPersonalization).
 const PERSONALIZE_ATTEMPTS = 2
 const PERSONALIZE_ATTEMPT_TIMEOUT_MS = 20000
+// The bill detail request. Personalization waits for it (it carries the
+// stored stage), so it must end; same bound as the full-text fetch.
+const DETAIL_FETCH_TIMEOUT_MS = 15000
 const PERSONALIZE_SLOW_MS = 8000
 const PROFILE_LOOKUP_TIMEOUT_MS = 8000
 
@@ -553,7 +556,13 @@ export default function BillDetail() {
             ? `${API_BASE}/api/bill/${congress}/${type}/${number}?legiscan_id=${legiscanId}`
             : `${API_BASE}/api/bill/${congress}/${type}/${number}`
         }
-        const resp = await fetch(url)
+        // Bounded like the full-text fetch: personalization waits for this
+        // request to settle (it carries the stored stage), so a request that
+        // never answers would leave the spinner up forever. A timeout lands
+        // in the catch below, loading ends, and personalization goes ahead
+        // with the bill already on screen. The error message only replaces
+        // the page when there's no bill to show (see `error && !bill`).
+        const resp = await fetch(url, { signal: AbortSignal.timeout(DETAIL_FETCH_TIMEOUT_MS) })
         if (cancelled) return
         if (resp.ok) {
           const data = await resp.json()
@@ -578,7 +587,9 @@ export default function BillDetail() {
           // hidden until a reload.
           if (data.bill) {
             const b = data.bill
-            setBill(prev => prev || {
+            // A bill passed in from search or the feed keeps its fields, but
+            // takes the detail payload's stored stage (billWithDetailStage).
+            setBill(prev => prev ? billWithDetailStage(prev, b) : {
               congress: b.congress,
               type: b.type,
               number: b.number,
@@ -591,13 +602,14 @@ export default function BillDetail() {
               state: b.state,
               session: b.session,
               isStateBill: b.state && b.state !== 'US',
+              statusStage: b.statusStage,
             })
           }
         } else {
           setError('Could not load bill details.')
         }
-      } catch {
-        if (!cancelled) setError('Network error loading bill details.')
+      } catch (err) {
+        if (!cancelled) setError(err?.name === 'TimeoutError' ? 'Bill details took too long to load. Try again in a moment.' : 'Network error loading bill details.')
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -687,6 +699,11 @@ export default function BillDetail() {
     )
     if (!sameBillId(billCongressId, currentRouteId)) return
     if (requestedRef.current === currentRouteId) return
+    // Wait for the detail payload: its stored stage decides the tense the
+    // summary is written in, and a bill passed in from search may carry a
+    // stage guessed from its latest action. If the detail request fails,
+    // loading ends and the bill goes as it is.
+    if (!detail && loading) return
 
     // Nothing usable cached and auth hasn't settled yet: wait. Declaring "no
     // profile" while `user` is still null would prompt a signed-in student to
@@ -695,15 +712,15 @@ export default function BillDetail() {
     if (!isPersonalizable(readCachedProfile()) && authLoading) return
 
     requestedRef.current = currentRouteId
-    requestPersonalization(bill, currentRouteId)
+    requestPersonalization(billWithDetailStage(bill, detail), currentRouteId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bill, analysis, currentRouteId, user, authLoading])
+  }, [bill, detail, loading, analysis, currentRouteId, user, authLoading])
 
   // Manual retry handler used by the "Try again" button in the UI.
   function retryPersonalization() {
     if (!bill) return
     requestedRef.current = currentRouteIdRef.current
-    requestPersonalization(bill, currentRouteIdRef.current)
+    requestPersonalization(billWithDetailStage(bill, detail), currentRouteIdRef.current)
   }
 
   // Mobile resilience: if the app was backgrounded while a personalization
@@ -753,8 +770,9 @@ export default function BillDetail() {
   const metaAction = [bill?.latestAction, detail?.latestAction?.text].find(a => a && a !== 'No recent action') || ''
   useEffect(() => {
     const meta = { type, number, title: metaTitle, state: metaState, congress: isStateRoute ? null : congress, latestAction: metaAction }
-    document.title = billPageTitle(meta)
-    return setMetaDescription(billPageDescription(meta))
+    // og:title / twitter:title and the descriptions follow, so a shared
+    // link previews this bill, not the homepage.
+    return setPageMeta({ title: billPageTitle(meta), description: billPageDescription(meta) })
   }, [type, number, metaTitle, metaState, congress, isStateRoute, metaAction])
 
   // Sponsors. The API now returns a display-ready `name` plus the pieces that

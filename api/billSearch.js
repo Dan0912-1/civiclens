@@ -67,3 +67,26 @@ export function exactBillMatches(bills, query) {
     && normalizeType(bill?.type) === query.type
   )
 }
+
+/**
+ * Give state search hits the session our bills table stored for them, so a
+ * result links straight to its canonical /states/<st>/<session>/<type>/<n>
+ * page (src/lib/billUrl.js billHref) instead of the legacy
+ * /bill/0/<type>/<n>?legiscan_id= URL that only redirects there (QA,
+ * CT HB 5323). LegiScan's search hits carry no session. A row only counts
+ * when its LegiScan id, state, type and number all match the hit; a hit we
+ * don't store keeps the legacy URL, the only one that resolves for it.
+ */
+export function attachStateSessions(bills, rows) {
+  const byId = new Map()
+  for (const r of rows || []) if (r?.legiscan_bill_id != null && r.session) byId.set(String(r.legiscan_bill_id), r)
+  return (bills || []).map(b => {
+    if (!b?.isStateBill || b.session || b.legiscan_bill_id == null) return b
+    const row = byId.get(String(b.legiscan_bill_id))
+    if (!row) return b
+    const same = String(row.jurisdiction || '').toUpperCase() === String(b.state || '').toUpperCase()
+      && String(row.bill_type || '').toLowerCase() === String(b.type || '').toLowerCase()
+      && String(row.bill_number) === String(b.number)
+    return same ? { ...b, session: row.session } : b
+  })
+}
