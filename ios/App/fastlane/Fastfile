@@ -35,9 +35,15 @@ end
 
 # The .p8 may arrive with real newlines (normal) or with literal "\n" sequences
 # if it was pasted into a single-line field. Accept both.
+# A base64-encoded .p8 is also accepted (detected by the missing PEM header).
 def asc_key_content
-  raw = require_env!("APP_STORE_CONNECT_API_KEY")
+  raw = require_env!("APP_STORE_CONNECT_API_KEY").strip
+  unless raw.include?("-----BEGIN")
+    decoded = (raw.gsub(/\s+/, "").unpack1("m") rescue "").to_s
+    raw = decoded.strip if decoded.include?("-----BEGIN")
+  end
   raw = raw.gsub('\n', "\n") unless raw.include?("\n")
+  UI.user_error!("APP_STORE_CONNECT_API_KEY is not a .p8 private key (raw or base64)") unless raw.include?("-----BEGIN")
   raw.strip + "\n"
 end
 
@@ -70,6 +76,105 @@ def signing_xcargs(key_path)
     "-authenticationKeyID", require_env!("APP_STORE_CONNECT_KEY_ID").shellescape,
     "-authenticationKeyIssuerID", require_env!("APP_STORE_CONNECT_ISSUER_ID").shellescape
   ].join(" ")
+end
+
+# --- App Store review submission -------------------------------------------
+
+# Honest answers for CapitolKey (free, nonpartisan civic-education app: plain-
+# language bill explanations, AI Q&A about bills, links to official government
+# sources in an in-app browser, Sign in with Apple, push, Google Classroom
+# assignments for teachers). No user-to-user messaging, social feeds, UGC
+# sharing, ads, gambling, contests, loot boxes or mature content.
+# ONLY used to fill fields Apple has no answer for; existing answers are kept.
+AGE_RATING_FILL = {
+  "alcohol_tobacco_or_drug_use_or_references" => "NONE",
+  "contests" => "NONE",
+  "gambling_simulated" => "NONE",
+  "guns_or_other_weapons" => "NONE",
+  "horror_or_fear_themes" => "NONE",
+  "mature_or_suggestive_themes" => "NONE",
+  "medical_or_treatment_information" => "NONE",
+  "profanity_or_crude_humor" => "NONE",
+  "sexual_content_graphic_and_nudity" => "NONE",
+  "sexual_content_or_nudity" => "NONE",
+  "violence_cartoon_or_fantasy" => "NONE",
+  "violence_realistic_prolonged_graphic_or_sadistic" => "NONE",
+  "violence_realistic" => "NONE",
+  "advertising" => false,
+  "age_assurance" => false,
+  "gambling" => false,
+  "health_or_wellness_topics" => false,
+  "loot_box" => false,
+  "messaging_and_chat" => false,
+  "parental_controls" => false,
+  "social_media" => false,
+  "social_media_age_restricted" => false,
+  "unrestricted_web_access" => false,
+  "user_generated_content" => false
+}.freeze
+
+# Optional overrides / informational fields: left alone when empty.
+AGE_RATING_OPTIONAL = %w[
+  age_rating_override_v2 korea_age_rating_override kids_age_band
+  developer_age_rating_info_url gambling_and_contests
+].freeze
+
+def ensure_age_rating_declaration!
+  app = Spaceship::ConnectAPI::App.find(BUNDLE_ID)
+  UI.user_error!("App #{BUNDLE_ID} not found in App Store Connect") unless app
+  app_info = app.fetch_edit_app_info || app.fetch_latest_app_info
+  UI.user_error!("No editable appInfo for #{BUNDLE_ID}") unless app_info
+  decl = app_info.fetch_age_rating_declaration
+  UI.user_error!("No ageRatingDeclaration for appInfo #{app_info.id}") unless decl
+
+  UI.header("Age rating declaration (before)")
+  changes = {}
+  unknown_missing = []
+  (AGE_RATING_FILL.keys + AGE_RATING_OPTIONAL).each do |field|
+    value = decl.respond_to?(field) ? decl.send(field) : nil
+    UI.message("  #{field} = #{value.nil? ? '(not set)' : value.inspect}")
+    next unless value.nil?
+    if AGE_RATING_FILL.key?(field)
+      changes[field] = AGE_RATING_FILL[field]
+    end
+  end
+
+  if changes.empty?
+    UI.success("Age rating: every required answer already set; nothing changed")
+    return
+  end
+  changes.each { |k, v| UI.important("  SETTING #{k} = #{v.inspect} (was not set)") }
+  decl.update(attributes: changes)
+  after = app_info.fetch_age_rating_declaration
+  changes.each_key do |k|
+    UI.user_error!("Age rating field #{k} did not save") if after.send(k).nil?
+  end
+  UI.success("Age rating declaration updated (#{changes.size} field(s))")
+end
+
+def submit_build_for_review(api_key, version, build, whats_new, metadata_dir)
+      upload_to_app_store(
+        api_key: api_key,
+        app_identifier: BUNDLE_ID,
+        app_version: version,
+        build_number: build,
+        skip_binary_upload: true, # already uploaded by upload_to_testflight
+        skip_screenshots: true,
+        # "What's New" is mandatory for an update. deliver only sends it when
+        # skip_metadata is false, so we point it at an EMPTY metadata dir:
+        # nothing else (description, keywords, ...) gets touched.
+        skip_metadata: false,
+        metadata_path: metadata_dir,
+        release_notes: { "en-US" => whats_new },
+        submit_for_review: true,
+        automatic_release: false, # you click "Release" after approval
+        force: true, # no HTML preview prompt in CI
+        run_precheck_before_submit: false,
+        submission_information: {
+          export_compliance_uses_encryption: false, # Info.plist: ITSAppUsesNonExemptEncryption = false
+          add_id_info_uses_idfa: false # no IDFA/AdSupport in the code; ignored by newer fastlane
+        }
+      )
 end
 
 # --- lanes -------------------------------------------------------------------
@@ -116,7 +221,8 @@ platform :ios do
         export_team_id: TEAM_ID,
         # Automatic signing with the API key (cloud-managed certs/profiles).
         xcargs: signing_xcargs(key_path),
-        export_xcargs: signing_xcargs(key_path),
+        # No export_xcargs: gym already reuses xcargs for -exportArchive, and
+        # xcodebuild rejects -authenticationKeyPath given twice.
         export_options: {
           method: "app-store",
           teamID: TEAM_ID,
@@ -149,31 +255,26 @@ platform :ios do
       upload_to_testflight(**testflight_args)
 
       if destination == "app_store"
-        upload_to_app_store(
-          api_key: api_key,
-          app_identifier: BUNDLE_ID,
-          app_version: version,
-          build_number: build,
-          skip_binary_upload: true, # already uploaded by upload_to_testflight
-          skip_screenshots: true,
-          # "What's New" is mandatory for an update. deliver only sends it when
-          # skip_metadata is false, so we point it at an EMPTY metadata dir:
-          # nothing else (description, keywords, ...) gets touched.
-          skip_metadata: false,
-          metadata_path: metadata_dir,
-          release_notes: { "en-US" => whats_new },
-          submit_for_review: true,
-          automatic_release: false, # you click "Release" after approval
-          force: true, # no HTML preview prompt in CI
-          run_precheck_before_submit: false,
-          submission_information: {
-            export_compliance_uses_encryption: false, # Info.plist: ITSAppUsesNonExemptEncryption = false
-            add_id_info_uses_idfa: false # no IDFA/AdSupport in the code; ignored by newer fastlane
-          }
-        )
+        ensure_age_rating_declaration!
+        submit_build_for_review(api_key, version, build, whats_new, metadata_dir)
       end
     ensure
       FileUtils.rm_rf(key_dir)
+      FileUtils.rm_rf(metadata_dir)
+    end
+  end
+
+  desc "Submit an ALREADY-UPLOADED build for App Store review (no build/upload). Fills missing age-rating answers."
+  lane :submit_only do
+    version = require_env!("MARKETING_VERSION")
+    build = require_env!("BUILD_NUMBER")
+    whats_new = require_env!("WHATS_NEW")
+    api_key = asc_api_key
+    metadata_dir = Dir.mktmpdir("deliver-metadata")
+    begin
+      ensure_age_rating_declaration!
+      submit_build_for_review(api_key, version, build, whats_new, metadata_dir)
+    ensure
       FileUtils.rm_rf(metadata_dir)
     end
   end
