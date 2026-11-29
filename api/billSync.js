@@ -1963,7 +1963,9 @@ const URL_SYNTHESIZERS = {
   },
 }
 
-async function fetchBillText(supabase, bill) {
+// allowLegiscan: false skips the LegiScan API fallback (two metered calls
+// plus a 1.5s pause). Ask passes it, since it fetches on a reader's request.
+async function fetchBillText(supabase, bill, { allowLegiscan = true } = {}) {
   if (!bill || bill.full_text) return bill.full_text || null
 
   // Gate: we can proceed if any of these paths is viable:
@@ -1975,7 +1977,8 @@ async function fetchBillText(supabase, bill) {
   const synthesizer = URL_SYNTHESIZERS[bill.jurisdiction]
   const canHybrid = bill.source === 'openstates' && bill.openstates_id
   const SKIP_LEGISCAN_FALLBACK = new Set(['ME'])
-  const canLegiscan = bill.legiscan_bill_id &&
+  const canLegiscan = allowLegiscan &&
+    bill.legiscan_bill_id &&
     process.env.LEGISCAN_API_KEY &&
     !SKIP_LEGISCAN_FALLBACK.has(bill.jurisdiction)
   if (!synthesizer && !canHybrid && !canLegiscan) return null

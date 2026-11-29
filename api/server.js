@@ -21,10 +21,15 @@ import { billUpdateEmail } from './emailTemplates.js'
 import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts } from './billSync.js'
 import { runRanker } from './billRanker.js'
 import { legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, LEGISCAN_MIN_INTERVAL_MS } from './legiscanClient.js'
-import { pickBillContent, extractStructuredExcerpt, crsSummaryIsStale, textIsWholeSubstitute } from './billExcerpt.js'
+import { pickBillContent, extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale, textIsWholeSubstitute } from './billExcerpt.js'
 import { deriveStage, stageBadge, alignOutcomeDates } from './billStatus.js'
 import { findOverreach, overreachCorrection, overreachLabel, repairOverreach } from './personalizeGuards.js'
 import { loadPDFParse } from './pdfLoader.js'
+import {
+  ASK_TOTAL_DEADLINE_MS, ASK_GROQ_TIMEOUT_MS, ASK_MAX_ATTEMPTS, ASK_LIVE_TEXT_TIMEOUT_MS,
+  createDeadline, canStartAttempt, retryPauseMs, clipTimeoutMs, resolveStateQuestionText,
+  createAskTimings, formatServerTiming, formatAskTimingLog,
+} from './askLatency.js'
 import { verifyAccessToken } from './authVerify.js'
 import { registerSitemapRoutes } from './sitemap.js'
 import { registerBillRenderRoutes } from './billRenderer.js'
@@ -608,20 +613,36 @@ let _groqDisabledUntil = 0
  * failure flips the process to Groq-primary permanently (activateGroqFallback)
  * and retries the in-flight call on Groq once — never recursively, so a
  * misconfigured deploy (both providers down) fails fast instead of looping.
- * Returns { text, usage: { input_tokens, output_tokens }, provider }.
+ * Returns { text, usage: { input_tokens, output_tokens }, provider, failover }.
  * All calls are gated by the global LLM semaphore (max GLOBAL_LLM_CONCURRENCY).
+ *
+ * Two optional settings for callers that need a fast answer (Ask). Personalize
+ * passes neither, so it behaves as before:
+ *   groqTimeoutMs: a shorter timeout for the Groq attempt only, so a stalled
+ *                  Groq call fails over to Haiku sooner.
+ *   deadline:      epoch ms the whole call must finish by. The slot wait and
+ *                  each provider timeout are clipped to it, and the fallback
+ *                  is skipped when less than LLM_MIN_FALLBACK_MS is left.
  */
-async function callLLM(opts) {
-  await acquireLLMSlot()
+const LLM_MIN_FALLBACK_MS = 2000
+async function callLLM({ groqTimeoutMs, deadline, ...opts }) {
+  const remaining = () => (deadline ? Math.max(0, deadline - Date.now()) : null)
+  const baseTimeout = opts.timeoutMs ?? 30000
+  const groqOpts = () => ({ ...opts, timeoutMs: clipTimeoutMs(groqTimeoutMs ?? baseTimeout, remaining()) })
+  const haikuOpts = () => ({ ...opts, timeoutMs: clipTimeoutMs(baseTimeout, remaining()) })
+  const fallbackFits = () => !deadline || remaining() >= LLM_MIN_FALLBACK_MS
+
+  await acquireLLMSlot(deadline ? Math.max(1, remaining()) : undefined)
   try {
+    if (deadline && remaining() <= 0) throw new Error('LLM deadline passed while queued')
     const groqUsable = GROQ_API_KEY && Date.now() >= _groqDisabledUntil
     const triedGroqFirst = _useGroqFallback && groqUsable
 
     if (triedGroqFirst) {
       try {
-        const result = await callGroqOnce(opts)
+        const result = await callGroqOnce(groqOpts())
         _groqConsecFails = 0
-        return result
+        return { ...result, failover: false }
       } catch (groqErr) {
         _groqConsecFails++
         if (_groqConsecFails >= GROQ_FAIL_THRESHOLD && Date.now() >= _groqDisabledUntil) {
@@ -629,6 +650,9 @@ async function callLLM(opts) {
           console.error(`[llm-failover] Groq failed ${_groqConsecFails}x consecutively — routing to Claude Haiku for ${GROQ_DISABLE_MS / 60000} min`)
         }
         if (!ANTHROPIC_KEY || isClaudeBackedOff()) throw groqErr
+        // Too little time left for Haiku to answer: fail now so the caller
+        // can fall back instead of waiting on a call that would time out.
+        if (!fallbackFits()) throw groqErr
         console.warn(`[llm-failover] Groq error (${groqErr.message}) — retrying this call on Claude Haiku`)
         // fall through to the Haiku attempt below
       }
@@ -638,15 +662,16 @@ async function callLLM(opts) {
       throw new Error('No LLM provider available (ANTHROPIC_API_KEY unset)')
     }
     try {
-      return await callHaikuOnce(opts)
+      return { ...(await callHaikuOnce(haikuOpts())), failover: triedGroqFirst }
     } catch (err) {
+      if (triedGroqFirst) err.failover = true
       // Credit/auth failure → prefer Groq for future calls and retry this
       // one there, unless we already tried Groq (then there's nothing left).
       if (err.authFailure) {
         activateGroqFallback(err.message)
-        if (GROQ_API_KEY && !triedGroqFirst) {
+        if (GROQ_API_KEY && !triedGroqFirst && fallbackFits()) {
           _groqDisabledUntil = 0 // an auth-dead Claude overrides a Groq cooldown
-          return await callGroqOnce(opts)
+          return { ...(await callGroqOnce(groqOpts())), failover: true }
         }
       }
       throw err
@@ -3749,33 +3774,56 @@ function questionBillLabel(bill) {
     : `US-${bill.congress}-${type}${bill.number}`
 }
 
-async function loadQuestionBillData(bill) {
+async function loadQuestionBillData(bill, timings = null) {
   const empty = { text: null, wordCount: 0, version: '', crsSummary: null, crsVersion: '' }
   const billType = String(bill.type || '').toLowerCase().replace(/\./g, '')
-  if (!bill.isStateBill) {
-    return fetchBillContent(bill.congress, billType, bill.number, bill.legiscan_bill_id)
+  const startedAt = Date.now()
+  const done = (source, result) => {
+    if (timings) { timings.textSource = source; timings.textMs = Date.now() - startedAt }
+    return result
   }
-  if (!supabase) return empty
+  if (!bill.isStateBill) {
+    const trace = {}
+    const result = await fetchBillContent(bill.congress, billType, bill.number, bill.legiscan_bill_id, trace)
+    return done(trace.source || 'none', result)
+  }
+  if (!supabase) return done('none', empty)
   // A conversation is several questions about one bill in a row, so keep the
   // row in memory instead of paying a Supabase round trip per question.
   const memoKey = `qa-st-${questionBillLabel(bill)}`
   const memo = getCache(memoKey)
-  if (memo) return memo
+  if (memo) return done('memo', memo)
   const { data: rows, error } = await supabase
     .from('bills')
-    .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, url, title, latest_action, latest_action_date, full_text, section_topic_scores, structured_excerpt')
+    .select('id, openstates_id, legiscan_bill_id, jurisdiction, bill_type, bill_number, session, source, url, title, latest_action, latest_action_date, full_text, section_topic_scores, structured_excerpt')
     .eq('jurisdiction', String(bill.state || '').toUpperCase())
     .eq('bill_type', billType)
     .eq('bill_number', bill.number)
     .limit(5)
-  if (error || !rows?.length) return empty
+  if (error || !rows?.length) return done('none', empty)
   const want = bill.session ? slugifySession(bill.session) : ''
   const sameSession = want ? rows.filter(r => slugifySession(r.session) === want) : []
   const dbBill = (sameSession.length ? sameSession : rows)
     .slice()
     .sort((a, b) => String(b.latest_action_date || '').localeCompare(String(a.latest_action_date || '')))[0]
-  const fromDb = !!dbBill.full_text
-  const rawText = dbBill.full_text || (dbBill.openstates_id ? await fetchBillText(supabase, dbBill) : null)
+  // bills.full_text, then bill_text_cache (personalization often has the text
+  // there already), then a live fetch capped at ASK_LIVE_TEXT_TIMEOUT_MS. The
+  // live fetch is the Open States / state-site path only: no LegiScan calls on
+  // a reader's request. A fetch that runs past the cap keeps going in the
+  // background and saves to bills.full_text for the next question; dedup
+  // makes a follow-up join it instead of starting another.
+  const label = questionBillLabel(bill)
+  const resolved = await resolveStateQuestionText(dbBill, {
+    readTextCache: getBillTextFromSupabase,
+    isStaleCache: isStaleBillTextCache,
+    liveFetch: () => dedup(`qa-live-${label}`, () => fetchBillText(supabase, dbBill, { allowLegiscan: false })),
+    liveTimeoutMs: ASK_LIVE_TEXT_TIMEOUT_MS,
+  })
+  if (resolved.source === 'text_cache') backfillFullTextFromCache(dbBill, resolved.cached, label)
+  if (resolved.source === 'live_timeout') {
+    console.warn(`[ask] ${label}: live text fetch passed ${ASK_LIVE_TEXT_TIMEOUT_MS}ms, answering from title and summary`)
+  }
+  const rawText = resolved.text
   // Connecticut (and other printed state bills) carry a margin line number
   // beside every line, which text extraction drops into the prose. Left in,
   // they end up inside quotes: "Department of Education 245 shall ... for the
@@ -3792,8 +3840,8 @@ async function loadQuestionBillData(bill) {
     ? {
       text,
       wordCount: text.split(/\s+/).length,
-      version: fromDb ? 'local' : 'openstates_html',
-      origin: fromDb ? 'local' : undefined,
+      version: resolved.version,
+      origin: resolved.origin,
       crsSummary: null,
       crsVersion: '',
       sectionTopicScores: dbBill.section_topic_scores || null,
@@ -3802,7 +3850,40 @@ async function loadQuestionBillData(bill) {
     }
     : { ...empty, meta }
   if (text) setCache(memoKey, result, 30 * 60 * 1000)
-  return result
+  // A fetch that finished and found nothing (a CT PDF that 404s) shouldn't be
+  // repeated for every follow-up. A timed-out one may still land, so it isn't
+  // remembered.
+  else if (resolved.source === 'live_miss' || resolved.source === 'none') setCache(memoKey, result, 5 * 60 * 1000)
+  return done(resolved.source, result)
+}
+
+// Copy bill_text_cache text into an empty bills.full_text, so the next
+// question (and the bill page) reads it from the row. Fire-and-forget: the
+// reader's answer never waits on it, and a failure only means the next Ask
+// reads the cache again. The full_text IS NULL guard keeps it from
+// overwriting text a sync wrote in the meantime.
+function backfillFullTextFromCache(dbBill, cached, label) {
+  if (!supabase || !dbBill?.id || !cached?.bill_text) return
+  const text = cached.bill_text
+  setImmediate(async () => {
+    try {
+      const { error } = await supabase
+        .from('bills')
+        .update({
+          full_text: text,
+          text_word_count: cached.word_count || text.split(/\s+/).length,
+          text_version: cached.version || 'legiscan',
+          structured_excerpt: dbBill.structured_excerpt || extractStructuredExcerpt(text),
+          section_topic_scores: dbBill.section_topic_scores || computeSectionTopicScores(text),
+        })
+        .eq('id', dbBill.id)
+        .is('full_text', null)
+      if (error) throw new Error(error.message)
+      console.log(`[ask] ${label}: backfilled bills.full_text from bill_text_cache`)
+    } catch (err) {
+      console.error(`[ask] ${label}: full_text backfill failed: ${err.message}`)
+    }
+  })
 }
 
 function questionProfileLines(profile) {
@@ -3840,11 +3921,23 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
   }
 
   const label = questionBillLabel(bill)
+  // Where the time went (text source, LLM time, provider, attempts,
+  // failover), as a Server-Timing header and one log line. Labels and
+  // durations only: no question, profile or bill text.
+  const requestStartedAt = Date.now()
+  const timings = createAskTimings()
+  const send = (body, status = 200) => {
+    const totalMs = Date.now() - requestStartedAt
+    res.set('Server-Timing', formatServerTiming(timings, totalMs))
+    console.log(formatAskTimingLog(label, timings, totalMs))
+    return res.status(status).json(body)
+  }
   const questionClass = classifyQuestion(q)
   // Elections, candidates and parties: a fixed, reviewed reply. Never generated.
   if (questionClass === 'electoral') {
     console.log(`[ask] ${label}: electoral question answered with the fixed reply`)
-    return res.json({ ...ELECTORAL_RESPONSE, followUps: [...ELECTORAL_RESPONSE.followUps], link: null, sources: [], personalized: false })
+    timings.answer = 'fixed'
+    return send({ ...ELECTORAL_RESPONSE, followUps: [...ELECTORAL_RESPONSE.followUps], link: null, sources: [], personalized: false })
   }
 
   const safeHistory = sanitizeHistory(history)
@@ -3864,7 +3957,8 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
   // options, instead of letting the model pick some provision to simplify.
   if (pointsBack && !lastReplyHasReferent(safeHistory)) {
     console.log(`[ask] ${label}: follow-up points at no earlier answer${safeHistory.length ? ` (last reply: ${safeHistory[safeHistory.length - 1].kind || 'refusal'})` : ''}, asking which part`)
-    return res.json({ ...whichPartReply(safeHistory), link: null, sources: [], personalized: false })
+    timings.answer = 'fixed'
+    return send({ ...whichPartReply(safeHistory), link: null, sources: [], personalized: false })
   }
   // A "simpler" follow-up rewrites a specific piece of text: the last answer,
   // or the part of it the reader names. Only when the question names nothing
@@ -3878,7 +3972,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
   const questionParts = wantsTradeoffs || simplifyLimit || vagueFollowUp ? [] : splitQuestionParts(q)
 
   try {
-    const loaded = await loadQuestionBillData(bill)
+    const loaded = await loadQuestionBillData(bill, timings)
     // A whole-text substitute opens by quoting the title of the bill it
     // replaced (HR 2347: a tax exclusion). Only the inserted text is sent,
     // and the summary the reader saw is left out, since a cached one may
@@ -3960,7 +4054,10 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       : `ask-v1-${crypto.createHash('sha256').update(promptFor(null)).digest('hex').slice(0, 40)}`
     if (cacheKey) {
       const hit = getCache(cacheKey)
-      if (hit) return res.json(hit)
+      if (hit) {
+        timings.answer = 'cache'
+        return send(hit)
+      }
     }
 
     // Civics answers get an official link chosen here, never by the model.
@@ -3972,7 +4069,14 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       personalized: usesProfile,
     })
 
+    // One deadline across every attempt (A in api/askLatency.js): a stalled
+    // provider or a run of regenerates can't stretch one question past
+    // ASK_TOTAL_DEADLINE_MS. When it gets close, the loop stops retrying and
+    // returns the best answer it has, or the usual graceful error.
     const generate = async () => {
+      const budget = createDeadline(ASK_TOTAL_DEADLINE_MS)
+      // Whether a regenerate after attempt `attempt` still fits.
+      const canRetry = attempt => canStartAttempt({ attempt: attempt + 1, remainingMs: budget.remaining() })
       let correction = null
       let lastError = null
       let neutralityStrikes = 0
@@ -3981,24 +4085,41 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       // Better than nothing if every regenerate attempt fails.
       let usable = null
       let exemptionRetried = false
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < ASK_MAX_ATTEMPTS; attempt++) {
+        if (!canStartAttempt({ attempt, remainingMs: budget.remaining() })) {
+          timings.deadlineHit = true
+          console.warn(`[ask] ${label}: ${budget.remaining()}ms left of the ${ASK_TOTAL_DEADLINE_MS}ms budget after ${attempt} attempt(s), not retrying`)
+          break
+        }
         if (!tryConsumeAnthropicQuota()) {
           throw Object.assign(new Error('Service temporarily at capacity'), { statusCode: 503 })
         }
+        timings.attempts = attempt + 1
         let llm
+        const llmStartedAt = Date.now()
         try {
           llm = await callLLM({
             system: BILL_QA_SYSTEM_PROMPT,
             userPrompt: promptFor(correction),
             maxTokens: 900,
             temperature: 0.2,
-            timeoutMs: 25000,
+            // Haiku gets whatever is left; Groq fails over after ASK_GROQ_TIMEOUT_MS.
+            timeoutMs: budget.remaining(),
+            groqTimeoutMs: ASK_GROQ_TIMEOUT_MS,
+            deadline: budget.deadline,
           })
         } catch (err) {
+          timings.llmMs += Date.now() - llmStartedAt
+          if (err.failover) timings.failover = true
           lastError = err
-          await new Promise(r => setTimeout(r, 600 * 2 ** attempt + Math.floor(Math.random() * 300)))
+          console.warn(`[ask] ${label}: LLM attempt ${attempt + 1} failed after ${Date.now() - llmStartedAt}ms: ${err.message}`)
+          const pause = retryPauseMs(attempt, budget.remaining(), { jitterMs: Math.floor(Math.random() * 300) })
+          if (pause && canRetry(attempt)) await new Promise(r => setTimeout(r, pause))
           continue
         }
+        timings.llmMs += Date.now() - llmStartedAt
+        timings.provider = llm.provider
+        if (llm.failover) timings.failover = true
         let shaped
         try {
           shaped = shapeModelAnswer(extractJson(llm.text), source, { question: q, usedQuotes, parts: questionParts, quoteSource: blocks.textContent || '' })
@@ -4010,8 +4131,9 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
         const violation = findNeutralityViolation(shaped.answer, source)
         if (violation) {
           neutralityStrikes++
-          console.warn(`[ask] ${label}: neutrality screen tripped (${violation.id}: "${violation.match}")${neutralityStrikes >= 2 ? ', not retrying again' : ', regenerating'}`)
-          if (neutralityStrikes >= 2) break
+          const retryNeutral = neutralityStrikes < 2 && canRetry(attempt)
+          console.warn(`[ask] ${label}: neutrality screen tripped (${violation.id}: "${violation.match}")${retryNeutral ? ', regenerating' : ', not retrying again'}`)
+          if (!retryNeutral) break
           correction = neutralityCorrection(violation)
           continue
         }
@@ -4019,7 +4141,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
         // One regenerate naming the sentence; after that it comes out.
         const unsupported = unsupportedExemptionClaims(shaped.answer, exemptionSource)
         if (unsupported.length) {
-          if (!exemptionRetried && attempt < 2) {
+          if (!exemptionRetried && canRetry(attempt)) {
             exemptionRetried = true
             correction = exemptionCorrection(unsupported[0])
             console.warn(`[ask] ${label}: exemption claim not found in the bill text ("${unsupported[0].slice(0, 120)}"), regenerating`)
@@ -4043,7 +4165,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
                 : shaped.partsMissing
                   ? { why: `${shaped.partsMissing} of ${questionParts.length} parts unanswered`, fix: `Your previous draft did not answer every part of the question. Fill "parts" with exactly ${questionParts.length} entries, one per listed part in order. For a part the BILL block doesn't answer, set "in_bill" to false and start its answer with "The bill text doesn't say." (rule 15).` }
                   : null
-        if (softMiss && attempt < 2) {
+        if (softMiss && canRetry(attempt)) {
           // A needless "which part?" is not worth showing even as a last resort.
           if (shaped.kind !== 'clarify' || vagueFollowUp) usable = shaped
           correction = softMiss.fix
@@ -4065,12 +4187,15 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       throw Object.assign(new Error('Could not answer right now'), { statusCode: 502 })
     }
 
+    // A request that joins another's in-flight generate has no LLM timings
+    // of its own.
+    if (cacheKey && _inFlight.has(cacheKey)) timings.answer = 'joined'
     const result = cacheKey ? await dedup(cacheKey, generate) : await generate()
     if (cacheKey) setCache(cacheKey, result, ASK_CACHE_TTL)
-    return res.json(result)
+    return send(result)
   } catch (err) {
     if (!err.statusCode) console.error(`[ask] ${label}: unexpected error:`, err.message)
-    return res.status(err.statusCode || 502).json({ error: 'Could not answer that right now. Please try again.', retryable: true })
+    return send({ error: 'Could not answer that right now. Please try again.', retryable: true }, err.statusCode || 502)
   }
 })
 
@@ -5478,7 +5603,10 @@ function reconcileCrsWithText(result, type, label) {
   return result
 }
 
-async function fetchBillContent(congress, type, number, legiscanBillId) {
+// `trace`, when given, gets trace.source set to where the text came from
+// (memo, full_text, text_cache or live), for Ask's timing log.
+async function fetchBillContent(congress, type, number, legiscanBillId, trace = null) {
+  const traced = (source, result) => { if (trace) trace.source = source; return result }
   // Normalize cache key: always prefer legiscanId when available to prevent
   // the same bill being cached under two different keys
   const canonicalKey = legiscanBillId ? `bt-ls-${legiscanBillId}` : `bt-${congress}-${type}-${number}`
@@ -5486,7 +5614,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId) {
 
   // L1: in-memory (check both canonical and alternate keys)
   const memCached = getCache(canonicalKey) || (alternateKey && getCache(alternateKey))
-  if (memCached) return memCached
+  if (memCached) return traced('memo', memCached)
 
   // L2: Supabase persistent (check both keys) + precomputes, all in parallel.
   // These were three sequential awaits — each a single-row indexed read —
@@ -5517,7 +5645,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId) {
     }
     reconcileCrsWithText(result, type, canonicalKey)
     setCache(canonicalKey, result)
-    return result
+    return traced('full_text', result)
   }
 
   const dbCached = dbCanonical || dbAlternate
@@ -5533,7 +5661,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId) {
     }
     reconcileCrsWithText(result, type, canonicalKey)
     setCache(canonicalKey, result)
-    return result
+    return traced('text_cache', result)
   }
 
   // L3: LegiScan API
@@ -5593,7 +5721,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId) {
     setCache(canonicalKey, result, 5 * 60 * 1000)
   }
 
-  return result
+  return traced('live', result)
 }
 
 // Build the content string for the personalization prompt
