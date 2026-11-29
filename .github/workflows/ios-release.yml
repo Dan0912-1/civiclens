@@ -26,6 +26,7 @@ on:
         options:
           - testflight
           - app_store
+          - submit_only
       whats_new:
         description: 'What''s New / What to Test text (required when destination = app_store)'
         required: false
@@ -81,7 +82,7 @@ jobs:
           if ! [[ "$BUILD_NUMBER" =~ ^([0-9]+|auto)$ ]]; then
             echo "::error::build_number must be a whole number or 'auto' (got '$BUILD_NUMBER')"; exit 1
           fi
-          if [ "$DESTINATION" = "app_store" ] && [ -z "${WHATS_NEW// /}" ]; then
+          if [ "$DESTINATION" != "testflight" ] && [ -z "${WHATS_NEW// /}" ]; then
             echo "::error::whats_new is required when destination = app_store (Apple requires release notes)."; exit 1
           fi
           missing=0
@@ -107,11 +108,13 @@ jobs:
           cache: npm
 
       - name: Select Xcode
+        if: env.DESTINATION != 'submit_only'
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: ${{ env.XCODE_VERSION }}
 
       - name: Show toolchain
+        if: env.DESTINATION != 'submit_only'
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
@@ -126,6 +129,7 @@ jobs:
 
       # postinstall runs scripts/patch-apple-signin.sh (BSD sed, fine on macOS).
       - name: Install npm dependencies
+        if: env.DESTINATION != 'submit_only'
         run: npm ci --no-audit --no-fund
 
       - name: Resolve build number
@@ -133,6 +137,9 @@ jobs:
         working-directory: ios/App
         run: |
           set -euo pipefail
+          if [ "$BUILD_NUMBER" = "auto" ] && [ "$DESTINATION" = "submit_only" ]; then
+            echo "::error::submit_only needs an explicit build_number (the already-uploaded build)"; exit 1
+          fi
           if [ "$BUILD_NUMBER" = "auto" ]; then
             bundle exec fastlane ios next_build_number
             BUILD_NUMBER="$(cat "$RUNNER_TEMP/next_build_number.txt")"
@@ -141,6 +148,7 @@ jobs:
           echo "Using build number $BUILD_NUMBER"
 
       - name: Apply version numbers
+        if: env.DESTINATION != 'submit_only'
         run: |
           set -euo pipefail
           PBX=ios/App/App.xcodeproj/project.pbxproj
@@ -158,6 +166,7 @@ jobs:
 
       # Production web build copied into the iOS project (dist -> ios/App/App/public).
       - name: Build web app and sync Capacitor
+        if: env.DESTINATION != 'submit_only'
         run: npm run cap:sync
         env:
           VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
@@ -169,14 +178,21 @@ jobs:
           VITE_GA_MEASUREMENT_ID: ${{ secrets.VITE_GA_MEASUREMENT_ID }}
 
       - name: Check native project (schemes, bundled web assets)
+        if: env.DESTINATION != 'submit_only'
         run: |
           set -euo pipefail
           ls ios/App/App/public | head
           xcodebuild -list -project ios/App/App.xcodeproj
 
       - name: Build, sign and upload
+        if: env.DESTINATION != 'submit_only'
         working-directory: ios/App
         run: bundle exec fastlane ios release
+
+      - name: Submit already-uploaded build for review (no build)
+        if: env.DESTINATION == 'submit_only'
+        working-directory: ios/App
+        run: bundle exec fastlane ios submit_only
 
       - name: Job summary
         if: success()
@@ -185,7 +201,7 @@ jobs:
             echo "### iOS release uploaded"
             echo "- Version: \`$MARKETING_VERSION\` (build \`$BUILD_NUMBER\`)"
             echo "- Destination: \`$DESTINATION\`"
-            if [ "$DESTINATION" = "app_store" ]; then
+            if [ "$DESTINATION" != "testflight" ]; then
               echo "- Submitted for App Store review (manual release after approval)."
             else
               echo "- In TestFlight once Apple finishes processing (usually 5-30 min)."
@@ -194,7 +210,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload IPA
-        if: success()
+        if: success() && env.DESTINATION != 'submit_only'
         uses: actions/upload-artifact@v7
         with:
           name: capitolkey-ipa-${{ inputs.marketing_version }}-${{ env.BUILD_NUMBER }}
