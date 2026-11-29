@@ -122,7 +122,8 @@ platform :ios do
         export_team_id: TEAM_ID,
         # Automatic signing with the API key (cloud-managed certs/profiles).
         xcargs: signing_xcargs(key_path),
-        export_xcargs: signing_xcargs(key_path),
+        # No export_xcargs: gym already reuses xcargs for -exportArchive, and
+        # xcodebuild rejects -authenticationKeyPath given twice.
         export_options: {
           method: "app-store",
           teamID: TEAM_ID,
