@@ -17,7 +17,7 @@ import { makeBillId, makeCongressBillId, sameBillId } from '../lib/billId'
 import { billHref, congressGovUrl, congressGovTextUrl, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from '../components/RepsPanel'
 import BillQA from '../components/BillQA'
-import { stageToDot, stageLabels, outcomeLabels, billWithDetailStage } from '../lib/billStage'
+import { stageToDot, stageLabels, outcomeLabels, billWithDetailStage, stageDisplayNote } from '../lib/billStage'
 import { isReadBillAction, splitActionText } from '../lib/actionLinks'
 import { describeLatestAction } from '../lib/actionDate'
 import { formatBillText } from '../lib/billText'
@@ -840,8 +840,10 @@ export default function BillDetail() {
   // What the dots and outcome labels need to tell "passed both chambers"
   // from "passed in different versions" (src/lib/billStage.js amendedStage).
   // The text version only comes from the detail payload.
-  const stageVersions = detail?.textVersion
-    ? { textVersion: detail.textVersion, latestAction: detail.latestAction?.text ?? detail.latestAction }
+  // A Florida bill tabled because its companion became law needs only the
+  // latest action, so this is set whenever the detail payload is.
+  const stageVersions = detail
+    ? { textVersion: detail.textVersion || null, latestAction: detail.latestAction?.text ?? detail.latestAction }
     : null
 
   if (loading && !bill) {
@@ -1071,9 +1073,11 @@ export default function BillDetail() {
               </p>
               {/* Passed in different versions (HR 2347): say who still has
                   to agree, so "Passed both" doesn't read as "at the
-                  President". The sentence comes from the API (stageNote). */}
-              {detail.stageNote && (
-                <p className={styles.stageNote}>{detail.stageNote}</p>
+                  President". A Florida bill tabled because its companion
+                  became law says which one. From the API's stageNote, else
+                  the same helper here (src/lib/billStage.js). */}
+              {(detail.stageNote || stageDisplayNote(detail.statusStage, stageVersions)) && (
+                <p className={styles.stageNote}>{detail.stageNote || stageDisplayNote(detail.statusStage, stageVersions)}</p>
               )}
 
             {detail.history?.length > 0 && (

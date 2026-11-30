@@ -14,7 +14,7 @@
 // api/ (.vercelignore), so labels for the dots live there, and so does the
 // "passed in different versions" check this file reuses.
 
-import { amendedStage, amendedStageBadge, amendedStageSentence } from '../src/lib/billStage.js'
+import { amendedStage, amendedStageBadge, amendedStageSentence, companionLaw, companionBadge, companionSentence } from '../src/lib/billStage.js'
 
 // `originChamber` ("House"/"Senate", or a federal bill type) lets an action by
 // the *other* chamber count: a House bill whose latest action is "Passed
@@ -42,16 +42,69 @@ function originOf(originChamber) {
 // 05/06/2026" and "Becomes law without Governor's signature", Maryland's
 // "Approved by the Governor - Chapter 223", and West Virginia's "Chapter 294,
 // Acts, Regular Session, 2026" all short of "enacted" too.
-const ENACTED_ANYWHERE = /signed\s+by\s+(?:the\s+)?(?:president|governor)|approved\s+by\s+(?:the\s+)?governor|bec(?:ame|omes)\s+(?:public\s+)?law|\bpublic\s+law\s+no|\benacted\b|\bchaptered\b/i
+const ENACTED_ANYWHERE = new RegExp([
+  /signed\s+by\s+(?:the\s+)?(?:president|governor)|approved\s+by\s+(?:the\s+)?governor/.source,
+  /bec(?:ame|omes)\s+(?:public\s+)?law|\bpublic\s+law\s+no|\benacted\b|\bchaptered\b/.source,
+  // A 48-state sample of public bill pages (2026-11-30) found these laws
+  // reading "Introduced": CO/UT "Governor Signed", VT "House message:
+  // Governor approved bill on June 18, 2026", LA "Becomes Act No. 947
+  // without the Governor's signature", RI "06/24/2026 Effective without
+  // Governor's signature", DE "Enact w/o Sign by Governor", NY "SIGNED
+  // CHAP.323", VA "Acts of Assembly Chapter text (CHAP0662)", WY "Assigned
+  // Chapter Number 83", MI "assigned PA 0023'26 with immediate effect", AK
+  // "PERMANENTLY FILED 9/22 LEGIS RESOLVE 36", and UT "Senate/ to Lieutenant
+  // Governor" (Utah files a bill with the Lieutenant Governor after the
+  // Governor acts on it; a veto reads "Governor Vetoed").
+  /\bgovernor\s+(?:signed|approved)\b|bec(?:ame|omes)\s+act\s+no|effective\s+without\s+(?:the\s+)?governor'?s?\s+signature/.source,
+  /\benact\s+w\/?o\s+sign|\bsigned\s+chap(?:ter|\.)\s*\d|acts\s+of\s+assembly\s+chapter|assigned\s+chapter\s+(?:number|no)/.source,
+  /\bassigned\s+pa\s+\d|\blegis(?:lative)?\s+resolve\s+(?:no\.?\s*)?\d|\bto\s+(?:the\s+)?lieutenant\s+governor\b/.source,
+].join('|'), 'i')
 // A chapter number counts only at the start of the action (or of a clause
 // after ";"), never inside a parenthesis: a Florida bill that died has the
 // latest action "Laid on Table, companion bill(s) passed, see CS/HB 1159
 // (Ch. 2026-20)", and that chapter is the companion's.
 const CHAPTER_ACTION = /(?:^|;)\s*(?:\([a-z]\)\s*)?(?:chapter\s*(?:no\.?|number|#)?|ch\.|chap\.)\s*\d/i
+// Numbered laws, only as the whole action's start: PA "Act No. 66 of 2026",
+// SC "Act No. 140", IN "Public Law 157", DC "Law L26-0033, Effective from
+// Aug 23, 2025", ND "Filed with Secretary Of State 04/29" (North Dakota's
+// last step after the Governor signs), NM "Signed" (the whole action).
+const LAW_NUMBER_ACTION = /^\s*(?:(?:public\s+)?act\s+no\.?\s*\d|public\s+(?:act|law)\s+(?:no\.?\s*)?\d|law\s+(?:number\s+)?l\d+-\d|filed\s+with\s+(?:the\s+)?secretary\s+of\s+state\b|signed\.?\s*$)/i
 export function isEnactedAction(text) {
   const t = String(text || '')
-  return ENACTED_ANYWHERE.test(t) || CHAPTER_ACTION.test(t)
+  return ENACTED_ANYWHERE.test(t) || CHAPTER_ACTION.test(t) || LAW_NUMBER_ACTION.test(t)
 }
+
+// Actions that end a bill for good, whatever stage it reached first. A loose
+// "failed" ("Motion to recommit failed") can't be trusted to override a
+// stored stage, but these can: FL "Died in Health Policy" read "In committee"
+// and FL "Laid on Table, companion bill(s) passed, see CS/HB 1159 (Ch.
+// 2026-20)" read "Passed one chamber" (89 of 250 Florida 2026 bills). Same
+// sample, other states: KS/MS/WY "Died in Committee", AR "Died in Senate at
+// Sine Die adjournment" and a bare "Sine Die adjournment", CO "House
+// Committee on Judiciary Postpone Indefinitely", AL "Currently Indefinitely
+// Postponed", DC "Postponed Indefinitely", VA "Left in Committee General
+// Laws", UT "House/ filed" (Utah files bills that didn't pass when the
+// session ends), CA "From committee: Filed with the Chief Clerk pursuant to
+// Joint Rule 56", ND/WI "failed to pass", WY "S Failed Introduction", AZ
+// "FAILED", MD "Withdrawn by Sponsor", RI "05/11/2026 Withdrawn at sponsor's
+// request".
+//
+// Left out on purpose: "Laid on the table" alone (routine in Pennsylvania,
+// where bills come back with "Removed from table"), "Withdrawn from <a
+// committee>" (a re-referral), and anything about an amendment or a motion.
+const DEAD_ACTION = new RegExp([
+  /\bdied\b|\b(?:postponed?\s+indefinitely|indefinitely\s+postponed)\b|^\s*sine\s+die\b/.source,
+  /^\s*left\s+in\s+committee\b|pursuant\s+to\s+joint\s+rule\s+56\b|^\s*(?:house|senate)\s*\/\s*filed\b/.source,
+  /^\s*laid\s+on\s+(?:the\s+)?table\b[^()]*\bcompanion\s+bill/.source,
+  /^\s*(?:\d{1,2}\/\d{1,2}\/\d{2,4}\s+)?withdrawn\b(?!\s+from\s+(?!further\b))/.source,
+  /\bfailed\s+to\s+pass\b|^\s*(?:[hs]\s+)?failed(?:\s+introduction)?\s*(?:[\d-]+\s*)?$/.source,
+].join('|'), 'i')
+export function isDeadAction(text) {
+  const t = String(text || '')
+  if (!t || /\b(?:amendment|amdt|motion)\b/i.test(t)) return false
+  return DEAD_ACTION.test(t)
+}
+
 
 // A state bill's introduced date when nothing better is known (no LegiScan
 // history). The latest action's date only stands in for it when that action
@@ -60,7 +113,7 @@ export function isEnactedAction(text) {
 export function introducedDateFallback(latestAction, latestActionDate) {
   if (!latestActionDate) return ''
   const action = String(latestAction || '')
-  if (isEnactedAction(action) || /\b(?:vetoed|presented\s+to|enrolled|passed|adopted|died|withdrawn|effective)\b/i.test(action)) return ''
+  if (isEnactedAction(action) || isDeadAction(action) || /\b(?:vetoed|presented\s+to|enrolled|passed|adopted|died|withdrawn|effective|failed|tabled|postponed)\b/i.test(action)) return ''
   return latestActionDate
 }
 
@@ -77,8 +130,16 @@ export function normalizeStatus(rawStatus, latestAction, originChamber = null) {
   // an effective-date action only exists for a bill that became law.
   if (/^\s*(\([a-z]\)\s*)?effective\b/i.test(latestAction || '')) return 'enacted'
   if (/\bvetoed\b/.test(combined)) return 'vetoed'
+  // Before \bpassed\b: "Laid on Table, companion bill(s) passed" is a bill
+  // that stopped.
+  if (isDeadAction(rawStatus) || isDeadAction(latestAction)) return 'failed'
+  // Connecticut's "Favorable Report, Tabled for the Calendar, Senate" puts a
+  // bill on the floor calendar; the loose "tabled" below read it as failed.
+  if (/tabled\s+for\s+the\s+calendar/.test(combined)) return 'floor_vote'
   if (/\b(failed|defeated|withdrawn|tabled|died)\b/.test(combined)) return 'failed'
-  if (/passed\s+both|enrolled|presented\s+to\s+(the\s+)?(president|governor)/.test(combined)) return 'passed_both'
+  // NE "President/Speaker signed", AZ "Transmit to Governor", UT "House/ to
+  // Governor": both chambers passed it and it went to the Governor.
+  if (/passed\s+both|enrolled|presented\s+to\s+(the\s+)?(president|governor)|president\/speaker\s+signed|transmit(?:ted)?\s+to\s+(?:the\s+)?governor|\/\s*to\s+governor\b/.test(combined)) return 'passed_both'
   const origin = originOf(originChamber)
   // "S.Amdt.1234 ... agreed to in Senate" is one amendment passing, not the
   // bill. Keep it away from the chamber rules below.
@@ -133,8 +194,13 @@ const TERMINAL = new Set(['enacted', 'vetoed', 'failed'])
 // ended session is never re-synced, so the OG card (raw status_stage) and the
 // ranker kept treating a law as introduced. Everything short of an outcome is
 // left to the sync, which already never moves a stage backward.
-export function stageToWriteBack(storedStage, computedStage) {
-  if (computedStage !== 'enacted' && computedStage !== 'vetoed') return null
+//
+// `latestAction`, when given, also lets a definite ending be written back as
+// failed ("Died in Committee"; see isDeadAction), never a loose one.
+export function stageToWriteBack(storedStage, computedStage, latestAction = null) {
+  const proven = computedStage === 'enacted' || computedStage === 'vetoed'
+    || (computedStage === 'failed' && isDeadAction(latestAction))
+  if (!proven) return null
   return storedStage === computedStage ? null : computedStage
 }
 
@@ -169,16 +235,24 @@ export function stageFromProgress(progress) {
  *
  * Takes the furthest stage any source supports, since a latest action alone
  * often can't show progress ("Held at the desk"). Outcomes (signed, vetoed)
- * win outright. A text "failed" counts only when nothing else is known: it
- * matches loosely ("Motion to recommit failed").
+ * win outright, and so does a definite ending (isDeadAction: "Died in
+ * Committee"). Any other text "failed" counts only when nothing else is
+ * known: it matches loosely ("Motion to recommit failed").
  */
 export function deriveStage({ storedStage, progress, statusDesc, lastAction, originChamber } = {}) {
   const fromProgress = stageFromProgress(progress)
   if (fromProgress && TERMINAL.has(fromProgress)) return fromProgress
   const fromText = (statusDesc || lastAction) ? normalizeStatus(statusDesc || '', lastAction || '', originChamber) : null
   if (fromText === 'enacted' || fromText === 'vetoed') return fromText
-  const stored = storedStage && (storedStage in STAGE_RANK || TERMINAL.has(storedStage)) ? storedStage : null
+  let stored = storedStage && (storedStage in STAGE_RANK || TERMINAL.has(storedStage)) ? storedStage : null
+  // A stored "failed" can come from the loose rule below (Connecticut's
+  // "Tabled for the Calendar" read as tabled). When the latest action shows
+  // the bill on the floor or past a chamber, that wins.
+  if (stored === 'failed' && ['floor_vote', 'passed_one', 'passed_both'].includes(fromText)) stored = null
   if (stored && TERMINAL.has(stored)) return stored
+  // A bill's own ending ("Died in Committee", "Postponed Indefinitely") wins
+  // over any stage it reached first; see isDeadAction.
+  if (isDeadAction(lastAction) || isDeadAction(statusDesc)) return 'failed'
   let best = null
   for (const s of [stored, fromProgress, fromText === 'failed' ? null : fromText]) {
     if (!s || !(s in STAGE_RANK)) continue
@@ -207,7 +281,11 @@ export function stageBadge(stage, originChamber, versions = null) {
   switch (stage) {
     case 'enacted': return { label: 'Signed into law', kind: 'passed' }
     case 'vetoed': return { label: 'Vetoed', kind: 'committee' }
-    case 'failed': return { label: 'Failed', kind: 'committee' }
+    case 'failed': {
+      const companion = versions ? companionLaw(versions.latestAction) : null
+      if (companion) return { label: companionBadge(companion), kind: 'committee', note: companionSentence(companion) }
+      return { label: 'Failed', kind: 'committee' }
+    }
     case 'passed_both': {
       const amended = versions ? amendedStage(versions.textVersion, versions.latestAction) : null
       if (amended) return { label: amendedStageBadge(amended), kind: 'active', note: amendedStageSentence(amended) }
@@ -227,7 +305,9 @@ export function stageBadge(stage, originChamber, versions = null) {
 // history has the action itself, its date wins.
 const ENACTED_OUTCOME_EXTRA = /\b(?:public\s+(?:act|law)\s+(?:no|number)|veto\s+overridden)/i
 const OUTCOME_ACTION_RE = {
-  enacted: { test: (t) => isEnactedAction(t) || ENACTED_OUTCOME_EXTRA.test(t) },
+  // Not LAW_NUMBER_ACTION: a "Public Act 26-45" numbering action can come
+  // days after the signing, and the dot should keep the signing's date.
+  enacted: { test: (t) => ENACTED_ANYWHERE.test(t) || CHAPTER_ACTION.test(t) || ENACTED_OUTCOME_EXTRA.test(t) },
   vetoed: /\bvetoed\b/i,
 }
 const EVENT_OUTCOME = { 5: 'vetoed', 7: 'enacted', 8: 'enacted' }
