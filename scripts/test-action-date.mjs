@@ -176,6 +176,12 @@ check('normalizeStatus: Florida chapter and approval actions are enacted', () =>
   assert.equal(normalizeStatus('', 'Ch. 2026-43, companion bill(s) passed'), 'enacted')
   assert.equal(normalizeStatus('', 'Approved by Governor'), 'enacted')
   assert.equal(normalizeStatus('', 'Approved by the Governor'), 'enacted')
+  // Same miss in other states' formats (public sample, 2026-11-30).
+  assert.equal(normalizeStatus('', 'Approved by Governor 05/06/2026'), 'enacted') // OK
+  assert.equal(normalizeStatus('', "Becomes law without Governor's signature 04/28/2026"), 'enacted') // OK
+  assert.equal(normalizeStatus('', 'Approved by the Governor - Chapter 223'), 'enacted') // MD
+  assert.equal(normalizeStatus('', 'Chapter 294, Acts, Regular Session, 2026'), 'enacted') // WV
+  assert.equal(normalizeStatus('', 'Enrolled Bill Signed'), 'passed_both') // MS: the officers, not the Governor
   // Unchanged.
   assert.equal(normalizeStatus('', 'Signed by the Governor'), 'enacted')
   assert.equal(normalizeStatus('', 'Became Public Law No: 119-55.'), 'enacted')

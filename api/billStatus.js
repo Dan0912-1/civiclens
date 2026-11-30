@@ -38,12 +38,16 @@ function originOf(originChamber) {
 // 2026-43". Neither matched, so FL SB 1134 (Chapter 2026-43) read
 // "Introduced", and "Chapter No. 2026-18; Companion bill(s) passed, see ..."
 // fell through to the \bpassed\b rule and read "Passed one chamber".
-const ENACTED_ANYWHERE = /signed\s+by\s+(?:the\s+)?(?:president|governor)|approved\s+by\s+(?:the\s+)?governor|became\s+(?:public\s+)?law|\bpublic\s+law\s+no|\benacted\b|\bchaptered\b/i
+// The same public sample (2026-11-30) found Oklahoma's "Approved by Governor
+// 05/06/2026" and "Becomes law without Governor's signature", Maryland's
+// "Approved by the Governor - Chapter 223", and West Virginia's "Chapter 294,
+// Acts, Regular Session, 2026" all short of "enacted" too.
+const ENACTED_ANYWHERE = /signed\s+by\s+(?:the\s+)?(?:president|governor)|approved\s+by\s+(?:the\s+)?governor|bec(?:ame|omes)\s+(?:public\s+)?law|\bpublic\s+law\s+no|\benacted\b|\bchaptered\b/i
 // A chapter number counts only at the start of the action (or of a clause
 // after ";"), never inside a parenthesis: a Florida bill that died has the
 // latest action "Laid on Table, companion bill(s) passed, see CS/HB 1159
 // (Ch. 2026-20)", and that chapter is the companion's.
-const CHAPTER_ACTION = /(?:^|;)\s*(?:\([a-z]\)\s*)?(?:chapter\s*(?:no\.?|number|#)|ch\.|chap\.)\s*\d/i
+const CHAPTER_ACTION = /(?:^|;)\s*(?:\([a-z]\)\s*)?(?:chapter\s*(?:no\.?|number|#)?|ch\.|chap\.)\s*\d/i
 export function isEnactedAction(text) {
   const t = String(text || '')
   return ENACTED_ANYWHERE.test(t) || CHAPTER_ACTION.test(t)
