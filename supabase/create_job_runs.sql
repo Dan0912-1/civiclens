@@ -6,7 +6,8 @@
 -- ran was a console line in the Railway logs.
 --
 -- job_name values written today:
---   daily_sync     0 5 * * *     runDailySync + refreshHotBillTexts + runRanker
+--   daily_sync     0 5 * * *     runDailySync (metadata) + refreshHotBillTexts + runRanker
+--   state_texts    after daily_sync  runStateTextSync (state text scraping) + runRanker
 --   curated_bills  0 6 * * *     refreshCuratedBills ("Moving this week")
 --   bill_updates   0 8 * * *     checkBillUpdates (bookmark email/push)
 --   prewarm        0 11 * * 1-5  prewarmFeedCache (LegiScan searches)
@@ -14,8 +15,12 @@
 -- stats always includes durationMs and legiscanCalls (LegiScan requests the
 -- process issued while the job ran).
 --
--- A row stuck at status='started' with no finished_at means the process died
--- mid-run (redeploy, OOM, crash).
+-- While a job runs, stats holds { heartbeatAt, instance }, refreshed every
+-- 5 minutes. A process that dies mid-run (redeploy, OOM, crash) can't finish
+-- its own row, so the server closes it: on SIGTERM directly, otherwise once
+-- the heartbeat is 20 minutes old. Those rows get status='error' and an
+-- error starting 'interrupted:'. No schema change was needed for this
+-- (2026-12); this file is unchanged apart from these comments.
 --
 -- Read by GET /api/admin/jobs and GET /api/admin/quota (ADMIN_SECRET).
 -- Run this once in the Supabase SQL editor. Idempotent.

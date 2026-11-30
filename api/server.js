@@ -18,8 +18,9 @@ import cron from 'node-cron'
 import { Resend } from 'resend'
 import { GoogleAuth } from 'google-auth-library'
 import { billUpdateEmail } from './emailTemplates.js'
-import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts } from './billSync.js'
+import { runDailySync, runStateTextSync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts } from './billSync.js'
 import { runRanker } from './billRanker.js'
+import { HEARTBEAT_INTERVAL_MS, INTERRUPTED_PREFIX, findOrphanedRuns, interruptedErrorText, isInterrupted, computeSyncSince } from './jobRuns.js'
 import { legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, LEGISCAN_MIN_INTERVAL_MS } from './legiscanClient.js'
 import { pickBillContent, extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale, textIsWholeSubstitute } from './billExcerpt.js'
 import { deriveStage, stageBadge, alignOutcomeDates, isEnactedAction, stageToWriteBack, introducedDateFallback } from './billStatus.js'
@@ -4727,7 +4728,100 @@ app.post('/api/notifications/preferences', authLimiter, async (req, res) => {
 // roll off. The ledger is best-effort: if Supabase is down or the table has
 // not been created yet, we log and run the job anyway — a missing audit row
 // must never cost us the sync itself.
-async function recordJobRun(jobName, fn) {
+//
+// A process killed mid-job (every Railway deploy sends SIGTERM) can't write
+// its own 'ok'/'error', so rows used to sit at 'started' forever. Three
+// things close them now:
+//   1. While a job runs, stats.heartbeatAt is refreshed every 5 minutes.
+//   2. On SIGTERM, shutdownJobRuns() marks this process's running jobs
+//      'error: interrupted: ...' before exiting (best effort, a few seconds).
+//   3. On startup and before every job, reconcileOrphanedJobRuns() closes any
+//      'started' row with no heartbeat for 20 minutes the same way. That
+//      covers SIGKILL / OOM, where (2) never gets to run, and is safe with a
+//      second replica because a live run's heartbeat is always fresh.
+//
+// opts.skipIfRunning: if this process is already running jobName, record a
+// row that finishes 'ok' with { skippedBecauseAlreadyRunning: true } instead
+// of starting a second copy.
+const JOB_INSTANCE_ID = process.env.RAILWAY_REPLICA_ID || process.env.RAILWAY_DEPLOYMENT_ID || `pid-${process.pid}-${Date.now().toString(36)}`
+const activeJobRuns = new Map() // runId (or a local key when not persisted) → { jobName, runId }
+const runningJobNames = new Map() // jobName → count of in-flight runs in this process
+
+async function reconcileOrphanedJobRuns() {
+  if (!supabase) return 0
+  try {
+    const { data: rows, error } = await supabase
+      .from('job_runs')
+      .select('id, job_name, started_at, status, stats')
+      .eq('status', 'started')
+      .limit(200)
+    if (error) {
+      console.log(`[job-runs] reconcile: could not read started rows (${error.message})`)
+      return 0
+    }
+    const activeIds = new Set([...activeJobRuns.values()].map(r => r.runId).filter(id => id != null))
+    const orphans = findOrphanedRuns(rows, Date.now(), { activeIds })
+    let closed = 0
+    for (const { row, lastSeenMs } of orphans) {
+      const hadHeartbeat = !!row.stats?.heartbeatAt
+      const { error: upErr } = await supabase
+        .from('job_runs')
+        .update({
+          status: 'error',
+          finished_at: new Date(lastSeenMs).toISOString(),
+          error: interruptedErrorText(lastSeenMs, hadHeartbeat),
+        })
+        .eq('id', row.id)
+        .eq('status', 'started') // never overwrite a run that finished meanwhile
+      if (upErr) console.log(`[job-runs] reconcile: could not close ${row.job_name} #${row.id} (${upErr.message})`)
+      else {
+        closed++
+        console.log(`[job-ledger] closed orphaned ${row.job_name} #${row.id} as interrupted (started ${row.started_at})`)
+      }
+    }
+    return closed
+  } catch (err) {
+    console.log(`[job-runs] reconcile failed (${err.message})`)
+    return 0
+  }
+}
+
+// Called from the SIGTERM/SIGINT handlers. Resolves within timeoutMs even if
+// Supabase is slow, so shutdown is never held hostage by the ledger.
+async function shutdownJobRuns(signal, timeoutMs = 4000) {
+  const runs = [...activeJobRuns.values()].filter(r => r.runId != null)
+  if (!supabase || runs.length === 0) return
+  const nowIso = new Date().toISOString()
+  const writes = Promise.all(runs.map(({ runId, jobName }) =>
+    supabase
+      .from('job_runs')
+      .update({ status: 'error', finished_at: nowIso, error: `${INTERRUPTED_PREFIX} ${signal} received (deploy or restart)` })
+      .eq('id', runId)
+      .eq('status', 'started')
+      .then(({ error }) => {
+        if (error) console.log(`[job-runs] ${jobName}: could not record interruption (${error.message})`)
+        else console.log(`[job-ledger] ${jobName} #${runId}: marked interrupted by ${signal}`)
+      }, err => console.log(`[job-runs] ${jobName}: could not record interruption (${err.message})`))
+  ))
+  await Promise.race([writes, new Promise(r => setTimeout(r, timeoutMs).unref())])
+}
+
+function isJobRunning(jobName) {
+  return (runningJobNames.get(jobName) || 0) > 0
+}
+
+async function recordJobRun(jobName, fn, opts = {}) {
+  if (opts.skipIfRunning && isJobRunning(jobName)) {
+    console.log(`[job-ledger] ${jobName}: previous run still in progress in this process, recording a skip`)
+    fn = async () => ({ skippedBecauseAlreadyRunning: true })
+  }
+  // Reserve the slot before the first await, so two triggers firing together
+  // (the 05:00 cron and a post-deploy resume) can't both pass the check above.
+  runningJobNames.set(jobName, (runningJobNames.get(jobName) || 0) + 1)
+
+  // Close rows left 'started' by a process that died, before adding ours.
+  await reconcileOrphanedJobRuns()
+
   const startedAt = new Date()
   const callsBefore = legiscanCallCount()
   let runId = null
@@ -4735,7 +4829,12 @@ async function recordJobRun(jobName, fn) {
     try {
       const { data, error } = await supabase
         .from('job_runs')
-        .insert({ job_name: jobName, started_at: startedAt.toISOString(), status: 'started' })
+        .insert({
+          job_name: jobName,
+          started_at: startedAt.toISOString(),
+          status: 'started',
+          stats: { heartbeatAt: startedAt.toISOString(), instance: JOB_INSTANCE_ID },
+        })
         .select('id')
         .single()
       if (error) console.log(`[job-runs] ${jobName}: could not record start (${error.message})`)
@@ -4745,7 +4844,28 @@ async function recordJobRun(jobName, fn) {
     }
   }
 
+  const localKey = runId ?? Symbol(jobName)
+  activeJobRuns.set(localKey, { jobName, runId })
+
+  let heartbeat = null
+  if (supabase && runId != null) {
+    heartbeat = setInterval(() => {
+      supabase
+        .from('job_runs')
+        .update({ stats: { heartbeatAt: new Date().toISOString(), instance: JOB_INSTANCE_ID } })
+        .eq('id', runId)
+        .eq('status', 'started')
+        .then(({ error }) => {
+          if (error) console.log(`[job-runs] ${jobName}: heartbeat failed (${error.message})`)
+        }, err => console.log(`[job-runs] ${jobName}: heartbeat failed (${err.message})`))
+    }, HEARTBEAT_INTERVAL_MS)
+    heartbeat.unref()
+  }
+
   const finish = async (status, stats, errorText) => {
+    if (heartbeat) clearInterval(heartbeat)
+    activeJobRuns.delete(localKey)
+    runningJobNames.set(jobName, Math.max(0, (runningJobNames.get(jobName) || 1) - 1))
     const finishedAt = new Date()
     const row = {
       finished_at: finishedAt.toISOString(),
@@ -5109,9 +5229,54 @@ if (supabase) {
   // Runs at 5:00 AM UTC (before bill-update and before school hours)
   const OPENSTATES_KEY = process.env.OPENSTATES_API_KEY
   if (CONGRESS_API_KEY || OPENSTATES_KEY || LEGISCAN_KEY) {
-    cron.schedule('0 5 * * *', async () => {
+    // The nightly pipeline is two ledger jobs:
+    //
+    //   daily_sync   metadata (Congress.gov, Open States, LegiScan change
+    //                hashes) → hot federal text refresh → ranker. Normally
+    //                done within the hour.
+    //   state_texts  state bill text scraping (10–50 hours) → ranker again so
+    //                newly texted bills can enter the feed. Started when
+    //                daily_sync ends.
+    //
+    // It used to be one job with the ranker at the very end, so any deploy
+    // during the 10–50 hour run (most days) meant the feed was never
+    // re-ranked and the row sat at 'started' forever. Both halves are safe to
+    // re-run, and resumeInterruptedSync() restarts whichever one a deploy
+    // killed.
+    const rankerSummary = (r) => (r && typeof r === 'object'
+      ? { total: r.total, federal: r.federal, state: r.state, pinned: r.pinned, elapsed_s: r.elapsed_s, ...(r.error ? { error: r.error } : {}), ...(r.promote_incomplete ? { promote_incomplete: true } : {}) }
+      : r)
+
+    // Start the catch-up window at the last run whose metadata phases
+    // succeeded, so days lost to downtime or a killed run are re-read.
+    const dailySyncSince = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('job_runs')
+          .select('started_at, status, stats')
+          .eq('job_name', 'daily_sync')
+          .eq('status', 'ok')
+          .order('started_at', { ascending: false })
+          .limit(30)
+        if (error) throw error
+        return computeSyncSince(data, Date.now())
+      } catch (err) {
+        console.log(`[bill-sync] could not read last good sync, using default window (${err.message})`)
+        return undefined
+      }
+    }
+
+    const runStateTextsJob = () =>
+      recordJobRun('state_texts', async () => {
+        const stateTexts = await runStateTextSync(supabase, { openStatesApiKey: OPENSTATES_KEY })
+        const ranker = rankerSummary(await runRanker(supabase))
+        return { stateTexts, ranker }
+      }, { skipIfRunning: true })
+
+    const runNightlyPipeline = async () => {
       try {
         await recordJobRun('daily_sync', async () => {
+          const since = await dailySyncSince()
           const sync = await runDailySync(supabase, {
             congressApiKey: CONGRESS_API_KEY,
             congress: currentFederalCongress(),
@@ -5121,19 +5286,63 @@ if (supabase) {
             // applies from 2026-10-01). Invalidates stale state text so our
             // scrapers re-run on amended/substituted bills.
             legiscanApiKey: LEGISCAN_KEY,
+            since,
+            skipStateTexts: true,
           })
           // Refresh text for pinned + top-active federal bills (catches amendments)
           const hotText = await refreshHotBillTexts(supabase, CONGRESS_API_KEY)
           // Re-rank now that ingestion + refresh are done
-          await runRanker(supabase)
-          return { sync, hotText }
-        })
+          const ranker = rankerSummary(await runRanker(supabase))
+          return { since: since || null, sync, hotText, ranker }
+        }, { skipIfRunning: true })
       } catch (err) {
         console.error('[bill-sync] Unhandled cron error:', err)
       }
-    })
-    console.log('   Bill sync cron: ✓ scheduled (daily 5:00 AM UTC)')
-    console.log('   Feed ranker:    ✓ runs after each sync')
+      // Runs after daily_sync even if it failed: text scraping works off
+      // whatever metadata is already in the table, and Phase 3.5's
+      // invalidations (if it got that far) are exactly what this re-scrapes.
+      // If yesterday's state_texts is still going, this records a skip
+      // rather than starting a second scraper against the same quota.
+      try {
+        await runStateTextsJob()
+      } catch (err) {
+        console.error('[state-texts] Unhandled cron error:', err)
+      }
+    }
+
+    // After a restart, pick the pipeline back up if a deploy killed it within
+    // the last 20 hours (older than that, tonight's 05:00 run is closer).
+    const resumeInterruptedSync = async () => {
+      try {
+        await reconcileOrphanedJobRuns()
+        const recentCutoff = Date.now() - 20 * 3600000
+        const [lastDaily, lastTexts] = await Promise.all([latestJobRun('daily_sync'), latestJobRun('state_texts')])
+        const recent = (row) => row && Date.parse(row.started_at) > recentCutoff
+        if (isInterrupted(lastDaily) && recent(lastDaily)) {
+          console.log(`[bill-sync] Resuming: daily_sync #${lastDaily.id} was interrupted, re-running the nightly pipeline`)
+          await runNightlyPipeline()
+        } else if (isInterrupted(lastTexts) && recent(lastTexts) && !isJobRunning('daily_sync')) {
+          console.log(`[bill-sync] Resuming: state_texts #${lastTexts.id} was interrupted, re-running text sync`)
+          await runStateTextsJob()
+        }
+      } catch (err) {
+        console.error('[bill-sync] Resume check failed:', err.message)
+      }
+    }
+
+    cron.schedule('0 5 * * *', runNightlyPipeline)
+    console.log('   Bill sync cron: ✓ scheduled (daily 5:00 AM UTC; state texts follow as their own job)')
+    console.log('   Feed ranker:    ✓ runs after metadata sync and after state texts')
+
+    // 2 minutes after boot: long enough for a deploy's health check to pass
+    // and the old instance to have received SIGTERM (which marks its runs
+    // interrupted), so the two never sync at once. The 30-minute pass catches
+    // an old instance that was SIGKILLed without writing anything: by then
+    // its row has gone 20 minutes without a heartbeat and reconcile closes
+    // it. A run this process already resumed is the newest row, so the
+    // second pass is a no-op in the normal case.
+    setTimeout(resumeInterruptedSync, 2 * 60 * 1000).unref()
+    setTimeout(resumeInterruptedSync, 30 * 60 * 1000).unref()
 
     // On startup: check if backfill is needed (bills table empty)
     setTimeout(() => {
@@ -8970,9 +9179,10 @@ app.get('/api/admin/quota', requireAdmin, async (req, res) => {
   // Real counts only. Anything this process cannot know is null, never 0.
   let lastPrewarm = null
   let lastDailySync = null
+  let lastStateTexts = null
   let jobRunsError = null
   try {
-    ;[lastPrewarm, lastDailySync] = await Promise.all([latestJobRun('prewarm'), latestJobRun('daily_sync')])
+    ;[lastPrewarm, lastDailySync, lastStateTexts] = await Promise.all([latestJobRun('prewarm'), latestJobRun('daily_sync'), latestJobRun('state_texts')])
   } catch (err) {
     jobRunsError = err.message
   }
@@ -8997,6 +9207,7 @@ app.get('/api/admin/quota', requireAdmin, async (req, res) => {
     jobs: {
       prewarm: lastPrewarm,
       daily_sync: lastDailySync,
+      state_texts: lastStateTexts,
       error: jobRunsError,
     },
     llm: {
@@ -9032,5 +9243,18 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
   await ensureBillTextCache()
 })
 
-process.on('SIGTERM', () => { console.log('[shutdown] SIGTERM received'); server.close(() => process.exit(0)) })
-process.on('SIGINT', () => { console.log('[shutdown] SIGINT received'); server.close(() => process.exit(0)) })
+// On shutdown, record any running job as interrupted before exiting, so the
+// ledger never shows a dead run as 'started'. The force-exit timer makes sure
+// idle keep-alive connections can't hold the process open past the platform's
+// grace period.
+let shuttingDown = false
+async function shutdown(signal) {
+  if (shuttingDown) return
+  shuttingDown = true
+  console.log(`[shutdown] ${signal} received`)
+  setTimeout(() => process.exit(0), 10000).unref()
+  await shutdownJobRuns(signal)
+  server.close(() => process.exit(0))
+}
+process.on('SIGTERM', () => { shutdown('SIGTERM') })
+process.on('SIGINT', () => { shutdown('SIGINT') })

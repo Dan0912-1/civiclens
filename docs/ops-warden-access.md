@@ -14,7 +14,7 @@ No credential belongs in this file, in the repo, or in any chat. Every access pa
 | Email | Warden sends no email and never uses capitolkeyapp@gmail.com or dejacius@gmail.com. |
 | Paging | Page Chief **only on RED**. Everything else goes in the report. |
 
-The 06:20 UTC slot follows `daily_sync` (`0 5 * * *`) and `curated_bills` / `refreshCuratedBills` (`0 6 * * *`) in `api/server.js`. It does **not** mean `daily_sync` has finished. See "What normal looks like".
+The 06:20 UTC slot follows `daily_sync` (`0 5 * * *`) and `curated_bills` / `refreshCuratedBills` (`0 6 * * *`) in `api/server.js`. Since 2026-12, `daily_sync` covers metadata, the hot federal text refresh and the ranker, and is expected to be `ok` by 06:20. The slow state-text scraping is its own job, `state_texts`, which starts when `daily_sync` ends and is normally still running at 06:20. See "What normal looks like".
 
 ## Access paths
 
@@ -118,7 +118,10 @@ Log lines to search in the deploy logs:
 
 | Search | Meaning |
 |---|---|
-| `[sync] Complete in` | One `daily_sync` run finished. The JSON holds `congress`, `openstates`, `legiscanCatalog` and `stateTexts` counts. `stateTexts.rateLimited: true` means the OpenStates daily quota was hit. |
+| `[sync] Complete in` | One `daily_sync` run's metadata phases finished. The JSON holds `congress`, `openstates` and `legiscanCatalog` counts (rows before 2026-12 also held `stateTexts`). |
+| `[backfill:text] Done` | One `state_texts` run finished scraping. `(rate-limited)` means the OpenStates daily quota was hit; the `job_runs` row shows the same as `stats.stateTexts.rateLimited: true`. |
+| `[job-ledger]` | Informational: a run was closed as `interrupted:` (deploy or crash), or a job was skipped because its previous run was still going. Not a finding by itself. |
+| `[bill-sync] Resuming` | After a restart, the server re-ran a `daily_sync` or `state_texts` that a deploy had interrupted. Normal on deploy days. |
 | `[legiscan-catalog]` | Per-state LegiScan catalog. `skipping ... closed` is normal. `HTTP 429` or `fatal` is a finding (flag it for Quota Keeper; don't compute quota). |
 | `[ranker]` | Feed re-rank after each sync. `FINAL selected: N` is the healthy end. `Query error` is a finding. |
 | `[job-runs]` | Printed **only** when the `job_runs` ledger write failed or was skipped. Any hit is a finding. No hits is normal. |
@@ -135,7 +138,10 @@ Report `GAP: no DB` and/or `GAP: no Railway logs`, and write `synced_at: unknown
 
 ## What normal looks like (measured 2026-09-28)
 
-- **`daily_sync` runs for 10 to 55 hours**, not minutes. The last seven `[sync] Complete` lines reported 35,979s to 199,188s, so consecutive runs overlap, and every deploy kills whatever is in flight. At 06:20 UTC, today's `daily_sync` row is normally `status = 'started'`. That is not an incident.
+- **Until 2026-11, `daily_sync` ran for 10 to 55 hours**, and every deploy killed whatever was in flight, leaving the row at `started` forever and skipping the ranker at the end. On 2026-11-28 to 11-30, three runs in a row died that way. The pipeline is now split (expected behaviour, not yet measured in production):
+  - `daily_sync`: Congress.gov, Open States and LegiScan metadata, then the hot federal text refresh, then the ranker. Expected to finish within about an hour. Its `stats.since` is the start of the catch-up window: `null` on a normal night, or an earlier date after a missed or failed night (at most 7 days back).
+  - `state_texts`: state bill text scraping, then the ranker again. Starts when `daily_sync` ends and runs for many hours. At 06:20 UTC it is normally `started`, which is not an incident. If yesterday's run is still going, today's is recorded as `ok` with `stats.skippedBecauseAlreadyRunning: true`.
+- **Running jobs heartbeat.** A `started` row has `stats.heartbeatAt`, refreshed every 5 minutes. A row with no heartbeat for 20 minutes is closed as `status = 'error'` with an `error` starting `interrupted:`. On SIGTERM, the server writes that itself. Two minutes after boot, the server re-runs a `daily_sync` or `state_texts` that was interrupted in the last 20 hours.
 - **`curated_bills` takes about 20 seconds.** At 06:20 UTC today's row should be `ok`.
 - **`job_runs` started on 2026-09-28.** PR #136 deployed at 03:13 UTC that day, so the table is empty until the 05:00 UTC run. The "no `ok` daily_sync in 72h" rule below applies from **2026-10-01 05:00 UTC**.
 - **Most states look stale off-season.** On 2026-09-28, 33 of 52 jurisdictions had `stale_48h = true` because most legislatures have adjourned. Per-state staleness alone is never RED. Compare each night's count with the previous report instead.
@@ -149,13 +155,13 @@ Report `GAP: no DB` and/or `GAP: no Railway logs`, and write `synced_at: unknown
 
 1. No `daily_sync` row started between 05:00 and 05:10 UTC today, so the cron didn't fire. Applies from 2026-09-28.
 2. Two rows of the same `job_name` started within 60 seconds of each other, or two `[sync] Complete` lines seconds apart. Replica suspicion: the crons, LegiScan traffic and bookmark emails are all doubled.
-3. A `daily_sync` row with `status = 'error'`.
+3. A `daily_sync` row with `status = 'error'` whose `error` does **not** start with `interrupted:`.
 4. `US` (federal) `last_synced_at` is older than 48 hours, or no jurisdiction synced in the last 48 hours.
 5. No `daily_sync` row reached `ok` in the last 72 hours. Applies from 2026-10-01 05:00 UTC.
 6. `curated_bills` `max(fetched_at)` is older than 48 hours.
 7. `/api/health` is non-200 or unreachable on two tries 5 minutes apart, on both capitolkey.org and the Railway domain.
 
-**AMBER (report only):** a `curated_bills` error or no row today. `rows_within_14d = 0`. The count of fresh jurisdictions (excluding NH) dropped by 5 or more since the last report. A `daily_sync` stuck at `started` for over 60 hours. Three or more `daily_sync` rows `started` at once. LegiScan `HTTP 429`. `stateTexts.rateLimited: true`. Any `[job-runs]` line. `[ranker] Query error`. `/api/featured` returned an empty list or a 5xx once. Any GAP.
+**AMBER (report only):** a `curated_bills` error or no row today. `rows_within_14d = 0`. The count of fresh jurisdictions (excluding NH) dropped by 5 or more since the last report. A `daily_sync` or `state_texts` row with an `error` starting `interrupted:` (a deploy or crash killed it) and no later row of the same job: the automatic resume didn't happen. A `daily_sync` still `started` after 2 hours. Any `started` row whose `stats.heartbeatAt` is more than 30 minutes old: the reconciler isn't closing orphans. A `state_texts` row with `status = 'error'` not starting with `interrupted:`. LegiScan `HTTP 429`. `stateTexts.rateLimited: true`. Any `[job-runs]` line. `[ranker] Query error`. `/api/featured` returned an empty list or a 5xx once. Any GAP.
 
 **GREEN:** none of the above.
 
@@ -168,6 +174,7 @@ Sources: DB (ops_bot | Chief-run | GAP: no DB), Railway logs (yes | GAP: no Rail
 
 ## Jobs (job_runs, last 48h)
 daily_sync: <started_at> <status> <duration or "running">  (or: unknown, GAP)
+state_texts: <started_at> <status> <duration or "running">  (or: unknown, GAP)
 curated_bills: ...
 
 ## Freshness (query 1)
@@ -192,4 +199,4 @@ Findings: <429s, [job-runs], ranker errors, or "none">
 - Use or ask for `SUPABASE_SERVICE_KEY`, `ADMIN_SECRET`, LegiScan keys, Railway API tokens, or database passwords in chat.
 - Write to any table, or run anything other than SELECT.
 - Email anyone.
-- Treat NH textlessness, per-state off-season staleness, or a still-running `daily_sync` at 06:20 as incidents.
+- Treat NH textlessness, per-state off-season staleness, a still-running `state_texts` at 06:20, or a single `interrupted:` row that a later run of the same job followed, as incidents.

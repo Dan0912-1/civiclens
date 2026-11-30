@@ -279,6 +279,10 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
   const headers = { 'X-Api-Key': congressApiKey }
   let totalSynced = 0
   let totalCalls = 0
+  // Set when the bill listing fails partway, i.e. some bills updated since
+  // sinceDate were never read. server.js keys the next night's catch-up
+  // window off this, so a failed night is re-read instead of counted as done.
+  let listError = null
 
   const sinceDate = since || new Date(Date.now() - 86400000).toISOString().slice(0, 10)
   console.log(`[sync:congress] Starting federal sync since ${sinceDate}, congress=${congress}`)
@@ -295,6 +299,7 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
 
     if (!resp.ok) {
       console.error(`[sync:congress] API error ${resp.status} at offset ${offset}`)
+      listError = `HTTP ${resp.status} listing bills at offset ${offset}`
       break
     }
 
@@ -521,8 +526,8 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
     if (refreshById.size) console.log(`[sync:congress] ${refreshed} stored CRS summaries replaced`)
   }
 
-  console.log(`[sync:congress] Done: ${totalSynced} bills synced, ${totalCalls} API calls`)
-  return { synced: totalSynced, calls: totalCalls }
+  console.log(`[sync:congress] Done: ${totalSynced} bills synced, ${totalCalls} API calls${listError ? ` (incomplete: ${listError})` : ''}`)
+  return { synced: totalSynced, calls: totalCalls, ...(listError ? { error: listError } : {}) }
 }
 
 // ─── Open States sync ──────────────────────────────────────────────────────
@@ -553,6 +558,7 @@ async function syncOpenStates(supabase, apiKey, options = {}) {
   const statesToSync = states || Object.keys(STATE_NAMES)
   let totalSynced = 0
   let totalCalls = 0
+  const failedStates = []
 
   console.log(`[sync:openstates] Starting state sync for ${statesToSync.length} states since ${sinceDate}`)
 
@@ -586,6 +592,7 @@ async function syncOpenStates(supabase, apiKey, options = {}) {
         if (!resp.ok) {
           const errText = await resp.text()
           console.error(`[sync:openstates] API error for ${stateCode}: ${resp.status} ${errText.slice(0, 200)}`)
+          failedStates.push(`${stateCode}:${resp.status}`)
           break
         }
 
@@ -674,11 +681,21 @@ async function syncOpenStates(supabase, apiKey, options = {}) {
 
     } catch (err) {
       console.error(`[sync:openstates] Error syncing ${stateCode}:`, err.message)
+      failedStates.push(`${stateCode}:${String(err.message).slice(0, 40)}`)
     }
   }
 
-  console.log(`[sync:openstates] Done: ${totalSynced} bills synced across ${statesToSync.length} states, ${totalCalls} API calls`)
-  return { synced: totalSynced, calls: totalCalls }
+  console.log(`[sync:openstates] Done: ${totalSynced} bills synced across ${statesToSync.length} states, ${totalCalls} API calls${failedStates.length ? `, ${failedStates.length} states failed` : ''}`)
+  // One flaky legislature shouldn't hold the catch-up window open (that would
+  // re-read up to 7 days of every state each night and eat the Open States
+  // quota Phase 4 needs). Failure in most states — bad key, quota, outage —
+  // is reported as a phase error, which keeps the window open.
+  const result = { synced: totalSynced, calls: totalCalls }
+  if (failedStates.length) result.failedStates = failedStates
+  if (statesToSync.length && failedStates.length * 2 > statesToSync.length) {
+    result.error = `failed for ${failedStates.length}/${statesToSync.length} states`
+  }
+  return result
 }
 
 // ─── LegiScan bulk catalog sync ─────────────────────────────────────────────
@@ -1086,18 +1103,31 @@ async function runDailySync(supabase, config) {
   // congress: server.js passes currentFederalCongress(). Without it,
   // syncCongressGov falls back to its hard-coded default, which goes stale
   // when the 120th Congress convenes on 2027-01-03.
-  const { congressApiKey, openStatesApiKey, legiscanApiKey, states, congress } = config
+  //
+  // since: YYYY-MM-DD lower bound for the Congress.gov and Open States
+  // "updated since" windows. server.js passes the start date of the last
+  // run whose metadata phases succeeded, so a day the process was down (or
+  // killed mid-run by a deploy) is caught up on the next run instead of
+  // being skipped for good. Omitted → yesterday, the historical default.
+  //
+  // skipStateTexts: leave out Phase 4. server.js runs it as its own
+  // `state_texts` job, because it takes 10+ hours and every deploy used to
+  // kill the whole sync before the ranker at the end ever ran.
+  const { congressApiKey, openStatesApiKey, legiscanApiKey, states, congress, since, skipStateTexts = false } = config
   const startTime = Date.now()
   const results = {}
 
   console.log('[sync] ═══════════════════════════════════════════════')
-  console.log('[sync] Daily bill sync starting at', new Date().toISOString())
+  console.log('[sync] Daily bill sync starting at', new Date().toISOString(), since ? `(since ${since})` : '')
   console.log('[sync] ═══════════════════════════════════════════════')
 
   // Phase 1: Federal metadata + text (Congress.gov — unlimited)
   if (congressApiKey) {
     try {
-      results.congress = await syncCongressGov(supabase, congressApiKey, congress ? { congress } : {})
+      results.congress = await syncCongressGov(supabase, congressApiKey, {
+        ...(congress ? { congress } : {}),
+        ...(since ? { since } : {}),
+      })
     } catch (err) {
       console.error('[sync] Congress.gov sync failed:', err.message)
       results.congress = { error: err.message }
@@ -1107,7 +1137,7 @@ async function runDailySync(supabase, config) {
   // Phase 2: State metadata (Open States)
   if (openStatesApiKey) {
     try {
-      results.openstates = await syncOpenStates(supabase, openStatesApiKey, { states })
+      results.openstates = await syncOpenStates(supabase, openStatesApiKey, { states, ...(since ? { since } : {}) })
     } catch (err) {
       console.error('[sync] Open States sync failed:', err.message)
       results.openstates = { error: err.message }
@@ -1146,21 +1176,8 @@ async function runDailySync(supabase, config) {
     }
   }
 
-  // Phase 4 needs Open States for the version links it scrapes from.
-  if (openStatesApiKey) {
-    // Phase 4: State text via Open States → legislature PDF/HTML.
-    // Runs after Phase 3.5 so any bill whose change_hash just flipped (and
-    // therefore had full_text nulled) gets re-scraped on this same run.
-    // We ask for 3000 attempts but the backfill breaks early the moment
-    // Open States returns 429 (see OpenStatesRateLimitError handling) — so
-    // on light-Phase-2 days we capture the extra headroom, and on heavy
-    // days we stop cleanly without scoring false strikes against bills.
-    try {
-      results.stateTexts = await backfillStateTexts(supabase, openStatesApiKey, { limit: 3000 })
-    } catch (err) {
-      console.error('[sync] State text backfill failed:', err.message)
-      results.stateTexts = { error: err.message }
-    }
+  if (!skipStateTexts) {
+    results.stateTexts = await runStateTextSync(supabase, { openStatesApiKey })
   }
 
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(1)
@@ -1169,6 +1186,29 @@ async function runDailySync(supabase, config) {
   console.log('[sync] ═══════════════════════════════════════════════')
 
   return results
+}
+
+// Phase 4: State text via Open States → legislature PDF/HTML.
+// Runs after Phase 3.5 so any bill whose change_hash just flipped (and
+// therefore had full_text nulled) gets re-scraped. We ask for 3000 attempts
+// but the backfill breaks early the moment Open States returns 429 (see
+// OpenStatesRateLimitError handling) — so on light-Phase-2 days we capture
+// the extra headroom, and on heavy days we stop cleanly without scoring
+// false strikes against bills.
+//
+// This is the slow part of the nightly pipeline (10–50 hours of PDF/HTML
+// scraping). It is safe to kill and re-run: each pass picks up whichever
+// state bills still have no full_text, so an interrupted run loses only the
+// bill it was on.
+async function runStateTextSync(supabase, { openStatesApiKey, limit = 3000 } = {}) {
+  // Needs Open States for the version links it scrapes from.
+  if (!openStatesApiKey) return { skipped: 'no_openstates_key' }
+  try {
+    return await backfillStateTexts(supabase, openStatesApiKey, { limit })
+  } catch (err) {
+    console.error('[sync] State text backfill failed:', err.message)
+    return { error: err.message }
+  }
 }
 
 // ─── Initial backfill ──────────────────────────────────────────────────────
@@ -2795,6 +2835,7 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)) }
 
 export {
   runDailySync,
+  runStateTextSync,
   runBackfill,
   syncCongressGov,
   syncOpenStates,
