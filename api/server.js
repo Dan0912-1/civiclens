@@ -22,7 +22,7 @@ import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHo
 import { runRanker } from './billRanker.js'
 import { legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, LEGISCAN_MIN_INTERVAL_MS } from './legiscanClient.js'
 import { pickBillContent, extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale, textIsWholeSubstitute } from './billExcerpt.js'
-import { deriveStage, stageBadge, alignOutcomeDates, isEnactedAction, stageToWriteBack, introducedDateFallback } from './billStatus.js'
+import { deriveStage, stageBadge, alignOutcomeDates, isEnactedAction, isDefinitiveEnd, stageToWriteBack, introducedDateFallback } from './billStatus.js'
 import { createCrsResolver } from './crsFreshness.js'
 import { findOverreach, overreachCorrection, overreachLabel, repairOverreach } from './personalizeGuards.js'
 import { loadPDFParse } from './pdfLoader.js'
@@ -2923,7 +2923,7 @@ function billStatusBucket(bill) {
   // "Chapter No. 2026-43" / "Approved by Governor" (Florida) count too: the
   // same check as the stage itself (api/billStatus.js isEnactedAction).
   if (isEnactedAction(rawAction) || /became\s+[a-z]+\s+law/.test(action)) return 'enacted'
-  if (/vetoed|failed|withdrawn|tabled/.test(action)) return 'dead'
+  if (/vetoed|failed|withdrawn|tabled/.test(action) || isDefinitiveEnd(rawAction)) return 'dead'
   // "Presented to the President/Governor", "enrolled", or explicit "passed both chambers"
   // signals both-chambers complete but executive hasn't acted yet.
   if (/enrolled|presented\s+to\s+(the\s+)?(president|governor)|to\s+(president|governor)|passed\s+both/.test(action)) return 'passed_both'

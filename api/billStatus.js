@@ -53,6 +53,25 @@ export function isEnactedAction(text) {
   return ENACTED_ANYWHERE.test(t) || CHAPTER_ACTION.test(t)
 }
 
+// A latest action that ends the bill for good. Anchored at the start of the
+// action (after an optional "(H)"/"(S)" chamber prefix) so it only matches
+// the bill's own fate:
+//   - "Laid on Table, companion bill(s) passed, see CS/HB 1159 (Ch. 2026-20)":
+//     Florida's record for a bill whose companion became law. 89 of 250 FL
+//     2026 sitemap bills (2026-11-30) read "Passed one chamber" off the
+//     \bpassed\b rule. "tabled" never matched "Laid on Table". Congress's
+//     "Motion to reconsider laid on the table Agreed to..." follows a passage
+//     and starts with "Motion", so it stays out.
+//   - "Died in Criminal Justice Subcommittee", "Died in Messages", "Died on
+//     Calendar": 57 of those 250 stayed "In committee", since deriveStage only
+//     let a text "failed" win over an empty or introduced stage.
+// Unlike a loose "failed" ("Motion to recommit failed"), these win over a
+// stored or LegiScan stage short of an outcome (see deriveStage).
+const DEFINITIVE_END = /^\s*(?:\([a-z]\)\s*)?(?:laid\s+on\s+(?:the\s+)?table\b|died\b)/i
+export function isDefinitiveEnd(text) {
+  return DEFINITIVE_END.test(String(text || ''))
+}
+
 // A state bill's introduced date when nothing better is known (no LegiScan
 // history). The latest action's date only stands in for it when that action
 // could be the introduction: FL SB 1134 showed "Introduced 2026-04-23", the
@@ -60,7 +79,7 @@ export function isEnactedAction(text) {
 export function introducedDateFallback(latestAction, latestActionDate) {
   if (!latestActionDate) return ''
   const action = String(latestAction || '')
-  if (isEnactedAction(action) || /\b(?:vetoed|presented\s+to|enrolled|passed|adopted|died|withdrawn|effective)\b/i.test(action)) return ''
+  if (isEnactedAction(action) || /\b(?:vetoed|presented\s+to|enrolled|passed|adopted|died|withdrawn|effective)\b/i.test(action) || isDefinitiveEnd(action)) return ''
   return latestActionDate
 }
 
@@ -77,6 +96,9 @@ export function normalizeStatus(rawStatus, latestAction, originChamber = null) {
   // an effective-date action only exists for a bill that became law.
   if (/^\s*(\([a-z]\)\s*)?effective\b/i.test(latestAction || '')) return 'enacted'
   if (/\bvetoed\b/.test(combined)) return 'vetoed'
+  // Before \bpassed\b: "Laid on Table, companion bill(s) passed" is this
+  // bill dying, not passing.
+  if (isDefinitiveEnd(latestAction)) return 'failed'
   if (/\b(failed|defeated|withdrawn|tabled|died)\b/.test(combined)) return 'failed'
   if (/passed\s+both|enrolled|presented\s+to\s+(the\s+)?(president|governor)/.test(combined)) return 'passed_both'
   const origin = originOf(originChamber)
@@ -169,14 +191,19 @@ export function stageFromProgress(progress) {
  *
  * Takes the furthest stage any source supports, since a latest action alone
  * often can't show progress ("Held at the desk"). Outcomes (signed, vetoed)
- * win outright. A text "failed" counts only when nothing else is known: it
- * matches loosely ("Motion to recommit failed").
+ * win outright, and so does a latest action that ends the bill ("Died in
+ * Messages", "Laid on Table, companion bill(s) passed": isDefinitiveEnd).
+ * Any other text "failed" counts only when nothing else is known: it matches
+ * loosely ("Motion to recommit failed").
  */
 export function deriveStage({ storedStage, progress, statusDesc, lastAction, originChamber } = {}) {
   const fromProgress = stageFromProgress(progress)
   if (fromProgress && TERMINAL.has(fromProgress)) return fromProgress
   const fromText = (statusDesc || lastAction) ? normalizeStatus(statusDesc || '', lastAction || '', originChamber) : null
   if (fromText === 'enacted' || fromText === 'vetoed') return fromText
+  // The latest action is the newest fact about the bill: nothing it did
+  // before (a stored passed_one, LegiScan's "Engrossed") outranks it dying.
+  if (fromText === 'failed' && isDefinitiveEnd(lastAction)) return 'failed'
   const stored = storedStage && (storedStage in STAGE_RANK || TERMINAL.has(storedStage)) ? storedStage : null
   if (stored && TERMINAL.has(stored)) return stored
   let best = null
