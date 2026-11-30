@@ -23,7 +23,7 @@
 
 import { SITE_URL } from './seoConfig.js'
 import { deriveStage } from './billStatus.js'
-import { stageDisplayLabel, amendedStage, amendedStageSentence } from '../src/lib/billStage.js'
+import { stageDisplayLabel, stageDisplayNote } from '../src/lib/billStage.js'
 import { resolveSummary } from './crsFreshness.js'
 import { classifyActionDate, describeLatestAction } from '../src/lib/actionDate.js'
 import {
@@ -42,10 +42,14 @@ const BILL_TYPE_LABELS = {
 const STAGE_LABELS = {
   introduced: 'Introduced',
   in_committee: 'In committee',
+  floor_vote: 'Floor vote scheduled',
   passed_one: 'Passed one chamber',
   passed_both: 'Passed both chambers',
   enacted: 'Signed into law',
   vetoed: 'Vetoed',
+  // No Status line at all for these until 2026-11-30: a dead bill showed
+  // only its latest action.
+  failed: 'Failed',
 }
 
 // The Status line: STAGE_LABELS, except a bill whose chambers passed
@@ -54,8 +58,7 @@ const STAGE_LABELS = {
 function statusLines(stage, row) {
   const versions = { textVersion: row?.text_version, latestAction: row?.latest_action }
   const label = stageDisplayLabel(stage, versions, STAGE_LABELS) || ''
-  const note = stage === 'passed_both' ? amendedStageSentence(amendedStage(versions.textVersion, versions.latestAction)) : null
-  return { label, note }
+  return { label, note: stageDisplayNote(stage, versions) }
 }
 
 function htmlEscape(s) {

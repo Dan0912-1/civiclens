@@ -196,6 +196,16 @@ await check('prerender FL SB 1134: "Chapter No. 2026-43" is Signed into law', ()
   assert.match(companion, /<p>Status: Signed into law<\/p>/)
 })
 
+await check('prerender FL: died and companion-law bills say so', () => {
+  const base = { jurisdiction: 'FL', session: '2026', bill_type: 'sb', title: 'A Florida bill', origin_chamber: 'Senate' }
+  const died = renderStateBillHtml({ state: 'fl', session: '2026', type: 'hb', number: '1249', row: { ...base, bill_type: 'hb', bill_number: 1249, status_stage: 'in_committee', latest_action: 'Died in Criminal Justice Subcommittee', latest_action_date: '2026-03-13' } })
+  assert.match(died, /<p>Status: Failed<\/p>/)
+  const tabled = renderStateBillHtml({ state: 'fl', session: '2026', type: 'sb', number: '990', row: { ...base, bill_number: 990, status_stage: 'passed_one', latest_action: 'Laid on Table, companion bill(s) passed, see CS/CS/HB 883 (Ch. 2026-72)', latest_action_date: '2026-03-04' } })
+  assert.match(tabled, /<p>Status: Companion bill became law<\/p>/)
+  assert.match(tabled, /<p>This bill stopped here because a matching companion bill, CS\/CS\/HB 883, passed instead and became law \(Chapter 2026-72\)\.<\/p>/)
+  assert.doesNotMatch(tabled, /Passed one chamber/)
+})
+
 await check('Ask prompt line: unchanged wording, now from the shared helper', () => {
   assert.equal(
     amendedStageLine('Engrossed Amendment Senate', 'Message on Senate action sent to the House.'),

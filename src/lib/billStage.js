@@ -71,7 +71,7 @@ export function stageLabels(stage, originChamber, versions = null) {
     labels[3] = n === 'passed_both' && amendedStageFor(n, versions) ? 'Passed both, versions differ' : 'Passed both'
   }
   if (n === 'vetoed') labels[4] = 'Vetoed'
-  else if (n === 'failed') labels[4] = 'Failed'
+  else if (n === 'failed') labels[4] = companionFor(n, versions) ? 'Companion became law' : 'Failed'
   return labels
 }
 
@@ -94,6 +94,7 @@ export function outcomeLabels(stage, versions = null) {
   }
   if (n === 'passed_both') return { passes: 'If it becomes law', fails: "If it's vetoed or stalls" }
   if (n === 'enacted') return { passes: 'Now that it’s law', fails: 'What it replaced' }
+  if (n === 'failed' && companionFor(n, versions)) return { passes: 'If it had passed', fails: 'What happened instead' }
   if (n === 'vetoed' || n === 'failed') return { passes: 'If it had passed', fails: 'What stays in place' }
   return { passes: 'If it passes', fails: 'If it fails' }
 }
@@ -175,11 +176,63 @@ export function amendedStageSentence(amended) {
  * The status label people read for a stage. Same words as the API's
  * stageBadge for the common stages; a passed_both bill whose chambers passed
  * different versions gets the qualifier instead of a bare "Passed both
- * chambers". `labels` overrides the per-stage wording a surface already uses.
+ * chambers", and a failed bill whose companion became law says so instead
+ * of "Failed". `labels` overrides the per-stage wording a surface already
+ * uses.
  */
 export function stageDisplayLabel(stage, versions = null, labels = null) {
   const n = normalizeStage(stage)
   const amended = amendedStageFor(n, versions)
   if (amended) return amendedStageBadge(amended)
+  const companion = companionFor(n, versions)
+  if (companion) return companionBadge(companion)
   return (labels && n && labels[n]) || null
+}
+
+// ─── Stopped because a companion bill became law ─────────────────────────────
+//
+// Florida's "Laid on Table, companion bill(s) passed, see CS/HB 1159 (Ch.
+// 2026-20)" (89 of 250 Florida 2026 bills): this bill stopped because a
+// matching bill passed instead and became law. A bare "Failed" tells a
+// student nothing changed, which is wrong. Shared by the API's stageBadge,
+// the prerender and the SPA. Only meaningful on a failed bill: the API rules
+// (api/billStatus.js isDeadAction) decide that.
+
+/**
+ * { bill, chapter } named in a "companion bill(s) passed" action, with nulls
+ * when the action doesn't name them, or null when it isn't one. A bill that
+ * itself became law ("Chapter No. 2026-18; Companion bill(s) passed, ...")
+ * is not one of these: its stage is enacted, so callers never ask.
+ */
+export function companionLaw(latestAction) {
+  const t = String(latestAction || '')
+  if (!/companion\s+bills?(?:\(s\))?\s+passed/i.test(t)) return null
+  const m = /see\s+([^()]+?)\s*\((ch\.?\s*[\d-]+)\)/i.exec(t)
+  return m
+    ? { bill: m[1].trim(), chapter: m[2].replace(/^ch\.?\s*/i, 'Chapter ') }
+    : { bill: null, chapter: null }
+}
+
+function companionFor(stage, versions) {
+  if (normalizeStage(stage) !== 'failed' || !versions) return null
+  return companionLaw(versions.latestAction ?? versions.latest_action)
+}
+
+/**
+ * The longer sentence that goes with stageDisplayLabel's qualifier (who
+ * still has to agree, or which companion became law), else null.
+ */
+export function stageDisplayNote(stage, versions = null) {
+  const n = normalizeStage(stage)
+  return amendedStageSentence(amendedStageFor(n, versions)) || companionSentence(companionFor(n, versions))
+}
+
+export function companionBadge(companion) {
+  return companion ? 'Companion bill became law' : null
+}
+
+export function companionSentence(companion) {
+  if (!companion) return null
+  if (!companion.bill) return 'This bill stopped here because a matching companion bill passed instead and became law.'
+  return `This bill stopped here because a matching companion bill, ${companion.bill}, passed instead and became law${companion.chapter ? ` (${companion.chapter})` : ''}.`
 }

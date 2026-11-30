@@ -13,7 +13,7 @@ import { classifyActionDate, describeLatestAction, formatActionDate } from '../s
 import { computeScore } from '../api/billRanker.js'
 import { normalizeStatus, laterStage } from '../api/billSync.js'
 import { deriveStage, stageBadge, alignOutcomeDates, stageToWriteBack, introducedDateFallback } from '../api/billStatus.js'
-import { stageLabels, outcomeLabels, billWithDetailStage, stageDisplayLabel } from '../src/lib/billStage.js'
+import { stageLabels, outcomeLabels, billWithDetailStage, stageDisplayLabel, companionLaw } from '../src/lib/billStage.js'
 import { isCurrentLink } from '../src/lib/navLinks.js'
 import { deriveFederalProgress } from '../api/federalProgress.js'
 
@@ -198,7 +198,108 @@ check('deriveStage + stageBadge: FL SB 1134 stored "introduced" reads "Signed in
   assert.equal(deriveStage({ storedStage: 'passed_one', lastAction: 'Chapter No. 2026-18; Companion bill(s) passed, see CS/CS/HB 1159 (Ch. 2026-20)', originChamber: 'sb' }), 'enacted')
   assert.equal(deriveStage({ storedStage: 'passed_both', lastAction: 'Approved by Governor', originChamber: 'hb' }), 'enacted')
 })
+// 48-state sample of public bill pages, 2026-11-30: laws that read
+// "Introduced", and dead bills that read "In committee" / "Passed one
+// chamber". Every string below is a real latest action from that sample.
+check('normalizeStatus: other states\' signing formats are enacted', () => {
+  for (const text of [
+    'Governor Signed', // CO, UT
+    'House message: Governor approved bill on June 18, 2026', // VT
+    "Becomes Act No. 947 without the Governor's signature.", // LA
+    "06/24/2026 Effective without Governor's signature", // RI
+    'Enact w/o Sign by Governor', // DE
+    'SIGNED CHAP.323', // NY
+    'Acts of Assembly Chapter text (CHAP0662)', // VA
+    'Assigned Chapter Number 83', // WY
+    "assigned PA 45'26 with immediate effect", // MI
+    "ASSIGNED PA 0023'26 WITH IMMEDIATE EFFECT", // MI
+    'PERMANENTLY FILED 9/22 LEGIS RESOLVE 36', // AK
+    'Senate/ to Lieutenant Governor', // UT
+    'Act No. 66 of 2026', // PA
+    'Act No. 140', // SC
+    'Public Law 157', // IN
+    'Law L26-0033, Effective from Aug 23, 2025 Published in DC Register Vol 72', // DC
+    'Law Number L26-0017 Effective from Jul 16, 2025, Expires on Feb 26, 2026', // DC
+    'Filed with Secretary Of State 04/29', // ND
+    'Signed', // NM
+  ]) assert.equal(normalizeStatus('', text), 'enacted', text)
+  // Not laws.
+  for (const [text, stage] of [
+    ['Filed', 'introduced'], // TX: filed = introduced
+    ['Laid on the table', 'introduced'], // PA: routine
+    ['Removed from table', 'introduced'], // PA
+    ['Continued from last session', 'introduced'], // VA
+    ['House/ to Governor', 'passed_both'], // UT
+    ['President/Speaker signed', 'passed_both'], // NE
+    ['Transmit to Governor', 'passed_both'], // AZ
+    ['Enrolled, signed, filed with Secretary of State', 'passed_both'], // OK joint resolution
+    ['Enrolled Bill Signed', 'passed_both'], // MS: the officers
+    ['Representative Lawson added as coauthor', 'introduced'], // IN: "law" inside a name
+    ['Referred to Law & Justice', 'in_committee'], // PA
+  ]) assert.equal(normalizeStatus('', text), stage, text)
+})
+check('deriveStage: a definite ending wins over the stage a bill reached first', () => {
+  for (const text of [
+    'Died in Health Policy', // FL
+    'Died in Committee', // KS
+    'Died In Conference', // MS
+    'Died in Senate at Sine Die adjournment.', // AR
+    'Sine Die adjournment', // AR
+    'House Committee on Judiciary Postpone Indefinitely', // CO
+    'Currently Indefinitely Postponed', // AL
+    'Postponed Indefinitely', // DC
+    'Left in Committee General Laws', // VA
+    'House/ filed', // UT
+    'From committee: Filed with the Chief Clerk pursuant to Joint Rule 56.', // CA
+    'Second reading, failed to pass, yeas 41 nays 49', // ND
+    'Failed to pass pursuant to Senate Joint Resolution 1', // WI
+    'S Failed Introduction 19-12-0-0-0', // WY
+    'FAILED', // AZ
+    'Withdrawn by Sponsor', // MD
+    "05/11/2026 Withdrawn at sponsor's request", // RI
+    'Laid on Table, companion bill(s) passed, see CS/HB 1159 (Ch. 2026-20)', // FL
+    'Laid on Table; Companion bill(s) passed, see CS/SB 824 (Ch. 2026-122)', // FL
+  ]) {
+    for (const storedStage of ['introduced', 'in_committee', 'passed_one', 'passed_both']) {
+      assert.equal(deriveStage({ storedStage, lastAction: text, originChamber: 'House' }), 'failed', `${storedStage}: ${text}`)
+    }
+  }
+  // Loose failures still don't override a later stage.
+  assert.equal(deriveStage({ storedStage: 'passed_one', lastAction: 'Motion to recommit failed', originChamber: 'hr' }), 'passed_one')
+  assert.equal(deriveStage({ storedStage: 'passed_one', lastAction: 'Amendment 3 failed to pass', originChamber: 'hb' }), 'passed_one')
+  assert.equal(deriveStage({ storedStage: 'in_committee', lastAction: 'Withdrawn from Appropriations; Now in Rules', originChamber: 'sb' }), 'in_committee')
+  assert.equal(deriveStage({ storedStage: 'passed_one', lastAction: 'Laid on the table', originChamber: 'hb' }), 'passed_one') // PA
+  // An outcome still wins.
+  assert.equal(deriveStage({ storedStage: 'enacted', lastAction: 'Died in Messages' }), 'enacted')
+  // Connecticut's calendar step was stored as failed by the old "tabled" rule.
+  assert.equal(normalizeStatus('', 'Favorable Report, Tabled for the Calendar, Senate'), 'floor_vote')
+  assert.equal(deriveStage({ storedStage: 'failed', lastAction: 'Favorable Report, Tabled for the Calendar, Senate', originChamber: 'sb' }), 'floor_vote')
+  // A stored failure without that evidence stands.
+  assert.equal(deriveStage({ storedStage: 'failed', lastAction: 'Referred to Judiciary', originChamber: 'sb' }), 'failed')
+})
+check('companion bills: "Companion bill became law", not a bare "Failed"', () => {
+  const action = 'Laid on Table, companion bill(s) passed, see CS/CS/HB 1159 (Ch. 2026-20)'
+  assert.deepEqual(companionLaw(action), { bill: 'CS/CS/HB 1159', chapter: 'Chapter 2026-20' })
+  const badge = stageBadge('failed', 'Senate', { latestAction: action })
+  assert.equal(badge.label, 'Companion bill became law')
+  assert.equal(badge.note, 'This bill stopped here because a matching companion bill, CS/CS/HB 1159, passed instead and became law (Chapter 2026-20).')
+  assert.equal(stageDisplayLabel('failed', { latest_action: action }, { failed: 'Failed' }), 'Companion bill became law')
+  assert.equal(stageLabels('failed', 'sb', { latestAction: action })[4], 'Companion became law')
+  assert.deepEqual(outcomeLabels('failed', { latestAction: action }), { passes: 'If it had passed', fails: 'What happened instead' })
+  // Two companions: the first is named.
+  assert.equal(companionLaw('Laid on Table, companion bill(s) passed, see CS/HB 559 (Ch. 2026-78), CS/SB 1004 (Ch. 2026-76)').bill, 'CS/HB 559')
+  // A plain failure is unchanged.
+  assert.deepEqual(stageBadge('failed', 'Senate', { latestAction: 'Died in Committee' }), { label: 'Failed', kind: 'committee' })
+  assert.deepEqual(outcomeLabels('failed', { latestAction: 'Died in Committee' }), { passes: 'If it had passed', fails: 'What stays in place' })
+  assert.equal(stageLabels('failed', 'sb', null)[4], 'Failed')
+  // The bill that itself became law is enacted, not this.
+  assert.equal(normalizeStatus('', 'Chapter No. 2026-18; Companion bill(s) passed, see CS/CS/HB 1159 (Ch. 2026-20)'), 'enacted')
+})
 check('stageToWriteBack: only proven outcomes are written back', () => {
+  assert.equal(stageToWriteBack('in_committee', 'failed', 'Died in Health Policy'), 'failed')
+  assert.equal(stageToWriteBack('passed_one', 'failed', 'Laid on Table, companion bill(s) passed, see HB 1031 (Ch. 2026-113)'), 'failed')
+  assert.equal(stageToWriteBack('introduced', 'failed', 'Motion to recommit failed'), null)
+  assert.equal(stageToWriteBack('failed', 'failed', 'Died in Committee'), null)
   assert.equal(stageToWriteBack('introduced', 'enacted'), 'enacted')
   assert.equal(stageToWriteBack('passed_one', 'enacted'), 'enacted')
   assert.equal(stageToWriteBack('passed_both', 'vetoed'), 'vetoed')

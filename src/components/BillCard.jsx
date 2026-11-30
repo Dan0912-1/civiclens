@@ -80,9 +80,9 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
   const isLoading = !analysis
   // Feed rows carry bills.text_version, so a bill passed in different
   // versions reads "Passed both, versions differ" (src/lib/billStage.js).
-  const versions = bill.textVersion
-    ? { textVersion: bill.textVersion, latestAction: bill.latestAction?.text ?? bill.latestAction }
-    : null
+  // Also used for a failed bill whose companion became law, which needs only
+  // the latest action.
+  const versions = { textVersion: bill.textVersion || null, latestAction: bill.latestAction?.text ?? bill.latestAction }
   const contactLabel = bill.isStateBill
     ? 'Contact state legislators'
     : String(bill.type || '').toLowerCase().startsWith('s')

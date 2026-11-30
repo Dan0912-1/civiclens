@@ -53,10 +53,14 @@ const OG_TYPE_LABELS = {
 const OG_STAGE_LABELS = {
   introduced: 'Introduced',
   in_committee: 'In committee',
+  floor_vote: 'Floor vote scheduled',
   passed_one: 'Passed one chamber',
   passed_both: 'Passed both chambers',
   enacted: 'Signed into law',
   vetoed: 'Vetoed',
+  // No Status line at all for these until 2026-11-30: a dead bill showed
+  // only its latest action.
+  failed: 'Failed',
 }
 
 function escapeXml(s) {

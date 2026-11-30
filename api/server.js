@@ -22,7 +22,7 @@ import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHo
 import { runRanker } from './billRanker.js'
 import { legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, LEGISCAN_MIN_INTERVAL_MS } from './legiscanClient.js'
 import { pickBillContent, extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale, textIsWholeSubstitute } from './billExcerpt.js'
-import { deriveStage, stageBadge, alignOutcomeDates, isEnactedAction, stageToWriteBack, introducedDateFallback } from './billStatus.js'
+import { deriveStage, stageBadge, alignOutcomeDates, isEnactedAction, isDeadAction, stageToWriteBack, introducedDateFallback } from './billStatus.js'
 import { createCrsResolver } from './crsFreshness.js'
 import { findOverreach, overreachCorrection, overreachLabel, repairOverreach } from './personalizeGuards.js'
 import { loadPDFParse } from './pdfLoader.js'
@@ -81,6 +81,7 @@ import { parseBillNumberQuery, exactBillMatches, attachStateSessions } from './b
 import { validateFundingClaims } from './personalizationValidation.js'
 import { representativesFor } from './representatives.js'
 import { classifyActionDate, todayIso } from '../src/lib/actionDate.js'
+import { companionLaw, companionSentence } from '../src/lib/billStage.js'
 import { stripMarginLineNumbers } from '../src/lib/billText.js'
 import {
   googleConfigured,
@@ -1933,7 +1934,7 @@ function rowStage(row) {
 // awaited; `match` is { column: value } for the row. No synced_at bump: the
 // text refresh and the sitemap's lastmod read that column.
 function writeBackStage(row, computed, match) {
-  const next = stageToWriteBack(row?.status_stage, computed)
+  const next = stageToWriteBack(row?.status_stage, computed, row?.latest_action)
   if (!next || !supabase || !match) return
   const [column, value] = Object.entries(match)[0] || []
   if (!column || value == null) return
@@ -2440,6 +2441,9 @@ app.get('/api/state-bill/:state/:type/:number', billDetailLimiter, async (req, r
       }
     }
 
+    // "Companion bill became law" (Florida) needs its sentence somewhere.
+    bill.stageNote = stageBadge(bill.statusStage, bill.originChamber || type, { textVersion: bill.textVersion, latestAction: bill.latestAction.text }).note || null
+
     const result = { bill }
     setCache(cacheKey, result)
     res.json(result)
@@ -2923,7 +2927,9 @@ function billStatusBucket(bill) {
   // "Chapter No. 2026-43" / "Approved by Governor" (Florida) count too: the
   // same check as the stage itself (api/billStatus.js isEnactedAction).
   if (isEnactedAction(rawAction) || /became\s+[a-z]+\s+law/.test(action)) return 'enacted'
-  if (/vetoed|failed|withdrawn|tabled/.test(action)) return 'dead'
+  // Same endings as the stage itself (api/billStatus.js isDeadAction), and
+  // not Connecticut's "Tabled for the Calendar".
+  if (isDeadAction(rawAction) || (/vetoed|failed|withdrawn|tabled/.test(action) && !/tabled\s+for\s+the\s+calendar/.test(action))) return 'dead'
   // "Presented to the President/Governor", "enrolled", or explicit "passed both chambers"
   // signals both-chambers complete but executive hasn't acted yet.
   if (/enrolled|presented\s+to\s+(the\s+)?(president|governor)|to\s+(president|governor)|passed\s+both/.test(action)) return 'passed_both'
@@ -3117,7 +3123,13 @@ function outcomePromptLine(bill) {
   const bucket = outcomeBucket(bill)
   const amended = bucket === 'passed_both' ? amendedStageLine(bill.textVersion, bill.latestAction) : null
   const line = `- Stage for the outcome fields: ${OUTCOME_PROMPTS[bucket] || OUTCOME_PROMPTS.pending}`
-  return amended ? `${line}\n- Where it stands: ${amended} Don't say it is waiting on the President.` : line
+  if (amended) return `${line}\n- Where it stands: ${amended} Don't say it is waiting on the President.`
+  // Florida: tabled because a companion bill became law. "What stays in
+  // place" would be wrong; the page labels if_it_fails "What happened
+  // instead" (src/lib/billStage.js outcomeLabels).
+  const companion = bucket === 'dead' ? companionSentence(companionLaw(bill.latestAction)) : null
+  if (companion) return `${line}\n- Where it stands: ${companion} In "if_it_fails", say that its companion bill became law instead; don't say nothing changed.`
+  return line
 }
 
 // A future action date is an effective date or a scheduled event. Label it so

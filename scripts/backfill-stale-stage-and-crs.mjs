@@ -11,12 +11,14 @@
 // feed ranker, bookmarks' "status changed" banner) are right without waiting
 // for a visit.
 //
-//   --stages  bills.status_stage → 'enacted' / 'vetoed' where the latest
-//             action proves it (api/billStatus.js deriveStage +
-//             stageToWriteBack): Florida's "Chapter No. 2026-43" and
-//             "Approved by Governor" rows were stored as introduced or
-//             passed_one. Only ever writes an outcome; never moves a bill
-//             back.
+//   --stages  bills.status_stage → 'enacted' / 'vetoed' / 'failed' where the
+//             latest action proves it (api/billStatus.js deriveStage +
+//             stageToWriteBack): Florida's "Chapter No. 2026-43" rows were
+//             stored as introduced or passed_one, its "Died in ..." rows as
+//             in_committee, and many states' signing formats ("Governor
+//             Signed", "Act No. 66 of 2026") as introduced. Only ever writes
+//             an outcome, and "failed" only for a definite ending
+//             (isDeadAction), never a loose "failed".
 //   --crs     bills.crs_summary for federal bills whose stored CRS describes
 //             text a whole substitute replaced (crsSummaryIsStale; HR 2347):
 //             replaced with Congress.gov's newest summary when that one
@@ -61,7 +63,7 @@ if (doStages) {
     for (const b of data) {
       scanned++
       const computed = deriveStage({ storedStage: b.status_stage, lastAction: b.latest_action, originChamber: b.origin_chamber || b.bill_type })
-      const next = stageToWriteBack(b.status_stage, computed)
+      const next = stageToWriteBack(b.status_stage, computed, b.latest_action)
       if (next) snapshot.stages.push({ id: b.id, bill: `${b.jurisdiction} ${b.session} ${b.bill_type}${b.bill_number}`, before: b.status_stage, after: next, latest_action: b.latest_action })
     }
   }
