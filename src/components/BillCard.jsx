@@ -78,6 +78,11 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
   const billId = makeBillId(bill)
   const tagColor = TAG_COLORS[analysis?.topic_tag] || 'gray'
   const isLoading = !analysis
+  // Feed rows carry bills.text_version, so a bill passed in different
+  // versions reads "Passed both, versions differ" (src/lib/billStage.js).
+  const versions = bill.textVersion
+    ? { textVersion: bill.textVersion, latestAction: bill.latestAction?.text ?? bill.latestAction }
+    : null
   const contactLabel = bill.isStateBill
     ? 'Contact state legislators'
     : String(bill.type || '').toLowerCase().startsWith('s')
@@ -161,7 +166,7 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
           with their own label so we never mislabel a vetoed bill "Signed". */}
       {stageToDot(bill.statusStage) > 0 && (() => {
         const n = stageToDot(bill.statusStage)
-        const labels = stageLabels(bill.statusStage, bill.originChamber || bill.type)
+        const labels = stageLabels(bill.statusStage, bill.originChamber || bill.type, versions)
         return (
           <div className={styles.miniProgress} title={labels[n - 1]}>
             {[1,2,3,4,5].map(s => (
@@ -246,11 +251,11 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
           {expanded && (
             <div className={styles.detail}>
               <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}>✅ {outcomeLabels(bill.statusStage).passes}</div>
+                <div className={styles.scenarioLabel}>✅ {outcomeLabels(bill.statusStage, versions).passes}</div>
                 <p>{analysis.if_it_passes}</p>
               </div>
               <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}>⏸ {outcomeLabels(bill.statusStage).fails}</div>
+                <div className={styles.scenarioLabel}>⏸ {outcomeLabels(bill.statusStage, versions).fails}</div>
                 <p>{analysis.if_it_fails}</p>
               </div>
 

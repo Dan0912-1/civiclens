@@ -23,6 +23,8 @@
 
 import { SITE_URL } from './seoConfig.js'
 import { deriveStage } from './billStatus.js'
+import { stageDisplayLabel, amendedStage, amendedStageSentence } from '../src/lib/billStage.js'
+import { resolveSummary } from './crsFreshness.js'
 import { classifyActionDate, describeLatestAction } from '../src/lib/actionDate.js'
 import {
   resolveStateBillRow, slugifySession, stateName, stateBillTypeLabel, sessionPhrase,
@@ -44,6 +46,16 @@ const STAGE_LABELS = {
   passed_both: 'Passed both chambers',
   enacted: 'Signed into law',
   vetoed: 'Vetoed',
+}
+
+// The Status line: STAGE_LABELS, except a bill whose chambers passed
+// different versions ("Senate amendment pending in the House", HR 2347),
+// which also gets the long sentence.
+function statusLines(stage, row) {
+  const versions = { textVersion: row?.text_version, latestAction: row?.latest_action }
+  const label = stageDisplayLabel(stage, versions, STAGE_LABELS) || ''
+  const note = stage === 'passed_both' ? amendedStageSentence(amendedStage(versions.textVersion, versions.latestAction)) : null
+  return { label, note }
 }
 
 function htmlEscape(s) {
@@ -93,7 +105,7 @@ function congressOrdinal(congress) {
 }
 
 // Build the bot-facing HTML for one bill. `bill` may be null (unknown bill).
-function renderBillHtml({ congress, type, number, bill }) {
+export function renderBillHtml({ congress, type, number, bill }) {
   const lcType = String(type).toLowerCase()
   const canonical = `${SITE_URL}/bill/${congress}/${lcType}/${number}`
   const label = billLabel(type, number)
@@ -105,9 +117,13 @@ function renderBillHtml({ congress, type, number, bill }) {
     : `${label}${ordinal ? ` (${ordinal})` : ''}`
   const pageTitle = `${titleText} | CapitolKey`
 
-  const summary = (bill?.crs_summary || bill?.description || '').trim()
+  // `summary` is set by lookupFederalBill: never a CRS summary of replaced
+  // text (api/crsFreshness.js). Rows built without it fall back to the check.
+  const summary = String(bill?.summary ?? resolveSummary({ crsSummary: bill?.crs_summary, description: bill?.description, text: bill?.full_text, billType: type }).summary).trim()
   // Same stage as the app shows (api/billStatus.js), not the raw stored one.
-  const stageLabel = bill ? (STAGE_LABELS[deriveStage({ storedStage: bill.status_stage, lastAction: bill.latest_action, originChamber: type })] || '') : ''
+  const { label: stageLabel, note: stageNote } = bill
+    ? statusLines(deriveStage({ storedStage: bill.status_stage, lastAction: bill.latest_action, originChamber: bill.origin_chamber || type }), bill)
+    : { label: '', note: null }
   const metaDesc = summary
     ? clamp(summary, 155)
     : `${label}${ordinal ? `, ${ordinal},` : ''} explained in plain language: what it does, where it stands, and how it could affect you. Nonpartisan and free to read.`
@@ -145,6 +161,7 @@ function renderBillHtml({ congress, type, number, bill }) {
   body.push(`<h1>${htmlEscape(rawTitle ? `${label}: ${rawTitle}` : label)}</h1>`)
   if (ordinal) body.push(`<p><strong>${htmlEscape(ordinal)}</strong></p>`)
   if (stageLabel) body.push(`<p>Status: ${htmlEscape(stageLabel)}</p>`)
+  if (stageNote) body.push(`<p>${htmlEscape(stageNote)}</p>`)
   if (summary) body.push(`<h2>What it does</h2>\n<p>${htmlEscape(clamp(summary, 1200))}</p>`)
   if (bill?.latest_action) body.push(latestActionHtml(bill.latest_action, bill.latest_action_date))
   body.push(`<p><a href="${canonical}">See how ${htmlEscape(label)} affects you on CapitolKey</a></p>`)
@@ -179,25 +196,38 @@ ${body.join('\n')}
 `
 }
 
-async function lookupFederalBill(supabase, congress, type, number) {
+// `resolveSummary` (injected from server.js, api/crsFreshness.js) checks the
+// stored CRS against the current text and refreshes it from Congress.gov when
+// it describes replaced text. Without it, a stale CRS is still left out.
+async function lookupFederalBill(supabase, congress, type, number, resolveFederalSummary = null) {
   if (!supabase) return null
-  const congressBillId = `${congress}-${String(type).toLowerCase()}-${number}`
+  const lcType = String(type).toLowerCase()
+  const congressBillId = `${congress}-${lcType}-${number}`
   const { data, error } = await supabase
     .from('bills')
-    .select('title, description, crs_summary, status_stage, latest_action, latest_action_date')
+    .select('bill_type, title, description, crs_summary, status_stage, latest_action, latest_action_date, origin_chamber, text_version')
     .eq('congress_bill_id', congressBillId)
     .maybeSingle()
   if (error) {
     console.error('[render] bill lookup error:', error.message)
     return null
   }
-  return data || null
+  if (!data) return null
+  if (resolveFederalSummary) {
+    try {
+      const { summary } = await resolveFederalSummary(data, { congress, type: lcType, number })
+      return { ...data, summary }
+    } catch (err) {
+      console.error('[render] summary check error:', err.message)
+    }
+  }
+  return data
 }
 
 // Build the bot-facing HTML for one state bill. `row` may be null (unknown bill).
 // Mirrors renderBillHtml but keys off jurisdiction/session and names the state in
 // the title + description (e.g. "California Assembly Bill 1234, 2025-2026 session").
-function renderStateBillHtml({ state, session, type, number, row }) {
+export function renderStateBillHtml({ state, session, type, number, row }) {
   const code = String(row?.jurisdiction || state || '').toUpperCase()
   const lcState = code.toLowerCase()
   const lcType = String(row?.bill_type || type || '').toLowerCase()
@@ -216,7 +246,9 @@ function renderStateBillHtml({ state, session, type, number, row }) {
   const pageTitle = `${titleText} | CapitolKey`
 
   const summary = (row?.crs_summary || row?.description || '').trim()
-  const stageLabel = row ? (STAGE_LABELS[deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.origin_chamber || type })] || '') : ''
+  const { label: stageLabel, note: stageNote } = row
+    ? statusLines(deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.origin_chamber || type }), row)
+    : { label: '', note: null }
   const metaDesc = summary
     ? clamp(summary, 155)
     : `${longLabel}${sessionTxt ? `, ${sessionTxt},` : ''} explained in plain language: what it does, where it stands, and how it could affect you. Nonpartisan and free to read.`
@@ -255,6 +287,7 @@ function renderStateBillHtml({ state, session, type, number, row }) {
   const subline = [stName, sessionTxt].filter(Boolean).join(' · ')
   if (subline) body.push(`<p><strong>${htmlEscape(subline)}</strong></p>`)
   if (stageLabel) body.push(`<p>Status: ${htmlEscape(stageLabel)}</p>`)
+  if (stageNote) body.push(`<p>${htmlEscape(stageNote)}</p>`)
   if (summary) body.push(`<h2>What it does</h2>\n<p>${htmlEscape(clamp(summary, 1200))}</p>`)
   if (row?.latest_action) body.push(latestActionHtml(row.latest_action, row.latest_action_date))
   body.push(`<p><a href="${canonical}">See how ${htmlEscape(shortLabel)} affects you on CapitolKey</a></p>`)
@@ -291,7 +324,7 @@ ${body.join('\n')}
 
 // Registers GET /render/bill/:congress/:type/:number. Dependencies injected so
 // this stays decoupled from server.js internals.
-export function registerBillRenderRoutes(app, { supabase, getCache, setCache }) {
+export function registerBillRenderRoutes(app, { supabase, getCache, setCache, resolveFederalSummary = null }) {
   if (!app) return
 
   app.get('/render/bill/:congress/:type/:number', async (req, res) => {
@@ -307,7 +340,7 @@ export function registerBillRenderRoutes(app, { supabase, getCache, setCache }) 
     try {
       let html = getCache(cacheKey)
       if (!html) {
-        const bill = await lookupFederalBill(supabase, congress, type, number)
+        const bill = await lookupFederalBill(supabase, congress, type, number, resolveFederalSummary)
         html = renderBillHtml({ congress, type, number, bill })
         setCache(cacheKey, html, RENDER_TTL)
       }

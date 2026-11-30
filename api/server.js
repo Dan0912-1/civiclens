@@ -22,7 +22,8 @@ import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHo
 import { runRanker } from './billRanker.js'
 import { legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, LEGISCAN_MIN_INTERVAL_MS } from './legiscanClient.js'
 import { pickBillContent, extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale, textIsWholeSubstitute } from './billExcerpt.js'
-import { deriveStage, stageBadge, alignOutcomeDates } from './billStatus.js'
+import { deriveStage, stageBadge, alignOutcomeDates, isEnactedAction, stageToWriteBack, introducedDateFallback } from './billStatus.js'
+import { createCrsResolver } from './crsFreshness.js'
 import { findOverreach, overreachCorrection, overreachLabel, repairOverreach } from './personalizeGuards.js'
 import { loadPDFParse } from './pdfLoader.js'
 import {
@@ -1236,6 +1237,7 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
         session: row.session || null, // needed to build the clean /states/ URL
         isStateBill: isState,
         statusStage: rowStage(row),
+        textVersion: row.text_version || null, // "Passed both, versions differ" on the dots
         _isDiscovery: isDiscovery,
         // Normalized app topics, carried so scoring doesn't go looking for
         // them in a volatile per-bill detail cache that only gets populated
@@ -1283,7 +1285,7 @@ registerSitemapRoutes(app, { supabase, getCache, setCache })
 // Serves bots (only) a server-rendered /render/bill/* page with per-bill meta,
 // JSON-LD, and the official summary. A Vercel rewrite routes bot user-agents
 // for /bill/* here; humans stay on the static SPA untouched.
-registerBillRenderRoutes(app, { supabase, getCache, setCache })
+registerBillRenderRoutes(app, { supabase, getCache, setCache, resolveFederalSummary: (row, ids) => resolveFederalSummary(row, ids) })
 
 // ─── SEO: programmatic topic landing pages ──────────────────────────────────
 // Exposes /api/topics(/:slug) for the SPA to cold-load topic hubs, plus a
@@ -1585,6 +1587,7 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
                 session: row.session || null, // needed to build the clean /states/ URL
                 isStateBill: isState,
                 statusStage: rowStage(row),
+                textVersion: row.text_version || null, // "Passed both, versions differ" on the dots
                 _localText: row.full_text || null,
                 _localCrsSummary: row.crs_summary || null,
                 _localTextWordCount: row.text_word_count || 0,
@@ -1925,6 +1928,38 @@ function rowStage(row) {
   })
 }
 
+// Repairs a stored stage a read proved wrong (see stageToWriteBack): the OG
+// card and the ranker read bills.status_stage raw. Best-effort and never
+// awaited; `match` is { column: value } for the row. No synced_at bump: the
+// text refresh and the sitemap's lastmod read that column.
+function writeBackStage(row, computed, match) {
+  const next = stageToWriteBack(row?.status_stage, computed)
+  if (!next || !supabase || !match) return
+  const [column, value] = Object.entries(match)[0] || []
+  if (!column || value == null) return
+  console.log(`[stage] ${column}=${value}: stored ${row?.status_stage || 'none'} → ${next} (latest action: ${String(row?.latest_action || '').slice(0, 80)})`)
+  Promise.resolve()
+    .then(() => supabase.from('bills').update({ status_stage: next }).eq(column, value))
+    .then(r => { if (r?.error) console.error('[stage] write-back failed:', r.error.message) })
+    .catch(err => console.error('[stage] write-back failed:', err?.message))
+}
+
+// Summary for a stored federal row: drops a CRS summary that describes text
+// the current version replaced, and refreshes it from Congress.gov when CRS
+// has caught up (api/crsFreshness.js). After a write-back, cached copies of
+// the page, the prerender and the bill text go too.
+const resolveFederalSummary = createCrsResolver({
+  supabase,
+  apiKey: CONGRESS_API_KEY,
+  getCache,
+  setCache,
+  onRefreshed: (congressBillId) => {
+    const [c, t, n] = congressBillId.split('-')
+    for (const key of [`bill-${c}-${t}-${n}`, `render-bill-${c}-${t}-${n}`, `bt-${c}-${t}-${n}`]) cache.delete(key)
+  },
+})
+
+
 // Transform LegiScan history + progress arrays for frontend consumption
 function transformBillTimeline(b, stageContext = {}) {
   const history = (b.history || []).map((h, i) => ({
@@ -2178,6 +2213,16 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
           if (meta.introducedDate) result.bill.introducedDate = meta.introducedDate
         }
         if (!result.bill.progress?.length && meta?.progress?.length) result.bill.progress = meta.progress
+        // The stored text version, so the page can tell "passed both
+        // chambers" from "passed in different versions" (HR 2347).
+        if (supabase) {
+          try {
+            const { data: tv } = await supabase.from('bills').select('text_version')
+              .eq('congress_bill_id', `${currentFederalCongress()}-${String(type).toLowerCase()}-${number}`).maybeSingle()
+            result.bill.textVersion = tv?.text_version || null
+          } catch { /* the badge falls back to "Passed both chambers" */ }
+        }
+        result.bill.stageNote = stageBadge(result.bill.statusStage, type, { textVersion: result.bill.textVersion, latestAction: result.bill.latestAction.text }).note || null
       }
 
       setCache(billCacheKey, result)
@@ -2208,7 +2253,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       const congressBillId = `${congress}-${String(type).toLowerCase()}-${number}`
       const { data: row, error } = await supabase
         .from('bills')
-        .select('congress_bill_id, bill_type, bill_number, title, description, crs_summary, origin_chamber, latest_action, latest_action_date, url, status_stage, legiscan_bill_id')
+        .select('congress_bill_id, bill_type, bill_number, title, description, crs_summary, origin_chamber, latest_action, latest_action_date, url, status_stage, legiscan_bill_id, text_version')
         .eq('congress_bill_id', congressBillId)
         .maybeSingle()
       if (error) {
@@ -2217,13 +2262,18 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       }
       if (!row) return res.status(404).json({ error: 'Bill not found' })
 
+      // Never the CRS summary of text a substitute replaced (HR 2347 still
+      // described the old tax bill); a fresh one from Congress.gov when CRS
+      // has caught up, else no blurb.
+      const { summary } = await resolveFederalSummary(row, { congress, type: String(type).toLowerCase(), number })
+
       // Floor payload built straight from our DB row — always renders content.
       const bill = {
         congress: parseInt(congress, 10) || currentFederalCongress(),
         type,
         number: parseInt(number, 10),
         title: row.title || '',
-        description: row.crs_summary || row.description || '',
+        description: summary,
         originChamber: row.origin_chamber || originChamberFromType(type),
         latestAction: { text: row.latest_action || '', actionDate: row.latest_action_date || '' },
         url: row.url || '',
@@ -2238,7 +2288,13 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
         history: [],
         progress: [],
         statusStage: rowStage(row),
+        // bills.text_version, e.g. "Engrossed Amendment Senate": with the
+        // latest action it says whether the chambers passed different
+        // versions (src/lib/billStage.js amendedStage).
+        textVersion: row.text_version || null,
+        stageNote: null,
       }
+      writeBackStage(row, bill.statusStage, { congress_bill_id: congressBillId })
 
       // Best-effort enrichment with the full LegiScan detail (cached). Never let
       // a LegiScan hiccup turn into an empty page — the floor payload renders.
@@ -2248,7 +2304,10 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
           const b = data.bill || {}
           Object.assign(bill, {
             title: b.title || bill.title,
-            description: b.description || bill.description,
+            // Our summary first: LegiScan's description of a federal bill is
+            // its title, and the stored CRS was already checked against the
+            // current text above.
+            description: bill.description || b.description || '',
             latestAction: {
               text: b.status_desc || b.last_action || bill.latestAction.text,
               actionDate: b.status_date || b.last_action_date || bill.latestAction.actionDate,
@@ -2282,6 +2341,8 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       }
       // Last resort so the field is never blank: the earliest date we know of.
       if (!bill.introducedDate) bill.introducedDate = row.latest_action_date || ''
+      // "Senate amendment pending in the House" needs the long form somewhere.
+      bill.stageNote = stageBadge(bill.statusStage, bill.originChamber || type, { textVersion: bill.textVersion, latestAction: bill.latestAction.text }).note || null
 
       const result = { bill }
       setCache(cacheKey, result)
@@ -2334,7 +2395,7 @@ app.get('/api/state-bill/:state/:type/:number', billDetailLimiter, async (req, r
       sponsors: [],
       cosponsors: { count: 0 },
       policyArea: { name: '' },
-      introducedDate: row.latest_action_date || '',
+      introducedDate: introducedDateFallback(row.latest_action, row.latest_action_date),
       committees: { count: 0 },
       state: row.jurisdiction,
       session: row.session,
@@ -2343,7 +2404,9 @@ app.get('/api/state-bill/:state/:type/:number', billDetailLimiter, async (req, r
       history: [],
       progress: [],
       statusStage: rowStage(row),
+      textVersion: row.text_version || null,
     }
+    writeBackStage(row, bill.statusStage, row.id ? { id: row.id } : null)
 
     // Best-effort enrichment with the full LegiScan detail (cached). Never let a
     // LegiScan hiccup turn into an empty page — the floor payload already renders.
@@ -2758,8 +2821,73 @@ function stripProfileForFeed(profile) {
 // reader's habits, health or services the profile doesn't give ("As a
 // Connecticut resident who drinks bottled water", HB 5518) are written as
 // conditionals. Guards for both (personalizeGuards.js).
+//
+// v17: the key also carries the bill's text version (textVersionTags below).
+// HR 2347's text became a Senate substitute on a different subject while its
+// stage bucket stayed passed_both, so a v16 entry written about the old tax
+// bill kept being served. The bump retires every v16 entry now instead of
+// after the 30-day TTL.
 function promptVersion(_profile) {
-  return 'v16'
+  return 'v17'
+}
+
+// A short tag for the stored text a summary was written against: a hash of
+// bills.text_version + title, read server-side (the client's copy of either
+// is not trusted with a cache key). A new version ("Engrossed Amendment
+// Senate") or a retitle misses the cache; '0' when the bill isn't stored.
+// Memoized for an hour per bill, so a cache hit costs at most one batched
+// read per hour.
+const TEXT_TAG_TTL = 1000 * 60 * 60
+function textTagLookupKey(bill) {
+  if (bill?.legiscan_bill_id && Number.isFinite(Number(bill.legiscan_bill_id))) return { column: 'legiscan_bill_id', value: Number(bill.legiscan_bill_id) }
+  const congress = parseInt(bill?.congress, 10)
+  const type = String(bill?.type || '').toLowerCase()
+  const number = parseInt(bill?.number, 10)
+  if (!bill?.isStateBill && congress > 0 && /^[a-z]+$/.test(type) && number > 0) return { column: 'congress_bill_id', value: `${congress}-${type}-${number}` }
+  return null
+}
+function textTag(row) {
+  if (!row) return '0'
+  return crypto.createHash('md5').update(`${row.text_version || ''}|${row.title || ''}`).digest('hex').slice(0, 8)
+}
+async function textVersionTags(bills) {
+  const tags = new Map()
+  const missing = { legiscan_bill_id: new Map(), congress_bill_id: new Map() }
+  for (const bill of bills) {
+    const identity = billIdentityKey(bill)
+    const memo = getCache(`text-tag-${identity}`)
+    if (memo) { tags.set(identity, memo); continue }
+    const look = textTagLookupKey(bill)
+    if (!look) { tags.set(identity, '0'); continue }
+    missing[look.column].set(look.value, identity)
+  }
+  if (supabase) {
+    await Promise.all(Object.entries(missing).map(async ([column, ids]) => {
+      if (!ids.size) return
+      try {
+        const { data, error } = await supabase.from('bills')
+          .select(`${column}, text_version, title`)
+          .in(column, [...ids.keys()])
+        if (error) throw error
+        for (const row of data || []) {
+          const identity = ids.get(row[column])
+          if (!identity) continue
+          const tag = textTag(row)
+          tags.set(identity, tag)
+          setCache(`text-tag-${identity}`, tag, TEXT_TAG_TTL)
+        }
+      } catch (err) {
+        console.warn('[personalize] text-version lookup failed:', err?.message)
+      }
+    }))
+  }
+  // Not stored (or the read failed): '0', not memoized, so a transient
+  // failure doesn't pin the bill to a tag for an hour.
+  for (const bill of bills) {
+    const identity = billIdentityKey(bill)
+    if (!tags.has(identity)) tags.set(identity, '0')
+  }
+  return tags
 }
 
 // Coarse status bucket — cache keys include this so when a bill advances
@@ -2792,7 +2920,9 @@ function billStatusBucket(bill) {
   // Enacted must be the executive signing it into law (or explicit "became law"
   // / "public law" phrasing) — NOT the Speaker signing an enrolled copy, which
   // is a passed_both event. Match only signatures by president/governor.
-  if (/signed\s+by\s+(the\s+)?(president|governor)|became\s+(public\s+)?law|became\s+[a-z]+\s+law|public\s+law\s+no|\benacted\b/.test(action)) return 'enacted'
+  // "Chapter No. 2026-43" / "Approved by Governor" (Florida) count too: the
+  // same check as the stage itself (api/billStatus.js isEnactedAction).
+  if (isEnactedAction(rawAction) || /became\s+[a-z]+\s+law/.test(action)) return 'enacted'
   if (/vetoed|failed|withdrawn|tabled/.test(action)) return 'dead'
   // "Presented to the President/Governor", "enrolled", or explicit "passed both chambers"
   // signals both-chambers complete but executive hasn't acted yet.
@@ -2980,8 +3110,14 @@ function outcomeBucket(bill) {
   const stage = deriveStage({ storedStage: bill.statusStage, lastAction: bill.latestAction, originChamber: bill.originChamber || bill.type })
   return billStatusBucket({ statusStage: stage })
 }
+// bill.textVersion (set from the fetched text, not the client) adds the
+// "passed in different versions" line: the next step for HR 2347 was the
+// House agreeing to the Senate substitute, not a signature.
 function outcomePromptLine(bill) {
-  return `- Stage for the outcome fields: ${OUTCOME_PROMPTS[outcomeBucket(bill)] || OUTCOME_PROMPTS.pending}`
+  const bucket = outcomeBucket(bill)
+  const amended = bucket === 'passed_both' ? amendedStageLine(bill.textVersion, bill.latestAction) : null
+  const line = `- Stage for the outcome fields: ${OUTCOME_PROMPTS[bucket] || OUTCOME_PROMPTS.pending}`
+  return amended ? `${line}\n- Where it stands: ${amended} Don't say it is waiting on the President.` : line
 }
 
 // A future action date is an effective date or a scheduled event. Label it so
@@ -3021,8 +3157,10 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
   // The version prefix retires entries a prompt change invalidated rather than
   // waiting out the 30-day TTL: v10 retired v9 entries written before
   // civic-action links were sanitized, and promptVersion now retires the adult
-  // half of v11 (see its comment).
-  const cacheKey = `${promptVersion(profile)}-detail-${identity}-${bucket}-${profileHash}`
+  // half of v11 (see its comment). v17 added the text tag: a new text
+  // version under the same stage bucket is a different bill to summarize.
+  const textTagValue = (await textVersionTags([bill])).get(identity) || '0'
+  const cacheKey = `${promptVersion(profile)}-detail-${identity}-${bucket}-t${textTagValue}-${profileHash}`
 
   const cached = (await getSupabaseCache(cacheKey)) || getCache(cacheKey)
   // Links get rebuilt from this bill's identity on the way out, so an entry
@@ -3093,6 +3231,7 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
       // available. This is the C1 fix — req.body.bill.title is no longer the
       // source of truth for the prompt or for what we cache.
       const trustedBill = buildTrustedBill(bill, billData?.meta)
+      trustedBill.textVersion = billData?.version || ''
       console.log(`[personalize] ${identity}: sources=[${sources.join(', ')}], contentLen=${billContent.length}`)
 
       const systemPrompt = PERSONALIZE_SYSTEM_PROMPT
@@ -3210,9 +3349,11 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
   // available) so attacker-supplied metadata can't poison cache entries.
   // Includes statusBucket so stale present-tense summaries age out when a
   // bill advances stages (Introduced → Passed House → Signed into Law).
+  // v17: plus the text tag (see textVersionTags).
   const feedVersion = promptVersion(profile)
+  const feedTextTags = await textVersionTags(bills)
   const cacheKeys = bills.map(b =>
-    `${feedVersion}-feed-${billIdentityKey(b)}-${billStatusBucket(b)}-${feedHash}`
+    `${feedVersion}-feed-${billIdentityKey(b)}-${billStatusBucket(b)}-t${feedTextTags.get(billIdentityKey(b)) || '0'}-${feedHash}`
   )
 
   let cachedResults = new Map()
@@ -3386,6 +3527,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
       userInterests: Array.isArray(feedProfile?.interests) ? feedProfile.interests : [],
     })
     const trustedBill = buildTrustedBill(bill, billData?.meta)
+    trustedBill.textVersion = billData?.version || ''
     const systemPrompt = PERSONALIZE_SYSTEM_PROMPT
     const contextNote = buildContextNote(blocks)
     // Use the stripped feed profile so output is consistent for every student

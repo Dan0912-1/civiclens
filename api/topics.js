@@ -24,6 +24,7 @@
 
 import { SITE_URL } from './seoConfig.js'
 import { deriveStage } from './billStatus.js'
+import { stageDisplayLabel } from '../src/lib/billStage.js'
 
 const TOPIC_BILL_LIMIT = 24                 // bills shown per topic page
 const TOPIC_RENDER_TTL = 1000 * 60 * 60 * 6 // 6h — bill catalog changes slowly
@@ -238,7 +239,7 @@ async function fetchTopicBills(supabase, topic, limit = TOPIC_BILL_LIMIT) {
 
   const { data, error } = await supabase
     .from('bills')
-    .select('congress_bill_id, bill_type, bill_number, title, description, crs_summary, status_stage, latest_action, latest_action_date, topics, feed_priority_score')
+    .select('congress_bill_id, bill_type, bill_number, title, description, crs_summary, status_stage, latest_action, latest_action_date, topics, feed_priority_score, text_version')
     .eq('jurisdiction', 'US')
     .eq('feed_eligible', true)
     .not('congress_bill_id', 'is', null)
@@ -304,7 +305,9 @@ function buildTopicBillView(row, explainer) {
     summary: summarySrc ? clampText(summarySrc, 240) : '',
     // Same stage as the app shows everywhere else (api/billStatus.js).
     statusStage: stage,
-    statusLabel: TOPIC_STAGE_LABELS[stage] || '',
+    // "Senate amendment pending in the House" for a bill passed in different
+    // versions (src/lib/billStage.js), else the usual stage label.
+    statusLabel: (stage && stageDisplayLabel(stage, { textVersion: row.text_version, latestAction: row.latest_action }, TOPIC_STAGE_LABELS)) || '',
     latestActionDate: row.latest_action_date ? String(row.latest_action_date).slice(0, 10) : '',
     topics: Array.isArray(row.topics) ? row.topics : [],
     hasExplainer: !!explainer,

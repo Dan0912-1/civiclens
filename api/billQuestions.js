@@ -19,6 +19,7 @@
 //      replaced with NEUTRAL_FALLBACK rather than shown.
 
 import { SECTION_SPLIT_REGEX } from './billExcerpt.js'
+import { amendedStage, amendedStageSentence } from '../src/lib/billStage.js'
 
 export const QUESTION_MIN_CHARS = 3
 // Matches the answer_flags.question check constraint
@@ -1628,20 +1629,12 @@ export function buildQuestionUserPrompt({
 
 // ─── Bills passed in two different versions ──────────────────────────────────
 //
-// "Passed both chambers" covers two situations a reader needs told apart: the
-// same text waiting on the President, and two versions still being settled.
-// The stored text version says which: "Engrossed Amendment Senate" is the
-// Senate's own amended version, so unless a later action shows the bill was
-// cleared or sent on, the other chamber still has to agree to it. HR 2347:
-// asked "what happens next?", the model said "the President" when the House
-// still had to take up the Senate's substitute.
+// HR 2347: asked "what happens next?", the model said "the President" when
+// the House still had to take up the Senate's substitute. The check and the
+// wording live in src/lib/billStage.js (amendedStage), shared with the status
+// badge, the prerender and the SPA so every surface says the same thing.
 export function amendedStageLine(textVersion, latestAction) {
-  const m = /engrossed\s+amendment\s+(senate|house)/i.exec(String(textVersion || ''))
-  if (!m) return null
-  if (/presented\s+to|enrolled|signed\s+by|became\s+(?:public\s+)?law|cleared\s+for\s+(?:the\s+)?(?:white\s+house|president)|vetoed/i.test(String(latestAction || ''))) return null
-  const amender = m[1].toLowerCase() === 'senate' ? 'Senate' : 'House'
-  const other = amender === 'Senate' ? 'House' : 'Senate'
-  return `Passed both chambers, but in different versions: the ${amender} passed its own amended version. Next, the ${other} must agree to that version, or the two chambers must settle their differences, before it can go to the President.`
+  return amendedStageSentence(amendedStage(textVersion, latestAction))
 }
 
 // ─── Flagged answers ─────────────────────────────────────────────────────────
