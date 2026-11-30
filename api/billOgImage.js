@@ -18,6 +18,8 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { SITE_URL } from './seoConfig.js'
+import { deriveStage } from './billStatus.js'
+import { stageDisplayLabel } from '../src/lib/billStage.js'
 
 const FONT_DIR = join(dirname(fileURLToPath(import.meta.url)), 'assets', 'fonts')
 const DOMAIN = SITE_URL.replace(/^https?:\/\//, '') // "capitolkey.org" for the footer wordmark
@@ -133,7 +135,12 @@ function buildCardSvg({ congress, type, number, bill, validShape }) {
   const eyebrow = validShape
     ? `${formatBillLabel(type, number)}  ·  ${formatCongress(congress)}`.toUpperCase()
     : ''
-  const stageLabel = OG_STAGE_LABELS[bill?.status_stage] || ''
+  // The stage the bill page shows (api/billStatus.js), not the raw stored
+  // column: FL-style "Chapter No." rows were stored "introduced", and a bill
+  // whose chambers passed different versions reads "Senate amendment pending
+  // in the House" rather than "Passed both chambers" (HR 2347).
+  const stage = bill ? deriveStage({ storedStage: bill.status_stage, lastAction: bill.latest_action, originChamber: bill.origin_chamber || type }) : null
+  const stageLabel = (stage && stageDisplayLabel(stage, { textVersion: bill.text_version, latestAction: bill.latest_action }, OG_STAGE_LABELS)) || ''
 
   const titleTop = 296
   const titleSvg = lines
@@ -196,7 +203,7 @@ async function lookupBillForCard(supabase, congress, type, number) {
   const congressBillId = `${congress}-${String(type).toLowerCase()}-${number}`
   const { data, error } = await supabase
     .from('bills')
-    .select('title, status_stage')
+    .select('title, status_stage, latest_action, origin_chamber, text_version')
     .eq('congress_bill_id', congressBillId)
     .maybeSingle()
   if (error) {

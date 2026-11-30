@@ -60,13 +60,15 @@ function chamberOf(originChamber) {
 // the next step: once a chamber has passed the bill it reads "Passed House"
 // (or Senate). Feed cards said FLOOR VOTE for bills already in the second
 // chamber's committee ("Received in the Senate and referred to...").
-export function stageLabels(stage, originChamber) {
+// `versions` ({ textVersion, latestAction }, optional) marks a bill that
+// passed both chambers in different versions (see amendedStage below).
+export function stageLabels(stage, originChamber, versions = null) {
   const n = normalizeStage(stage)
   const labels = DEFAULT_LABELS.slice()
   if (n && PAST_ONE_CHAMBER.has(n)) {
     const chamber = chamberOf(originChamber)
     labels[2] = chamber ? `Passed ${chamber}` : 'Passed 1 chamber'
-    labels[3] = 'Passed both'
+    labels[3] = n === 'passed_both' && amendedStageFor(n, versions) ? 'Passed both, versions differ' : 'Passed both'
   }
   if (n === 'vetoed') labels[4] = 'Vetoed'
   else if (n === 'failed') labels[4] = 'Failed'
@@ -81,8 +83,15 @@ export function stagesEqual(a, b) {
 // that has passed both chambers isn't waiting to "pass" (QA, HR 2347), and a
 // law can't "fail". The personalization prompt writes the fields to match
 // (api/server.js OUTCOME_PROMPTS).
-export function outcomeLabels(stage) {
+//
+// When the chambers passed different versions, the next step is the two
+// chambers agreeing on one text, not the President: "If it becomes law" read
+// as if HR 2347 were waiting on a signature.
+export function outcomeLabels(stage, versions = null) {
   const n = normalizeStage(stage)
+  if (n === 'passed_both' && amendedStageFor(n, versions)) {
+    return { passes: 'If both chambers agree and it becomes law', fails: "If the chambers don't agree" }
+  }
   if (n === 'passed_both') return { passes: 'If it becomes law', fails: "If it's vetoed or stalls" }
   if (n === 'enacted') return { passes: 'Now that it’s law', fails: 'What it replaced' }
   if (n === 'vetoed' || n === 'failed') return { passes: 'If it had passed', fails: 'What stays in place' }
@@ -103,4 +112,74 @@ export function billWithDetailStage(bill, detail) {
   const stage = normalizeStage(detail?.statusStage) ? detail.statusStage : null
   if (!stage || bill.statusStage === stage) return bill
   return { ...bill, statusStage: stage }
+}
+
+// ─── Passed both chambers, in different versions ─────────────────────────────
+//
+// "Passed both chambers" covers two situations a reader needs told apart: the
+// same text waiting on the President, and two versions still being settled.
+// The stored text version (bills.text_version) says which: "Engrossed
+// Amendment Senate" is the Senate's own amended version, so unless a later
+// action shows the bill was cleared or sent on, the other chamber still has
+// to agree to it. HR 2347 (119th): the Senate passed a substitute on
+// 2026-11-19 and every surface said "Passed both chambers" while the House
+// had yet to take it up.
+//
+// Shared by the API (api/billStatus.js stageBadge, the prerender, the OG card,
+// the Ask prompt via api/billQuestions.js amendedStageLine) and the SPA (dots,
+// outcome labels, bookmarks), so they make the same call from the same fields.
+
+// The chambers settled it, or it moved past them: no longer two versions.
+// "agree to the Senate amendment with an amendment" is another round, so it
+// doesn't count.
+const VERSIONS_SETTLED_RE = new RegExp([
+  /presented\s+to|enrolled|signed\s+by|became\s+(?:public\s+)?law|cleared\s+for\s+(?:the\s+)?(?:white\s+house|president)|vetoed/.source,
+  // "On motion that the House agree to the Senate amendment Agreed to by voice vote."
+  /\bagree\s+to\s+the\s+(?:senate|house)\s+amendments?\b(?!\s+with\s+an?\s+amendment)[^.;]*\bagreed\s+to\b/.source,
+  // "Senate concurred in the House amendment."
+  /\bconcurred\s+in\s+(?:the\s+)?(?:senate|house)\s+amendments?\b(?!\s+with\s+an?\s+amendment)/.source,
+].join('|'), 'i')
+
+/**
+ * { amender, other } when the bill passed both chambers in different versions
+ * and the other chamber still has to agree, else null.
+ *   amendedStage('Engrossed Amendment Senate', 'Message on Senate action sent to the House.')
+ *     → { amender: 'Senate', other: 'House' }
+ */
+export function amendedStage(textVersion, latestAction) {
+  const m = /engrossed\s+amendment\s+(senate|house)/i.exec(String(textVersion || ''))
+  if (!m) return null
+  if (VERSIONS_SETTLED_RE.test(String(latestAction || ''))) return null
+  const amender = m[1].toLowerCase() === 'senate' ? 'Senate' : 'House'
+  return { amender, other: amender === 'Senate' ? 'House' : 'Senate' }
+}
+
+// Only a passed_both bill can be "passed in different versions".
+function amendedStageFor(stage, versions) {
+  if (normalizeStage(stage) !== 'passed_both' || !versions) return null
+  return amendedStage(versions.textVersion ?? versions.text_version, versions.latestAction ?? versions.latest_action)
+}
+
+// Short form for badges: "Senate amendment pending in the House".
+export function amendedStageBadge(amended) {
+  return amended ? `${amended.amender} amendment pending in the ${amended.other}` : null
+}
+
+// Long form for a subtitle, the prerender and the Ask prompt.
+export function amendedStageSentence(amended) {
+  if (!amended) return null
+  return `Passed both chambers, but in different versions: the ${amended.amender} passed its own amended version. Next, the ${amended.other} must agree to that version, or the two chambers must settle their differences, before it can go to the President.`
+}
+
+/**
+ * The status label people read for a stage. Same words as the API's
+ * stageBadge for the common stages; a passed_both bill whose chambers passed
+ * different versions gets the qualifier instead of a bare "Passed both
+ * chambers". `labels` overrides the per-stage wording a surface already uses.
+ */
+export function stageDisplayLabel(stage, versions = null, labels = null) {
+  const n = normalizeStage(stage)
+  const amended = amendedStageFor(n, versions)
+  if (amended) return amendedStageBadge(amended)
+  return (labels && n && labels[n]) || null
 }

@@ -12,8 +12,8 @@ import assert from 'node:assert/strict'
 import { classifyActionDate, describeLatestAction, formatActionDate } from '../src/lib/actionDate.js'
 import { computeScore } from '../api/billRanker.js'
 import { normalizeStatus, laterStage } from '../api/billSync.js'
-import { deriveStage, stageBadge, alignOutcomeDates } from '../api/billStatus.js'
-import { stageLabels, outcomeLabels, billWithDetailStage } from '../src/lib/billStage.js'
+import { deriveStage, stageBadge, alignOutcomeDates, stageToWriteBack, introducedDateFallback } from '../api/billStatus.js'
+import { stageLabels, outcomeLabels, billWithDetailStage, stageDisplayLabel } from '../src/lib/billStage.js'
 import { isCurrentLink } from '../src/lib/navLinks.js'
 import { deriveFederalProgress } from '../api/federalProgress.js'
 
@@ -142,7 +142,78 @@ check('deriveStage: HR 2347 reads the same from every source', () => {
   assert.equal(deriveStage({ storedStage: 'introduced', lastAction, originChamber: 'House' }), 'passed_both')
   // LegiScan progress that only got as far as engrossed.
   assert.equal(deriveStage({ progress: [{ event: 1 }, { event: 2 }], lastAction, originChamber: 'House' }), 'passed_both')
+  // Both chambers passed it, but the Senate passed its own substitute
+  // (bills.text_version "Engrossed Amendment Senate"): the House still has to
+  // agree, so the badge must not read as a bare "Passed both chambers".
+  const amended = stageBadge('passed_both', 'hr', { textVersion: 'Engrossed Amendment Senate', latestAction: lastAction })
+  assert.equal(amended.label, 'Senate amendment pending in the House')
+  assert.notEqual(amended.label, 'Passed both chambers')
+  assert.match(amended.note, /different versions: the Senate passed its own amended version\. Next, the House must agree/)
+  assert.doesNotMatch(amended.label, /President/)
+  // No text version known: unchanged.
   assert.deepEqual(stageBadge('passed_both', 'hr'), { label: 'Passed both chambers', kind: 'passed' })
+})
+check('stageBadge: same text sent on still reads "Passed both chambers"', () => {
+  assert.deepEqual(stageBadge('passed_both', 'hr', { textVersion: 'Enrolled Bill', latestAction: 'Presented to President.' }), { label: 'Passed both chambers', kind: 'passed' })
+  assert.deepEqual(stageBadge('passed_both', 'hr', { textVersion: 'Engrossed Amendment Senate', latestAction: 'Presented to President.' }), { label: 'Passed both chambers', kind: 'passed' })
+  assert.deepEqual(stageBadge('passed_both', 'hr', { textVersion: 'Engrossed Amendment Senate', latestAction: 'On motion that the House agree to the Senate amendment Agreed to by voice vote.' }), { label: 'Passed both chambers', kind: 'passed' })
+  // Another round of amendments: still two versions.
+  assert.equal(stageBadge('passed_both', 'hr', { textVersion: 'Engrossed Amendment Senate', latestAction: 'On motion that the House agree to the Senate amendment with an amendment Agreed to by voice vote.' }).label, 'Senate amendment pending in the House')
+  assert.equal(stageBadge('passed_both', 's', { textVersion: 'Engrossed Amendment House', latestAction: 'Message on House action received in Senate and at desk: House amendment to Senate bill.' }).label, 'House amendment pending in the Senate')
+  // Only passed_both gets the qualifier.
+  assert.equal(stageBadge('enacted', 'hr', { textVersion: 'Engrossed Amendment Senate', latestAction: 'x' }).label, 'Signed into law')
+})
+
+// QA 2026-11-30: FL SB 1134 (Chapter 2026-43) read "Introduced"; Florida
+// bills whose latest action was "Chapter No. ...; Companion bill(s) passed"
+// read "Passed one chamber".
+check('normalizeStatus: Florida chapter and approval actions are enacted', () => {
+  assert.equal(normalizeStatus('', 'Chapter No. 2026-43'), 'enacted')
+  assert.equal(normalizeStatus('bill', 'Chapter No. 2026-43', 'Senate'), 'enacted')
+  assert.equal(normalizeStatus('', 'Chapter No. 2026-18; Companion bill(s) passed, see CS/CS/HB 1159 (Ch. 2026-20)'), 'enacted')
+  assert.equal(normalizeStatus('', 'Chapter # 2026-43'), 'enacted')
+  assert.equal(normalizeStatus('', 'Ch. 2026-43'), 'enacted')
+  assert.equal(normalizeStatus('', 'Ch. 2026-43, companion bill(s) passed'), 'enacted')
+  assert.equal(normalizeStatus('', 'Approved by Governor'), 'enacted')
+  assert.equal(normalizeStatus('', 'Approved by the Governor'), 'enacted')
+  // Same miss in other states' formats (public sample, 2026-11-30).
+  assert.equal(normalizeStatus('', 'Approved by Governor 05/06/2026'), 'enacted') // OK
+  assert.equal(normalizeStatus('', "Becomes law without Governor's signature 04/28/2026"), 'enacted') // OK
+  assert.equal(normalizeStatus('', 'Approved by the Governor - Chapter 223'), 'enacted') // MD
+  assert.equal(normalizeStatus('', 'Chapter 294, Acts, Regular Session, 2026'), 'enacted') // WV
+  assert.equal(normalizeStatus('', 'Enrolled Bill Signed'), 'passed_both') // MS: the officers, not the Governor
+  // Unchanged.
+  assert.equal(normalizeStatus('', 'Signed by the Governor'), 'enacted')
+  assert.equal(normalizeStatus('', 'Became Public Law No: 119-55.'), 'enacted')
+  assert.equal(normalizeStatus('', 'Chaptered by Secretary of State - Chapter 123, Statutes of 2026.'), 'enacted')
+  // The companion's chapter number isn't this bill's.
+  assert.notEqual(normalizeStatus('', 'Laid on Table, companion bill(s) passed, see CS/HB 1159 (Ch. 2026-20)'), 'enacted')
+  assert.equal(normalizeStatus('', 'Referred to Community Affairs; Appropriations; Rules'), 'in_committee')
+  assert.equal(normalizeStatus('', 'Amends chapter 163, F.S.; referred to Rules'), 'in_committee')
+})
+check('deriveStage + stageBadge: FL SB 1134 stored "introduced" reads "Signed into law"', () => {
+  const stage = deriveStage({ storedStage: 'introduced', lastAction: 'Chapter No. 2026-43', originChamber: 'Senate' })
+  assert.equal(stage, 'enacted')
+  assert.equal(stageBadge(stage, 'Senate').label, 'Signed into law')
+  assert.equal(deriveStage({ storedStage: 'passed_one', lastAction: 'Chapter No. 2026-18; Companion bill(s) passed, see CS/CS/HB 1159 (Ch. 2026-20)', originChamber: 'sb' }), 'enacted')
+  assert.equal(deriveStage({ storedStage: 'passed_both', lastAction: 'Approved by Governor', originChamber: 'hb' }), 'enacted')
+})
+check('stageToWriteBack: only proven outcomes are written back', () => {
+  assert.equal(stageToWriteBack('introduced', 'enacted'), 'enacted')
+  assert.equal(stageToWriteBack('passed_one', 'enacted'), 'enacted')
+  assert.equal(stageToWriteBack('passed_both', 'vetoed'), 'vetoed')
+  assert.equal(stageToWriteBack('enacted', 'enacted'), null)
+  assert.equal(stageToWriteBack('introduced', 'passed_both'), null)
+  assert.equal(stageToWriteBack('in_committee', 'failed'), null)
+  assert.equal(stageToWriteBack(null, 'enacted'), 'enacted')
+})
+check('introducedDateFallback: a chapter or signing date is not the introduced date', () => {
+  assert.equal(introducedDateFallback('Chapter No. 2026-43', '2026-04-23'), '')
+  assert.equal(introducedDateFallback('Approved by Governor', '2026-04-22'), '')
+  assert.equal(introducedDateFallback('Signed by Officers and presented to Governor', '2026-03-20'), '')
+  assert.equal(introducedDateFallback('Filed', '2026-01-05'), '2026-01-05')
+  assert.equal(introducedDateFallback('Referred to Rules', '2026-01-12'), '2026-01-12')
+  assert.equal(introducedDateFallback('Chapter No. 2026-43', ''), '')
 })
 check('deriveStage: never moves backward, outcomes win, loose "failed" only alone', () => {
   assert.equal(deriveStage({ storedStage: 'passed_one', lastAction: 'Referred to the Committee on Finance.', originChamber: 'hr' }), 'passed_one')
@@ -164,6 +235,20 @@ check('stageLabels: dot 3 says which chamber passed it once one has', () => {
   assert.equal(stageLabels('passed_both', 'House')[3], 'Passed both')
   assert.equal(stageLabels('in_committee', 'hr')[2], 'Floor Vote')
   assert.equal(stageLabels('vetoed', 'hr')[4], 'Vetoed')
+  // Passed in different versions (HR 2347).
+  const hr2347 = { textVersion: 'Engrossed Amendment Senate', latestAction: 'Message on Senate action sent to the House.' }
+  assert.equal(stageLabels('passed_both', 'hr', hr2347)[3], 'Passed both, versions differ')
+  assert.equal(stageLabels('passed_both', 'hr', { textVersion: 'Enrolled Bill', latestAction: 'Presented to President.' })[3], 'Passed both')
+  assert.equal(stageLabels('enacted', 'hr', hr2347)[3], 'Passed both')
+})
+check('stageDisplayLabel: the qualifier, else the surface\'s own label', () => {
+  const labels = { passed_both: 'Passed both chambers', enacted: 'Signed into law' }
+  const hr2347 = { text_version: 'Engrossed Amendment Senate', latest_action: 'Message on Senate action sent to the House.' }
+  assert.equal(stageDisplayLabel('passed_both', hr2347, labels), 'Senate amendment pending in the House')
+  assert.equal(stageDisplayLabel('passed_both', null, labels), 'Passed both chambers')
+  assert.equal(stageDisplayLabel('enacted', hr2347, labels), 'Signed into law')
+  assert.equal(stageDisplayLabel('passed_both', hr2347), 'Senate amendment pending in the House')
+  assert.equal(stageDisplayLabel('passed_both', null), null)
 })
 // QA: a Connecticut bill showed "Signed 2026-05-04" above "Signed by the
 // Governor · 2026-05-07".
@@ -172,12 +257,22 @@ check('alignOutcomeDates: the signed dot takes the signing action\'s date', () =
   const history = [{ date: '2026-02-10', action: 'Referred to Joint Committee on Public Health' }, { date: '2026-05-07', action: 'Signed by the Governor' }]
   assert.deepEqual(alignOutcomeDates(progress, history).map(p => p.date), ['2026-02-10', '2026-05-07'])
   assert.deepEqual(alignOutcomeDates(progress, []).map(p => p.date), ['2026-02-10', '2026-05-04'])
+  // Same rule as the stage: Florida's chapter action counts as the signing.
+  const fl = [{ date: '2026-01-05', action: 'Filed' }, { date: '2026-04-22', action: 'Approved by Governor' }, { date: '2026-04-23', action: 'Chapter No. 2026-43' }]
+  assert.deepEqual(alignOutcomeDates(progress, fl).map(p => p.date), ['2026-02-10', '2026-04-23'])
+  assert.deepEqual(alignOutcomeDates(progress, [{ date: '2026-03-01', action: 'Public Act 26-45' }]).map(p => p.date), ['2026-02-10', '2026-05-04'])
+  assert.deepEqual(alignOutcomeDates(progress, [{ date: '2026-03-02', action: 'Public Act No. 26-45' }]).map(p => p.date), ['2026-02-10', '2026-03-02'])
 })
 
 
 // QA: HR 2347 had passed both chambers and still read "If it passes".
 check('outcomeLabels: wording follows the stage', () => {
   assert.deepEqual(outcomeLabels('passed_both'), { passes: 'If it becomes law', fails: "If it's vetoed or stalls" })
+  // Passed in different versions: the next step is the chambers agreeing,
+  // not a signature (HR 2347).
+  const amended = outcomeLabels('passed_both', { textVersion: 'Engrossed Amendment Senate', latestAction: 'Message on Senate action sent to the House.' })
+  assert.deepEqual(amended, { passes: 'If both chambers agree and it becomes law', fails: "If the chambers don't agree" })
+  assert.deepEqual(outcomeLabels('passed_both', { textVersion: 'Enrolled Bill', latestAction: 'Presented to President.' }), { passes: 'If it becomes law', fails: "If it's vetoed or stalls" })
   assert.deepEqual(outcomeLabels('in_committee'), { passes: 'If it passes', fails: 'If it fails' })
   assert.equal(outcomeLabels('enacted').fails, 'What it replaced')
   assert.equal(outcomeLabels('vetoed').passes, 'If it had passed')

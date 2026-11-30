@@ -137,7 +137,7 @@ export async function resolveStateBillRow(supabase, { state, type, number, sessi
 
   const { data, error } = await supabase
     .from('bills')
-    .select('legiscan_bill_id, openstates_id, title, description, session, bill_type, bill_number, jurisdiction, status_stage, latest_action, latest_action_date, origin_chamber, url, crs_summary')
+    .select('id, legiscan_bill_id, openstates_id, title, description, session, bill_type, bill_number, jurisdiction, status_stage, latest_action, latest_action_date, origin_chamber, url, crs_summary, text_version')
     .eq('jurisdiction', jurisdiction)
     .eq('bill_type', billType)
     .eq('bill_number', billNumber)

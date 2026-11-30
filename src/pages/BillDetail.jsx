@@ -837,6 +837,13 @@ export default function BillDetail() {
     block.type !== 'metadata' && (showDeletedText || !block.deleted)
   ))
 
+  // What the dots and outcome labels need to tell "passed both chambers"
+  // from "passed in different versions" (src/lib/billStage.js amendedStage).
+  // The text version only comes from the detail payload.
+  const stageVersions = detail?.textVersion
+    ? { textVersion: detail.textVersion, latestAction: detail.latestAction?.text ?? detail.latestAction }
+    : null
+
   if (loading && !bill) {
     return (
       <main className={styles.page}>
@@ -1018,7 +1025,7 @@ export default function BillDetail() {
             label that reflects the terminal state. */}
         {stageToDot(detail?.statusStage) > 0 && (() => {
           const current = stageToDot(detail.statusStage)
-          const labels = stageLabels(detail.statusStage, detail.originChamber || type)
+          const labels = stageLabels(detail.statusStage, detail.originChamber || type, stageVersions)
           const eventToStage = {
             1: 1, // Introduced
             9: 2, // Referred to committee
@@ -1062,6 +1069,12 @@ export default function BillDetail() {
                   return d ? ` · ${d}` : ''
                 })()}
               </p>
+              {/* Passed in different versions (HR 2347): say who still has
+                  to agree, so "Passed both" doesn't read as "at the
+                  President". The sentence comes from the API (stageNote). */}
+              {detail.stageNote && (
+                <p className={styles.stageNote}>{detail.stageNote}</p>
+              )}
 
             {detail.history?.length > 0 && (
               <>
@@ -1129,11 +1142,11 @@ export default function BillDetail() {
 
             <div className={styles.scenarios}>
               <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}>{outcomeLabels(detail?.statusStage || bill?.statusStage).passes}</div>
+                <div className={styles.scenarioLabel}>{outcomeLabels(detail?.statusStage || bill?.statusStage, stageVersions).passes}</div>
                 <p>{analysis.if_it_passes}</p>
               </div>
               <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}>{outcomeLabels(detail?.statusStage || bill?.statusStage).fails}</div>
+                <div className={styles.scenarioLabel}>{outcomeLabels(detail?.statusStage || bill?.statusStage, stageVersions).fails}</div>
                 <p>{analysis.if_it_fails}</p>
               </div>
             </div>

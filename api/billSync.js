@@ -10,7 +10,8 @@
  * bills that changed since last sync.
  */
 
-import { extractStructuredExcerpt, computeSectionTopicScores } from './billExcerpt.js'
+import { extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale } from './billExcerpt.js'
+import { latestCongressSummary, cleanSummaryText } from './crsFreshness.js'
 import { loadPDFParse } from './pdfLoader.js'
 import { legiscanFetch } from './legiscanClient.js'
 import { normalizeStatus, laterStage } from './billStatus.js'
@@ -432,7 +433,20 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
     }
   }
 
-  // Phase 3: Fetch CRS summaries for bills missing them
+  // Phase 3: CRS summaries. Missing ones, and stored ones Congress.gov may
+  // have replaced since.
+  //
+  // This used to fill NULLs only, so a summary was written once and never
+  // revisited. HR 2347 kept the CRS of its introduced text (a tax exclusion)
+  // after the Senate passed a whole substitute and CRS published a "Passed
+  // Senate" summary of the new bill. Now a stored summary is re-checked when
+  // the bill is likely to have a newer one:
+  //   • its stored text is a chamber's amendment ("Engrossed Amendment
+  //     Senate/House"), the whole-substitute case, or
+  //   • it moved in the last 7 days (updated_at is Congress.gov's updateDate)
+  //     and its text is past the introduced version.
+  // A summary is written only when Congress.gov's newest one differs and
+  // doesn't itself describe text the bill replaced (crsSummaryIsStale).
   const { data: needSummary } = await supabase
     .from('bills')
     .select('id, congress_bill_id, bill_type, bill_number, session')
@@ -442,9 +456,35 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
     .order('updated_at', { ascending: false })
     .limit(200)
 
-  if (needSummary?.length) {
-    console.log(`[sync:congress] Fetching summaries for ${needSummary.length} bills`)
-    for (const bill of needSummary) {
+  const refreshCols = 'id, congress_bill_id, bill_type, bill_number, session, crs_summary, text_version'
+  const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString()
+  const [{ data: amended }, { data: recent }] = await Promise.all([
+    supabase.from('bills').select(refreshCols)
+      .eq('jurisdiction', 'US')
+      .not('crs_summary', 'is', null)
+      .ilike('text_version', 'engrossed amendment%')
+      .order('updated_at', { ascending: false })
+      .limit(50),
+    supabase.from('bills').select(refreshCols)
+      .eq('jurisdiction', 'US')
+      .not('crs_summary', 'is', null)
+      .not('text_version', 'is', null)
+      .not('text_version', 'ilike', 'introduced%')
+      .gte('updated_at', weekAgo)
+      .order('updated_at', { ascending: false })
+      .limit(100),
+  ])
+  const refreshById = new Map()
+  for (const b of [...(amended || []), ...(recent || [])]) refreshById.set(b.id, b)
+  const summaryJobs = [
+    ...(needSummary || []).map(b => ({ ...b, refresh: false })),
+    ...[...refreshById.values()].map(b => ({ ...b, refresh: true })),
+  ]
+
+  if (summaryJobs.length) {
+    console.log(`[sync:congress] Fetching summaries for ${needSummary?.length || 0} missing + ${refreshById.size} to re-check`)
+    let refreshed = 0
+    for (const bill of summaryJobs) {
       try {
         const sumUrl = `${BASE}/bill/${bill.session}/${bill.bill_type}/${bill.bill_number}/summaries?format=json`
         const sumResp = await fetch(sumUrl, { headers })
@@ -452,14 +492,25 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
 
         if (sumResp.ok) {
           const sumData = await sumResp.json()
-          const summaries = sumData.summaries || []
-          const latest = summaries[summaries.length - 1] // Most detailed version
-          if (latest?.text) {
-            const cleanSummary = latest.text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
-            await supabase
-              .from('bills')
-              .update({ crs_summary: cleanSummary, synced_at: new Date().toISOString() })
-              .eq('id', bill.id)
+          const latest = latestCongressSummary(sumData.summaries)
+          if (latest?.text && (!bill.refresh || latest.text !== cleanSummaryText(bill.crs_summary))) {
+            let write = true
+            if (bill.refresh) {
+              // Only the re-check pass pays for the text read, and only when
+              // there is a different summary to consider.
+              const { data: t } = await supabase.from('bills').select('full_text').eq('id', bill.id).maybeSingle()
+              write = !crsSummaryIsStale({ crsSummary: latest.text, text: t?.full_text, billType: bill.bill_type })
+            }
+            if (write) {
+              await supabase
+                .from('bills')
+                .update({ crs_summary: latest.text, synced_at: new Date().toISOString() })
+                .eq('id', bill.id)
+              if (bill.refresh) {
+                refreshed++
+                console.log(`[sync:congress] ${bill.congress_bill_id}: CRS summary replaced with the ${latest.actionDesc || 'latest'} version (${latest.actionDate || 'undated'})`)
+              }
+            }
           }
         }
         await sleep(1000)
@@ -467,6 +518,7 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
         console.error(`[sync:congress] Summary fetch error for ${bill.congress_bill_id}:`, err.message)
       }
     }
+    if (refreshById.size) console.log(`[sync:congress] ${refreshed} stored CRS summaries replaced`)
   }
 
   console.log(`[sync:congress] Done: ${totalSynced} bills synced, ${totalCalls} API calls`)

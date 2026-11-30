@@ -11,7 +11,10 @@
 // (LegiScan's progress events). They now all go through deriveStage().
 //
 // Stage vocabulary: src/lib/billStage.js. The frontend can't import from
-// api/ (.vercelignore), so labels for the dots live there.
+// api/ (.vercelignore), so labels for the dots live there, and so does the
+// "passed in different versions" check this file reuses.
+
+import { amendedStage, amendedStageBadge, amendedStageSentence } from '../src/lib/billStage.js'
 
 // `originChamber` ("House"/"Senate", or a federal bill type) lets an action by
 // the *other* chamber count: a House bill whose latest action is "Passed
@@ -27,13 +30,49 @@ function originOf(originChamber) {
   return null
 }
 
+// Actions that only exist for a bill that became law. Shared by the stage
+// (normalizeStatus) and the outcome dot's date (alignOutcomeDates), so the two
+// agree on what "signed" looks like.
+//
+// Florida records the signing as "Approved by Governor" and then "Chapter No.
+// 2026-43". Neither matched, so FL SB 1134 (Chapter 2026-43) read
+// "Introduced", and "Chapter No. 2026-18; Companion bill(s) passed, see ..."
+// fell through to the \bpassed\b rule and read "Passed one chamber".
+// The same public sample (2026-11-30) found Oklahoma's "Approved by Governor
+// 05/06/2026" and "Becomes law without Governor's signature", Maryland's
+// "Approved by the Governor - Chapter 223", and West Virginia's "Chapter 294,
+// Acts, Regular Session, 2026" all short of "enacted" too.
+const ENACTED_ANYWHERE = /signed\s+by\s+(?:the\s+)?(?:president|governor)|approved\s+by\s+(?:the\s+)?governor|bec(?:ame|omes)\s+(?:public\s+)?law|\bpublic\s+law\s+no|\benacted\b|\bchaptered\b/i
+// A chapter number counts only at the start of the action (or of a clause
+// after ";"), never inside a parenthesis: a Florida bill that died has the
+// latest action "Laid on Table, companion bill(s) passed, see CS/HB 1159
+// (Ch. 2026-20)", and that chapter is the companion's.
+const CHAPTER_ACTION = /(?:^|;)\s*(?:\([a-z]\)\s*)?(?:chapter\s*(?:no\.?|number|#)?|ch\.|chap\.)\s*\d/i
+export function isEnactedAction(text) {
+  const t = String(text || '')
+  return ENACTED_ANYWHERE.test(t) || CHAPTER_ACTION.test(t)
+}
+
+// A state bill's introduced date when nothing better is known (no LegiScan
+// history). The latest action's date only stands in for it when that action
+// could be the introduction: FL SB 1134 showed "Introduced 2026-04-23", the
+// day it became Chapter 2026-43. '' hides the field.
+export function introducedDateFallback(latestAction, latestActionDate) {
+  if (!latestActionDate) return ''
+  const action = String(latestAction || '')
+  if (isEnactedAction(action) || /\b(?:vetoed|presented\s+to|enrolled|passed|adopted|died|withdrawn|effective)\b/i.test(action)) return ''
+  return latestActionDate
+}
+
 export function normalizeStatus(rawStatus, latestAction, originChamber = null) {
   // Both status descriptor and latest-action text carry stage signal; callers
   // often pass one empty (e.g. Congress.gov sync passes '' for rawStatus), so
   // we scan the combined string instead of treating them separately.
   const combined = `${rawStatus || ''} ${latestAction || ''}`.toLowerCase()
 
-  if (/signed\s+by\s+(the\s+)?(president|governor)|became\s+(public\s+)?law|\bpublic\s+law\s+no|\benacted\b|chaptered/.test(combined)) return 'enacted'
+  // Before every other rule: "Chapter No. 2026-18; Companion bill(s) passed"
+  // must not reach \bpassed\b.
+  if (isEnactedAction(rawStatus) || isEnactedAction(latestAction)) return 'enacted'
   // "Effective Date", "Effective 10/6/26", "(H) EFFECTIVE DATE(S) OF LAW 1/1/27":
   // an effective-date action only exists for a bill that became law.
   if (/^\s*(\([a-z]\)\s*)?effective\b/i.test(latestAction || '')) return 'enacted'
@@ -87,6 +126,17 @@ export function laterStage(stored, computed) {
 }
 
 const TERMINAL = new Set(['enacted', 'vetoed', 'failed'])
+
+// The stage to write back to bills.status_stage when a read computed a
+// different one, or null. Only outcomes the action text proves (signed,
+// chaptered, vetoed): FL SB 1134 was stored "introduced" at sync time and its
+// ended session is never re-synced, so the OG card (raw status_stage) and the
+// ranker kept treating a law as introduced. Everything short of an outcome is
+// left to the sync, which already never moves a stage backward.
+export function stageToWriteBack(storedStage, computedStage) {
+  if (computedStage !== 'enacted' && computedStage !== 'vetoed') return null
+  return storedStage === computedStage ? null : computedStage
+}
 
 // LegiScan progress event ids: 1 Introduced, 2 Engrossed (passed its first
 // chamber), 3 Enrolled (passed both), 4 Passed, 5 Vetoed, 6 Failed,
@@ -146,14 +196,23 @@ function chamberName(originChamber) {
 /**
  * The short status badge for a stage, e.g. on the homepage cards. Same
  * vocabulary as the progress dots (src/lib/billStage.js).
+ *
+ * `versions` ({ textVersion, latestAction }, optional): a passed_both bill
+ * whose chambers passed different versions reads "Senate amendment pending
+ * in the House", not a bare "Passed both chambers" (HR 2347), and carries the
+ * long sentence as `note`.
  */
-export function stageBadge(stage, originChamber) {
+export function stageBadge(stage, originChamber, versions = null) {
   const chamber = chamberName(originChamber)
   switch (stage) {
     case 'enacted': return { label: 'Signed into law', kind: 'passed' }
     case 'vetoed': return { label: 'Vetoed', kind: 'committee' }
     case 'failed': return { label: 'Failed', kind: 'committee' }
-    case 'passed_both': return { label: 'Passed both chambers', kind: 'passed' }
+    case 'passed_both': {
+      const amended = versions ? amendedStage(versions.textVersion, versions.latestAction) : null
+      if (amended) return { label: amendedStageBadge(amended), kind: 'active', note: amendedStageSentence(amended) }
+      return { label: 'Passed both chambers', kind: 'passed' }
+    }
     case 'passed_one': return { label: chamber ? `Passed ${chamber}` : 'Passed one chamber', kind: 'passed' }
     case 'floor_vote': return { label: 'Floor vote scheduled', kind: 'active' }
     case 'in_committee': return { label: 'In committee', kind: 'committee' }
@@ -166,8 +225,9 @@ export function stageBadge(stage, originChamber) {
 // history action it stands for: a Connecticut bill showed "Signed 2026-05-04"
 // above a latest action of "Signed by the Governor · 2026-05-07". When the
 // history has the action itself, its date wins.
+const ENACTED_OUTCOME_EXTRA = /\b(?:public\s+(?:act|law)\s+(?:no|number)|veto\s+overridden)/i
 const OUTCOME_ACTION_RE = {
-  enacted: /\b(?:signed\s+by\s+(?:the\s+)?(?:governor|president)|approved\s+by\s+(?:the\s+)?governor|became\s+(?:public\s+)?law|public\s+(?:act|law)\s+(?:no|number)|chaptered\b|veto\s+overridden)/i,
+  enacted: { test: (t) => isEnactedAction(t) || ENACTED_OUTCOME_EXTRA.test(t) },
   vetoed: /\bvetoed\b/i,
 }
 const EVENT_OUTCOME = { 5: 'vetoed', 7: 'enacted', 8: 'enacted' }

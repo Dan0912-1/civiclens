@@ -8,6 +8,7 @@ import usePullToRefresh from '../hooks/usePullToRefresh'
 import BillCard from '../components/BillCard.jsx'
 import AuthModal from '../components/AuthModal.jsx'
 import styles from './Bookmarks.module.css'
+import { stageDisplayLabel } from '../lib/billStage'
 
 function isNativePlatform() {
   try {
@@ -20,7 +21,12 @@ function isNativePlatform() {
 
 // Turn status_stage enum values into human-readable labels for the staleness
 // banner. Matches the 5-bucket scheme in api/server.js billStatusBucket.
-function prettyStage(stage) {
+// `versions` ({ textVersion, latestAction }) turns a bare "Passed both
+// chambers" into "Senate amendment pending in the House" when the chambers
+// passed different versions (HR 2347).
+function prettyStage(stage, versions = null) {
+  const amended = stageDisplayLabel(stage, versions)
+  if (amended) return amended
   const map = {
     introduced: 'Introduced',
     in_committee: 'In Committee',
@@ -236,7 +242,7 @@ export default function Bookmarks() {
                     }}
                   >
                     ⚠️ Status changed from <strong>{prettyStage(bm.saved_status_stage)}</strong> to{' '}
-                    <strong>{prettyStage(bm.current_status_stage)}</strong> since you saved this. The
+                    <strong>{prettyStage(bm.current_status_stage, bm.current_stage_versions)}</strong> since you saved this. The
                     analysis below reflects the earlier status. Open the bill for the latest take.
                   </div>
                 )}

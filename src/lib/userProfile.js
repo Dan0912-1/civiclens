@@ -230,28 +230,31 @@ export async function getBookmarks(userId) {
     if (legiscanIds.length) {
       const { data } = await supabase
         .from('bills')
-        .select('legiscan_bill_id, status_stage')
+        .select('legiscan_bill_id, status_stage, text_version, latest_action')
         .in('legiscan_bill_id', legiscanIds)
-      for (const row of (data || [])) stageByLegiscan.set(row.legiscan_bill_id, row.status_stage)
+      for (const row of (data || [])) stageByLegiscan.set(row.legiscan_bill_id, row)
     }
     if (congressIds.length) {
       const { data } = await supabase
         .from('bills')
-        .select('congress_bill_id, status_stage')
+        .select('congress_bill_id, status_stage, text_version, latest_action')
         .in('congress_bill_id', congressIds)
-      for (const row of (data || [])) stageByCongress.set(row.congress_bill_id, row.status_stage)
+      for (const row of (data || [])) stageByCongress.set(row.congress_bill_id, row)
     }
 
     for (const bm of bookmarks) {
       const id = String(bm.bill_id || '')
-      let current = null
+      let row = null
       if (id.startsWith('ls-')) {
-        current = stageByLegiscan.get(Number(id.slice(3))) || null
+        row = stageByLegiscan.get(Number(id.slice(3))) || null
       } else {
         const m = id.match(/^([a-z]+)(\d+)-(\d+)$/i)
-        if (m) current = stageByCongress.get(`${m[3]}-${m[1].toLowerCase()}-${m[2]}`) || null
+        if (m) row = stageByCongress.get(`${m[3]}-${m[1].toLowerCase()}-${m[2]}`) || null
       }
+      const current = row?.status_stage || null
       bm.current_status_stage = current
+      // For the "passed in different versions" label (src/lib/billStage.js).
+      bm.current_stage_versions = row ? { textVersion: row.text_version, latestAction: row.latest_action } : null
       // Compare via the canonical vocabulary — legacy bookmarks may have
       // saved a number (1..5) while bills.status_stage is always a string,
       // so raw !== comparison was firing false-positive staleness banners.

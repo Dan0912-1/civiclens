@@ -236,6 +236,13 @@
 .progressReached .progressLabel { color: var(--navy); }
 .progressCurrent .progressLabel { color: var(--amber); font-weight: 700; }
 
+.stageNote {
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+  margin: var(--space-sm) 0 0;
+}
+
 .progressDate {
   font-family: var(--font-mono);
   font-size: 0.52rem;
