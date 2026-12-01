@@ -232,13 +232,13 @@ export default function Bookmarks() {
                   <div
                     role="status"
                     style={{
-                      background: '#fff5e6',
-                      border: '1px solid #e8a020',
-                      borderRadius: '8px 8px 0 0',
-                      padding: '10px 14px',
+                      background: 'var(--warning-2)',
+                      border: '1px solid var(--warning-9)',
+                      borderRadius: 'var(--radius-card) var(--radius-card) 0 0',
+                      padding: 'var(--space-2) var(--space-4)',
                       marginBottom: '-1px',
-                      fontSize: '0.92rem',
-                      color: '#0d1b2a',
+                      fontSize: 'var(--text-sm)',
+                      color: 'var(--navy)',
                     }}
                   >
                     ⚠️ Status changed from <strong>{prettyStage(bm.saved_status_stage)}</strong> to{' '}

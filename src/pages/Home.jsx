@@ -9,7 +9,7 @@ const SEARCH_CHIPS = ['Student Loans', 'Climate', 'Healthcare', 'Immigration', '
 
 const DEMO_BILLS = [
   {
-    tag: 'Education', tagColor: '#1A3557', tagBg: 'transparent',
+    tag: 'Education', tagColor: 'var(--tag-education)', tagBg: 'transparent',
     chamber: 'House',
     title: 'H.R. 2847: Student Loan Refinancing Act',
     summary: 'Reduces federal student loan interest to 4.5% for borrowers in qualifying income brackets. Estimated fiscal impact: $12.3B over 10 years.',
@@ -17,7 +17,7 @@ const DEMO_BILLS = [
     chips: ['119th Congress', 'Cost Estimate Attached', 'Ways & Means'],
   },
   {
-    tag: 'Healthcare', tagColor: '#1F4D3A', tagBg: 'transparent',
+    tag: 'Healthcare', tagColor: 'var(--tag-healthcare)', tagBg: 'transparent',
     chamber: 'Senate',
     title: 'CT HB 6941: School Mental Health Services',
     summary: 'Mandates a licensed counselor on-site in every Connecticut public school. Appropriates $48M from the General Fund for FY26.',
@@ -25,7 +25,7 @@ const DEMO_BILLS = [
     chips: ['CT Gen. Assembly', 'Public Health Cmte', 'Reported'],
   },
   {
-    tag: 'Economy', tagColor: '#6B4A1A', tagBg: 'transparent',
+    tag: 'Economy', tagColor: 'var(--tag-economy)', tagBg: 'transparent',
     chamber: 'House',
     title: 'H.R. 603: Raise the Wage Act',
     summary: 'Increases federal minimum wage to $17.00/hr by 2028 in phased increments. Applies to employers with 15+ FTE.',
@@ -35,15 +35,15 @@ const DEMO_BILLS = [
 ]
 
 const TOPICS = [
-  { id: 'education',   label: 'Education',       emoji: '📚', color: '#0A1929', bg: '#FFFFFF' },
-  { id: 'environment', label: 'Environment',     emoji: '🌿', color: '#0A1929', bg: '#FFFFFF' },
-  { id: 'economy',     label: 'Economy & Jobs',  emoji: '💼', color: '#0A1929', bg: '#FFFFFF' },
-  { id: 'healthcare',  label: 'Healthcare',      emoji: '🏥', color: '#0A1929', bg: '#FFFFFF' },
-  { id: 'technology',  label: 'Tech & Privacy',  emoji: '💻', color: '#0A1929', bg: '#FFFFFF' },
-  { id: 'housing',     label: 'Housing',         emoji: '🏠', color: '#0A1929', bg: '#FFFFFF' },
-  { id: 'immigration', label: 'Immigration',     emoji: '🌎', color: '#0A1929', bg: '#FFFFFF' },
-  { id: 'civil_rights',label: 'Civil Rights',    emoji: '⚖️', color: '#0A1929', bg: '#FFFFFF' },
-  { id: 'community',   label: 'Community',       emoji: '🤝', color: '#0A1929', bg: '#FFFFFF' },
+  { id: 'education',   label: 'Education',       emoji: '📚', color: 'var(--navy)', bg: 'var(--white)' },
+  { id: 'environment', label: 'Environment',     emoji: '🌿', color: 'var(--navy)', bg: 'var(--white)' },
+  { id: 'economy',     label: 'Economy & Jobs',  emoji: '💼', color: 'var(--navy)', bg: 'var(--white)' },
+  { id: 'healthcare',  label: 'Healthcare',      emoji: '🏥', color: 'var(--navy)', bg: 'var(--white)' },
+  { id: 'technology',  label: 'Tech & Privacy',  emoji: '💻', color: 'var(--navy)', bg: 'var(--white)' },
+  { id: 'housing',     label: 'Housing',         emoji: '🏠', color: 'var(--navy)', bg: 'var(--white)' },
+  { id: 'immigration', label: 'Immigration',     emoji: '🌎', color: 'var(--navy)', bg: 'var(--white)' },
+  { id: 'civil_rights',label: 'Civil Rights',    emoji: '⚖️', color: 'var(--navy)', bg: 'var(--white)' },
+  { id: 'community',   label: 'Community',       emoji: '🤝', color: 'var(--navy)', bg: 'var(--white)' },
 ]
 
 // The animated demo card owns its own state so the 40ms typewriter tick

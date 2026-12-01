@@ -8,6 +8,7 @@ import RepsPanel from './RepsPanel'
 import { stageToDot, stageLabels, outcomeLabels } from '../lib/billStage'
 import { haptic } from '../lib/haptics'
 import { splitActionText } from '../lib/actionLinks'
+import { relevanceTone } from '../lib/relevance'
 import { describeLatestAction } from '../lib/actionDate'
 import styles from './BillCard.module.css'
 import { formatBillNumber } from '../lib/pageMeta'
@@ -27,17 +28,17 @@ const TAG_COLORS = {
 
 function RelevanceMeter({ score }) {
   const pct = Math.round((score / 10) * 100)
-  const color = score >= 7 ? '#355c2a' : score >= 4 ? '#6b3d8f' : '#8a7090'
+  const tone = relevanceTone(score)
   return (
     <div className={styles.relevance}>
       <div className={styles.relevanceBar}>
         <div
           className={styles.relevanceFill}
-          style={{ width: `${pct}%`, background: color }}
+          style={{ width: `${pct}%`, background: tone.fill }}
         />
       </div>
-      <span className={styles.relevanceLabel} style={{ color }}>
-        {score >= 7 ? 'Highly relevant' : score >= 4 ? 'Somewhat relevant' : 'Low relevance'}
+      <span className={styles.relevanceLabel} style={{ color: tone.text }}>
+        {tone.label}
       </span>
     </div>
   )
@@ -282,7 +283,7 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 onClick={e => e.stopPropagation()}
-                                style={{ color: 'var(--amber)', textDecoration: 'underline' }}
+                                style={{ color: 'var(--brass-11)', textDecoration: 'underline' }}
                               >{part.text}</a>{part.trailing}</span>
                             : part.text
                         )

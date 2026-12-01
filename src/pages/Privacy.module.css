@@ -1,7 +1,7 @@
 .page {
   min-height: calc(100vh - 64px);
-  background: var(--cream);
-  padding: var(--space-2xl) var(--space-lg);
+  background: var(--parchment);
+  padding: var(--space-7) var(--space-5);
 }
 
 .container {
@@ -11,8 +11,8 @@
 
 .backBtn {
   color: var(--text-muted);
-  font-size: 0.9rem;
-  margin-bottom: var(--space-lg);
+  font-size: var(--text-sm);
+  margin-bottom: var(--space-5);
   transition: color 0.15s;
 }
 
@@ -22,66 +22,64 @@
 
 .container h1 {
   font-family: var(--font-display);
-  font-size: clamp(1.75rem, 3.5vw, 2.25rem);
+  font-size: var(--text-2xl);
   font-weight: 700;
   color: var(--navy);
   letter-spacing: -0.02em;
-  margin-bottom: var(--space-xs);
+  margin-bottom: var(--space-1);
 }
 
 .updated {
   font-family: var(--font-mono);
   color: var(--text-muted);
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  margin-bottom: var(--space-2xl);
-  padding-bottom: var(--space-lg);
+  font-size: var(--text-xs);
+  margin-bottom: var(--space-7);
+  padding-bottom: var(--space-5);
   border-bottom: 1px solid var(--border);
 }
 
 .section {
-  margin-bottom: var(--space-xl);
+  margin-bottom: var(--space-6);
 }
 
 .section h2 {
   font-family: var(--font-body);
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--navy);
-  margin-bottom: var(--space-sm);
+  margin-bottom: var(--space-2);
 }
 
 .section h3 {
   font-family: var(--font-body);
-  font-size: 0.95rem;
+  font-size: var(--text-base);
   font-weight: 700;
   color: var(--text-secondary);
-  margin-bottom: var(--space-xs);
-  margin-top: var(--space-md);
+  margin-bottom: var(--space-1);
+  margin-top: var(--space-4);
 }
 
 .section p {
   font-family: var(--font-serif);
   color: var(--text-secondary);
   line-height: 1.7;
-  margin-bottom: var(--space-sm);
-  font-size: 1rem;
+  margin-bottom: var(--space-2);
+  font-size: var(--text-base);
 }
 
 .section ul {
-  padding-left: 1.25rem;
-  margin-bottom: var(--space-md);
+  padding-left: var(--space-5);
+  margin-bottom: var(--space-4);
 }
 
 .section li {
   font-family: var(--font-serif);
   color: var(--text-secondary);
   line-height: 1.7;
-  margin-bottom: var(--space-xs);
-  font-size: 1rem;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-base);
 }
 
 .section a {

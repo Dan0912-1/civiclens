@@ -5,7 +5,7 @@
 
 /* ─── Hero ─── */
 .heroWrap {
-  background: var(--cream);
+  background: var(--parchment);
   color: var(--navy);
   border-bottom: 1px solid var(--border);
   position: relative;
@@ -16,19 +16,19 @@
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(180deg, rgba(10,25,41,0.02) 0%, transparent 40%),
-    repeating-linear-gradient(90deg, transparent 0 60px, rgba(10,25,41,0.015) 60px 61px);
+    linear-gradient(180deg, var(--navy-a1) 0%, transparent 40%),
+    repeating-linear-gradient(90deg, transparent 0 60px, var(--navy-a1) 60px 61px);
   pointer-events: none;
 }
 
 .hero {
   display: grid;
   grid-template-columns: 1fr 1.2fr;
-  gap: var(--space-3xl);
+  gap: var(--space-8);
   align-items: center;
   max-width: 1200px;
   margin: 0 auto;
-  padding: var(--space-3xl) var(--space-xl);
+  padding: var(--space-8) var(--space-6);
   min-height: 480px;
 }
 
@@ -39,15 +39,15 @@
 .newPill {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: var(--space-lg);
-  padding: 6px 14px 6px 6px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-2);
   background: var(--white);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--navy);
   font-family: var(--font-body);
-  font-size: 0.88rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -60,12 +60,12 @@
 }
 
 .newPillTag {
-  padding: 3px 9px;
+  padding: var(--space-1) var(--space-2);
   background: var(--navy);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--white);
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -73,15 +73,15 @@
 
 .eyebrow {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--amber-dark);
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
   display: block;
   position: relative;
-  padding-left: 32px;
+  padding-left: var(--space-6);
 }
 
 .eyebrow::before {
@@ -96,9 +96,9 @@
 
 .headline {
   font-family: var(--font-display);
-  font-size: clamp(2.2rem, 4vw, 3.25rem);
+  font-size: var(--text-3xl);
   line-height: 1.25;
-  margin-bottom: var(--space-lg);
+  margin-bottom: var(--space-5);
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--text-primary);
@@ -115,17 +115,17 @@
 
 .subhead {
   font-family: var(--font-serif);
-  font-size: 1.125rem;
+  font-size: var(--text-md);
   color: var(--text-secondary);
   line-height: 1.65;
   max-width: 480px;
-  margin-bottom: var(--space-xl);
+  margin-bottom: var(--space-6);
   font-weight: 400;
 }
 
 .ctaRow {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 
@@ -136,11 +136,11 @@
   text-decoration: none;
   background: var(--navy);
   color: var(--white);
-  padding: 14px 28px;
-  border-radius: 1px;
+  padding: var(--space-4) var(--space-6);
+  border-radius: var(--radius-control);
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   transition: background 0.15s ease;
@@ -148,7 +148,7 @@
 }
 
 .ctaPrimary:hover {
-  background: #15263a;
+  background: var(--navy-10);
 }
 
 .ctaSecondary {
@@ -158,11 +158,11 @@
   text-decoration: none;
   background: transparent;
   color: var(--navy);
-  padding: 14px 28px;
-  border-radius: 1px;
+  padding: var(--space-4) var(--space-6);
+  border-radius: var(--radius-control);
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   border: 1px solid var(--navy);
@@ -171,50 +171,48 @@
 }
 
 .ctaSecondary:hover {
-  background: rgba(10,25,41,0.05);
+  background: var(--navy-a3);
 }
 
 /* ─── Trust strip (below hero CTAs) ─── */
 .trustStrip {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 18px;
-  row-gap: 8px;
+  column-gap: var(--space-4);
+  row-gap: var(--space-2);
   align-items: center;
-  margin-top: var(--space-xl);
-  padding-top: var(--space-md);
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
   border-top: 1px solid var(--border);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   color: var(--text-muted);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .trustCheck {
   color: var(--amber-dark);
   font-weight: 700;
-  margin-right: 4px;
+  margin-right: var(--space-1);
 }
 
 /* Chamber chip row (in hero, below CTA) */
 .chamberRow {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: var(--space-lg);
+  gap: var(--space-2);
+  margin-top: var(--space-5);
   flex-wrap: wrap;
 }
 
 .chamberChip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 1px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -223,13 +221,13 @@
 .chamberHouse {
   background: var(--house-bg);
   color: var(--house-text);
-  border: 1px solid rgba(200, 50, 74, 0.3);
+  border: 1px solid var(--error-7);
 }
 
 .chamberSenate {
   background: var(--senate-bg);
   color: var(--senate-text);
-  border: 1px solid rgba(30, 77, 140, 0.3);
+  border: 1px solid var(--navy-7);
 }
 
 .chamberDot {
@@ -241,8 +239,8 @@
 
 .chamberCaption {
   color: var(--text-muted);
-  font-size: 0.78rem;
-  margin-left: 4px;
+  font-size: var(--text-xs);
+  margin-left: var(--space-1);
   font-weight: 500;
 }
 
@@ -251,15 +249,15 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-md);
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
 }
 
 /* Says the hero card is an illustration, not a real bill. */
 .demoExample {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -267,12 +265,12 @@
 }
 
 .demoChamberPill {
-  padding: 2px 8px;
-  border-radius: 1px;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-control);
   border: 1px solid currentColor;
   background: transparent !important;
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -285,8 +283,8 @@
 
 .profileChips {
   display: flex;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-md);
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
   flex-wrap: wrap;
 }
 
@@ -294,10 +292,10 @@
   background: var(--white);
   color: var(--text-secondary);
   border: 1px solid var(--border);
-  padding: 4px 12px;
-  border-radius: 1px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-control);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -306,8 +304,8 @@
 .demoCard {
   background: var(--white);
   border: 1px solid var(--border);
-  border-radius: 1px;
-  padding: var(--space-xl);
+  border-radius: var(--radius-card);
+  padding: var(--space-6);
   box-shadow: none;
   position: relative;
   overflow: hidden;
@@ -326,10 +324,10 @@
 .demoCard::after {
   content: 'LIVE · CONGRESS.GOV';
   position: absolute;
-  top: var(--space-sm);
-  right: var(--space-sm);
+  top: var(--space-2);
+  right: var(--space-2);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   letter-spacing: 0.12em;
   color: var(--text-muted);
@@ -341,12 +339,12 @@
 
 .demoTag {
   display: inline-block;
-  padding: 3px 10px;
-  border-radius: 1px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
   border: 1px solid currentColor;
   background: transparent !important;
   font-family: var(--font-mono) !important;
-  font-size: 0.68rem !important;
+  font-size: var(--text-xs) !important;
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -354,11 +352,11 @@
 
 .demoTitle {
   font-family: var(--font-display);
-  font-size: 1.4rem;
+  font-size: var(--text-lg);
   font-weight: 700;
   color: var(--navy);
   line-height: 1.2;
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
   min-height: 1.7em;
   letter-spacing: -0.015em;
 }
@@ -374,11 +372,11 @@
 
 .demoSummary {
   font-family: var(--font-serif);
-  font-size: 0.95rem;
+  font-size: var(--text-base);
   color: var(--text-secondary);
   line-height: 1.6;
-  margin-bottom: var(--space-lg);
-  padding-top: var(--space-md);
+  margin-bottom: var(--space-5);
+  padding-top: var(--space-4);
   border-top: 1px solid var(--border-light);
   animation: fadeIn 0.5s ease;
 }
@@ -386,9 +384,9 @@
 .demoRelevance {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-2);
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--status-active);
@@ -406,8 +404,8 @@
 .demoDots {
   display: flex;
   justify-content: center;
-  gap: 8px;
-  margin-top: var(--space-md);
+  gap: var(--space-2);
+  margin-top: var(--space-4);
 }
 
 .dot {
@@ -423,28 +421,28 @@
 
 /* ─── Search Section ─── */
 .searchSection {
-  padding: var(--space-2xl) var(--space-xl);
+  padding: var(--space-7) var(--space-6);
   max-width: 700px;
   margin: 0 auto;
   text-align: center;
 }
 
 .searchHeading {
-  font-size: clamp(1.3rem, 2.5vw, 1.75rem);
+  font-size: var(--text-xl);
   color: var(--navy);
-  margin-bottom: var(--space-xs);
+  margin-bottom: var(--space-1);
 }
 
 .searchSub {
   color: var(--text-muted);
-  font-size: 0.95rem;
-  margin-bottom: var(--space-lg);
+  font-size: var(--text-base);
+  margin-bottom: var(--space-5);
 }
 
 .searchForm {
   display: flex;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-md);
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
 }
 
 .searchInput {
@@ -453,11 +451,11 @@
      refuses to shrink, which pushed the Search button off-screen on a
      320px phone. */
   min-width: 0;
-  padding: 14px 16px;
+  padding: var(--space-4) var(--space-4);
   border: 1px solid var(--navy);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   font-family: var(--font-body);
-  font-size: 0.95rem;
+  font-size: var(--text-base);
   color: var(--text-primary);
   background: var(--white);
   transition: border-color 0.2s;
@@ -472,11 +470,11 @@
 .searchBtn {
   background: var(--navy);
   color: var(--white);
-  padding: 14px 24px;
-  border-radius: 1px;
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-control);
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   transition: background 0.15s ease;
@@ -493,7 +491,7 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: var(--space-sm);
+  gap: var(--space-2);
 }
 
 .searchChip {
@@ -501,14 +499,12 @@
   display: inline-block;
   text-align: center;
   text-decoration: none;
-  padding: 6px 12px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-secondary);
   background: var(--white);
   transition: all 0.15s ease;
@@ -517,22 +513,22 @@
 
 .searchChip:hover {
   border-color: var(--amber);
-  color: var(--amber);
-  background: var(--cream-dark);
+  color: var(--brass-11);
+  background: var(--parchment-4);
 }
 
 /* ─── Topic Cards ─── */
 .topics {
-  padding: var(--space-2xl) var(--space-md);
+  padding: var(--space-7) var(--space-4);
   max-width: 1100px;
   margin: 0 auto;
 }
 
 .topicsHeading {
-  font-size: clamp(1.3rem, 2.5vw, 1.75rem);
+  font-size: var(--text-xl);
   text-align: center;
   color: var(--navy);
-  margin-bottom: var(--space-xl);
+  margin-bottom: var(--space-6);
 }
 
 /* Full-width rows on phones, then a 3-across grid from 600px up.
@@ -545,15 +541,15 @@
 .topicScroll {
   display: grid;
   grid-template-columns: 1fr;
-  gap: var(--space-xs);
+  gap: var(--space-1);
 }
 
 @media (min-width: 600px) {
-  .topics { padding: var(--space-2xl) var(--space-xl); }
+  .topics { padding: var(--space-7) var(--space-6); }
   .topicScroll {
     grid-template-columns: repeat(3, 1fr);
     grid-auto-rows: 1fr;
-    gap: var(--space-md);
+    gap: var(--space-4);
   }
 }
 
@@ -564,12 +560,12 @@
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
-  gap: var(--space-sm);
-  padding: var(--space-sm) var(--space-md);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
   background: var(--white);
   border: 1px solid var(--border);
   border-top: 2px solid var(--navy);
-  border-radius: 1px;
+  border-radius: var(--radius-card);
   box-shadow: none;
   transition:
     background   var(--dur-base) var(--ease-out),
@@ -586,14 +582,14 @@
     flex-direction: column;
     align-items: flex-start;
     justify-content: space-between;
-    padding: var(--space-lg);
+    padding: var(--space-5);
     min-height: 110px;
-    gap: var(--space-md);
+    gap: var(--space-4);
   }
 }
 
 .topicCard:hover {
-  background: var(--cream-dark);
+  background: var(--parchment-4);
   border-top-color: var(--amber);
   transform: translateY(-1px);
 }
@@ -604,7 +600,7 @@
 }
 
 .topicEmoji {
-  font-size: 1.25rem;
+  font-size: var(--text-lg);
   display: block;
   flex-shrink: 0;
   line-height: 1;
@@ -612,15 +608,15 @@
 
 @media (min-width: 600px) {
   .topicEmoji {
-    font-size: 1.5rem;
-    margin-bottom: 4px;
+    font-size: var(--text-lg);
+    margin-bottom: var(--space-1);
   }
 }
 
 .topicLabel {
   font-family: var(--font-body);
   min-width: 0;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -631,7 +627,7 @@
 
 @media (min-width: 600px) {
   .topicLabel {
-    font-size: 0.82rem;
+    font-size: var(--text-sm);
     letter-spacing: 0.06em;
   }
 }
@@ -639,13 +635,13 @@
 .topicCard::after {
   content: 'VIEW →';
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   letter-spacing: 0.1em;
-  color: var(--amber);
+  color: var(--brass-11);
   font-weight: 600;
   /* Phone rows: pin the affordance to the right edge. */
   margin-left: auto;
-  padding-left: var(--space-sm);
+  padding-left: var(--space-2);
   flex-shrink: 0;
 }
 
@@ -660,7 +656,7 @@
 
 /* ─── Timeline ─── */
 .timeline {
-  padding: var(--space-2xl) var(--space-xl);
+  padding: var(--space-7) var(--space-6);
   max-width: 700px;
   margin: 0 auto;
   overflow: hidden;
@@ -684,7 +680,7 @@
 .timelineDot {
   width: 36px;
   height: 36px;
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   background: var(--navy);
   color: var(--white);
   display: flex;
@@ -692,8 +688,8 @@
   justify-content: center;
   font-family: var(--font-mono);
   font-weight: 600;
-  font-size: 0.85rem;
-  margin-bottom: var(--space-sm);
+  font-size: var(--text-sm);
+  margin-bottom: var(--space-2);
   flex-shrink: 0;
   border: 1px solid var(--navy);
 }
@@ -702,20 +698,20 @@
   flex: 1;
   height: 2px;
   background: var(--border);
-  margin-top: 18px;
+  margin-top: var(--space-4);
   min-width: 24px;
 }
 
 .timelineLabel {
   font-weight: 700;
-  font-size: clamp(0.75rem, 2vw, 0.95rem);
+  font-size: var(--text-sm);
   color: var(--navy);
   margin-bottom: 2px;
   white-space: nowrap;
 }
 
 .timelineSub {
-  font-size: clamp(0.65rem, 1.5vw, 0.8rem);
+  font-size: var(--text-xs);
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -725,7 +721,7 @@
   background: var(--navy);
   color: var(--white);
   text-align: center;
-  padding: var(--space-3xl) var(--space-xl);
+  padding: var(--space-8) var(--space-6);
   border-top: 1px solid var(--border);
   position: relative;
 }
@@ -734,7 +730,7 @@
   content: '';
   position: absolute;
   inset: 0;
-  background: repeating-linear-gradient(90deg, transparent 0 80px, rgba(255,255,255,0.02) 80px 81px);
+  background: repeating-linear-gradient(90deg, transparent 0 80px, var(--white-a1) 80px 81px);
   pointer-events: none;
 }
 
@@ -743,7 +739,7 @@
 }
 
 .ctaSection p {
-  color: rgba(255,255,255,0.65) !important;
+  color: var(--white-a10) !important;
 }
 
 .ctaSection .ctaPrimary {
@@ -758,13 +754,13 @@
 }
 
 .ctaSection h2 {
-  font-size: clamp(1.5rem, 3vw, 2.25rem);
-  margin-bottom: var(--space-sm);
+  font-size: var(--text-2xl);
+  margin-bottom: var(--space-2);
 }
 
 .ctaSection p {
-  margin-bottom: var(--space-xl);
-  font-size: 1.05rem;
+  margin-bottom: var(--space-6);
+  font-size: var(--text-base);
 }
 
 /* ─── Footer ─── */
@@ -772,11 +768,11 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: var(--space-lg);
-  padding: var(--space-xl) var(--space-lg);
-  background: var(--cream);
+  gap: var(--space-5);
+  padding: var(--space-6) var(--space-5);
+  background: var(--parchment);
   border-top: 1px solid var(--border);
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   color: var(--text-muted);
   flex-wrap: wrap;
 }
@@ -786,7 +782,7 @@
   color: var(--text-muted);
   text-decoration: none;
   transition: color 0.2s;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   background: none;
   border: none;
   cursor: pointer;
@@ -795,16 +791,16 @@
 
 .footer button:hover,
 .footer a:hover {
-  color: var(--amber);
+  color: var(--brass-11);
 }
 
 /* ─── Mobile ─── */
 @media (max-width: 768px) {
   .hero {
     grid-template-columns: 1fr;
-    padding: var(--space-2xl) var(--space-lg);
+    padding: var(--space-7) var(--space-5);
     min-height: auto;
-    gap: var(--space-xl);
+    gap: var(--space-6);
   }
 
   .ctaRow {
@@ -833,7 +829,7 @@
    steps, and shrink the connectors + section padding to buy room. */
 @media (max-width: 520px) {
   .timeline {
-    padding: var(--space-2xl) var(--space-md);
+    padding: var(--space-7) var(--space-4);
   }
 
   .timelineStep {
@@ -854,7 +850,7 @@
   /* Side-by-side leaves the input too narrow to read what you typed;
      stack them the same way the hero CTAs stack. */
   .searchSection {
-    padding: var(--space-2xl) var(--space-md);
+    padding: var(--space-7) var(--space-4);
   }
 
   .searchForm {

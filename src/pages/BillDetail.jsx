@@ -10,6 +10,7 @@ import {
   readCachedProfile, resolveProfile, isPersonalizable,
 } from '../lib/userProfile'
 import { useToast } from '../context/ToastContext'
+import { relevanceTone } from '../lib/relevance'
 import { markComplete, markCompleteAnon, getMyClassrooms, createAssignment } from '../lib/classroom'
 import { completeGoogleAssignment, gradeReasonMessage, googleErrorMessage, getGoogleAssignmentMeta } from '../lib/googleClassroom'
 import GoogleAssignModal from '../components/GoogleAssignModal.jsx'
@@ -1156,14 +1157,12 @@ export default function BillDetail() {
                   className={styles.relevanceFill}
                   style={{
                     width: `${Math.round((analysis.relevance / 10) * 100)}%`,
-                    background: analysis.relevance >= 7 ? '#355c2a' : analysis.relevance >= 4 ? '#6b3d8f' : '#8a7090'
+                    background: relevanceTone(analysis.relevance).fill
                   }}
                 />
               </div>
-              <span className={styles.relevanceLabel} style={{
-                color: analysis.relevance >= 7 ? '#355c2a' : analysis.relevance >= 4 ? '#6b3d8f' : '#8a7090'
-              }}>
-                {analysis.relevance >= 7 ? 'Highly relevant' : analysis.relevance >= 4 ? 'Somewhat relevant' : 'Low relevance'}
+              <span className={styles.relevanceLabel} style={{ color: relevanceTone(analysis.relevance).text }}>
+                {relevanceTone(analysis.relevance).label}
                 {' '}({analysis.relevance}/10)
               </span>
             </div>

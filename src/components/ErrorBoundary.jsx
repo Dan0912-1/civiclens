@@ -36,25 +36,25 @@ export default class ErrorBoundary extends Component {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          background: 'var(--cream, #F5F2EC)',
-          padding: '2rem',
+          background: 'var(--parchment)',
+          padding: 'var(--space-6)',
         }}>
           <div role="alert" aria-live="assertive" style={{ textAlign: 'center', maxWidth: 360 }}>
-            <div aria-hidden="true" style={{ fontSize: '3rem', marginBottom: '1rem', opacity: 0.5 }}>&#9888;</div>
+            <div aria-hidden="true" style={{ fontSize: 'var(--text-3xl)', marginBottom: 'var(--space-4)', opacity: 0.5 }}>&#9888;</div>
             <h2 style={{
-              fontFamily: "var(--font-display, 'Playfair Display', Georgia, serif)",
-              fontSize: '1.75rem',
+              fontFamily: 'var(--font-display)',
+              fontSize: 'var(--text-xl)',
               fontWeight: 400,
-              color: 'var(--navy, #0A1929)',
-              marginBottom: '0.5rem',
+              color: 'var(--navy)',
+              marginBottom: 'var(--space-2)',
             }}>
               Something went wrong
             </h2>
             <p style={{
-              color: 'var(--text-muted, #6B7583)',
-              fontSize: '0.95rem',
+              color: 'var(--text-muted)',
+              fontSize: 'var(--text-base)',
               lineHeight: 1.6,
-              marginBottom: '1.5rem',
+              marginBottom: 'var(--space-5)',
             }}>
               Oops, something unexpected happened. Let's get you back on track.
             </p>
@@ -64,12 +64,12 @@ export default class ErrorBoundary extends Component {
                 window.location.href = '/'
               }}
               style={{
-                background: 'var(--navy, #0A1929)',
-                color: '#ffffff',
+                background: 'var(--navy)',
+                color: 'var(--white)',
                 fontWeight: 700,
-                fontSize: '0.95rem',
-                padding: '0.7rem 2rem',
-                borderRadius: 'var(--radius-md, 10px)',
+                fontSize: 'var(--text-base)',
+                padding: 'var(--space-3) var(--space-6)',
+                borderRadius: 'var(--radius-control)',
                 border: 'none',
                 cursor: 'pointer',
               }}

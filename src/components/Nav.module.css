@@ -4,12 +4,12 @@
   left: 1rem;
   background: var(--navy);
   color: white;
-  padding: 0.5rem 1rem;
+  padding: var(--space-2) var(--space-4);
   border-radius: 0 0 8px 8px;
   text-decoration: none;
   font-weight: 700;
   z-index: 101;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 .skipLink:focus {
   top: calc(env(safe-area-inset-top, 0px) + 0px);
@@ -29,7 +29,7 @@
 .inner {
   max-width: 1200px;
   margin: 0 auto;
-  padding: 0 var(--space-md);
+  padding: 0 var(--space-4);
   height: 64px;
 }
 
@@ -37,7 +37,7 @@
 .row {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-2);
   height: 100%;
 }
 
@@ -53,7 +53,7 @@
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   flex-shrink: 0;
 }
 
@@ -74,12 +74,12 @@
 .logo {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-2);
   color: var(--white);
   transition: opacity 0.2s;
   min-width: 0;
-  padding-left: var(--space-sm);
-  border-left: 1px solid rgba(255,255,255,0.15);
+  padding-left: var(--space-2);
+  border-left: 1px solid var(--white-a4);
 }
 
 .logo:hover { opacity: 0.85; }
@@ -95,7 +95,7 @@
 
 .logoText {
   font-family: var(--font-display);
-  font-size: 1.1rem;
+  font-size: var(--text-md);
   font-weight: 700;
   letter-spacing: 0.02em;
   white-space: nowrap;
@@ -109,20 +109,20 @@
   left: 0;
   background: var(--navy);
   border: 1px solid var(--amber);
-  border-radius: 1px;
-  box-shadow: 0 2px 0 rgba(0,0,0,0.2);
+  border-radius: var(--radius-card);
+  box-shadow: 0 2px 0 var(--navy-a7);
   min-width: 240px;
-  padding: var(--space-sm) 0;
+  padding: var(--space-2) 0;
   animation: fadeIn 0.15s ease;
   z-index: 200;
 }
 
 .newBadge {
-  margin-left: 8px;
-  padding: 2px 6px;
+  margin-left: var(--space-2);
+  padding: 2px var(--space-2);
   background: var(--amber);
   color: var(--navy);
-  font-size: 0.6rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   vertical-align: 1px;
@@ -132,13 +132,13 @@
   display: block;
   width: 100%;
   text-align: left;
-  padding: 10px var(--space-lg);
+  padding: var(--space-2) var(--space-5);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgba(255,255,255,0.75);
+  color: var(--white-a11);
   transition: background 0.15s, color 0.15s;
   background: none;
   border: none;
@@ -146,24 +146,24 @@
 }
 
 .dropItem:hover {
-  background: rgba(164,126,59,0.1);
+  background: var(--brass-a3);
   color: var(--amber);
 }
 
-.dropItemDanger { color: #D97757; }
+.dropItemDanger { color: var(--error-8); }
 
 .dropDivider {
   height: 1px;
-  background: rgba(255,255,255,0.1);
-  margin: var(--space-xs) var(--space-lg);
+  background: var(--white-a3);
+  margin: var(--space-1) var(--space-5);
 }
 
 /* Desktop: the main destinations as plain links next to the logo. */
 .desktopLinks {
   display: none;
   align-items: center;
-  gap: var(--space-lg);
-  margin-left: var(--space-xl);
+  gap: var(--space-5);
+  margin-left: var(--space-6);
 }
 
 @media (min-width: 900px) {
@@ -176,20 +176,20 @@
 .auth {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-2);
   margin-left: auto;
   flex-shrink: 0;
 }
 
 .signIn {
-  color: rgba(255,255,255,0.7);
-  font-size: 0.7rem;
+  color: var(--white-a11);
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  padding: 8px 14px;
-  border-radius: 1px;
-  border: 1px solid rgba(255,255,255,0.25);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--white-a6);
   transition: all 0.15s ease;
   background: none;
   cursor: pointer;
@@ -205,10 +205,10 @@
 .cta {
   background: var(--amber);
   color: var(--navy);
-  padding: 8px 14px;
-  border-radius: 1px;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-control);
   font-weight: 700;
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   transition: background 0.15s ease;
@@ -222,9 +222,9 @@
 }
 
 .link {
-  color: rgba(255,255,255,0.75);
+  color: var(--white-a11);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -251,35 +251,35 @@
 .userPill {
   width: 30px;
   height: 30px;
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   background: var(--amber);
   color: var(--navy);
   display: flex;
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   font-weight: 700;
 }
 
 /* Responsive: prevent button overlap with logo on narrow viewports */
 @media (max-width: 640px) {
   .inner {
-    padding: 0 12px;
+    padding: 0 var(--space-3);
   }
   .row {
-    gap: 6px;
+    gap: var(--space-2);
   }
   .logoText {
     display: none;
   }
   .logo {
-    padding-left: 8px;
+    padding-left: var(--space-2);
   }
   .signIn,
   .cta {
-    padding: 7px 10px;
-    font-size: 0.64rem;
+    padding: var(--space-2) var(--space-2);
+    font-size: var(--text-xs);
     letter-spacing: 0.08em;
   }
 }

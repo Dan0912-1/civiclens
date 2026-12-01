@@ -4,8 +4,8 @@
 
 .page {
   min-height: calc(100vh - 64px);
-  background: var(--cream);
-  padding: var(--space-2xl) var(--space-lg);
+  background: var(--parchment);
+  padding: var(--space-7) var(--space-5);
 }
 
 .container {
@@ -16,11 +16,11 @@
 /* Breadcrumb */
 .breadcrumb {
   font-family: var(--font-body);
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
   color: var(--text-muted);
-  margin-bottom: var(--space-lg);
+  margin-bottom: var(--space-5);
   display: flex;
-  gap: var(--space-xs);
+  gap: var(--space-1);
   align-items: center;
   flex-wrap: wrap;
 }
@@ -46,24 +46,24 @@
 
 /* Hero */
 .hero {
-  padding-bottom: var(--space-xl);
+  padding-bottom: var(--space-6);
   border-bottom: 1px solid var(--border);
-  margin-bottom: var(--space-xl);
+  margin-bottom: var(--space-6);
   animation: fadeUp 0.5s ease forwards;
 }
 
 .hero h1 {
   font-family: var(--font-display);
-  font-size: clamp(2rem, 4vw, 2.75rem);
+  font-size: var(--text-3xl);
   font-weight: 700;
   color: var(--navy);
   letter-spacing: -0.02em;
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
 }
 
 .intro {
   font-family: var(--font-serif);
-  font-size: 1.1rem;
+  font-size: var(--text-md);
   line-height: 1.7;
   color: var(--text-secondary);
   margin: 0;
@@ -71,18 +71,18 @@
 
 .countLabel {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: 0.12em;
   color: var(--text-muted);
-  margin: 0 0 var(--space-md);
+  margin: 0 0 var(--space-4);
 }
 
 /* Bill list */
 .billList {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
+  gap: var(--space-4);
 }
 
 .billCard {
@@ -90,8 +90,8 @@
   background: var(--white);
   border: 1px solid var(--border);
   border-left: 2px solid var(--amber);
-  border-radius: 1px;
-  padding: var(--space-lg);
+  border-radius: var(--radius-card);
+  padding: var(--space-5);
   text-decoration: none;
   color: inherit;
   transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
@@ -107,14 +107,12 @@
 .billMeta {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-xs) var(--space-sm);
+  gap: var(--space-1) var(--space-2);
   align-items: center;
   font-family: var(--font-mono);
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  font-size: var(--text-xs);
   color: var(--text-muted);
-  margin-bottom: var(--space-sm);
+  margin-bottom: var(--space-2);
 }
 
 .billLabel {
@@ -132,17 +130,17 @@
 
 .billTitle {
   font-family: var(--font-display);
-  font-size: 1.2rem;
+  font-size: var(--text-md);
   font-weight: 700;
   line-height: 1.35;
   color: var(--navy);
   letter-spacing: -0.01em;
-  margin: 0 0 var(--space-sm);
+  margin: 0 0 var(--space-2);
 }
 
 .billSummary {
   font-family: var(--font-serif);
-  font-size: 0.98rem;
+  font-size: var(--text-base);
   line-height: 1.6;
   color: var(--text-secondary);
   margin: 0;
@@ -156,19 +154,19 @@
   justify-content: center;
   min-height: calc(100vh - 64px);
   text-align: center;
-  padding: 2rem;
+  padding: var(--space-6);
 }
 
 .center h1 {
   font-family: var(--font-display);
-  font-size: 2rem;
+  font-size: var(--text-2xl);
   color: var(--navy);
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
 }
 
 .center p {
   color: var(--text-secondary);
-  margin-bottom: 1.5rem;
+  margin-bottom: var(--space-5);
 }
 
 .spinner {
@@ -183,15 +181,15 @@
 .empty {
   background: var(--white);
   border: 1px solid var(--border);
-  border-radius: 1px;
-  padding: var(--space-2xl);
+  border-radius: var(--radius-card);
+  padding: var(--space-7);
   text-align: center;
 }
 
 .empty p {
   font-family: var(--font-serif);
   color: var(--text-secondary);
-  margin: 0 0 var(--space-md);
+  margin: 0 0 var(--space-4);
 }
 
 .link {
@@ -202,11 +200,11 @@
 
 /* Footer CTA shared with index */
 .footerNote {
-  margin-top: var(--space-2xl);
-  padding-top: var(--space-lg);
+  margin-top: var(--space-7);
+  padding-top: var(--space-5);
   border-top: 1px solid var(--border);
   font-family: var(--font-serif);
-  font-size: 0.95rem;
+  font-size: var(--text-base);
   color: var(--text-muted);
   text-align: center;
 }
@@ -215,7 +213,7 @@
 .topicGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: var(--space-md);
+  gap: var(--space-4);
 }
 
 .topicCard {
@@ -223,8 +221,8 @@
   background: var(--white);
   border: 1px solid var(--border);
   border-top: 2px solid var(--navy);
-  border-radius: 1px;
-  padding: var(--space-lg);
+  border-radius: var(--radius-card);
+  padding: var(--space-5);
   text-decoration: none;
   color: inherit;
   transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
@@ -238,16 +236,16 @@
 
 .topicCard h2 {
   font-family: var(--font-display);
-  font-size: 1.25rem;
+  font-size: var(--text-lg);
   font-weight: 700;
   color: var(--navy);
-  margin: 0 0 var(--space-xs);
+  margin: 0 0 var(--space-1);
   letter-spacing: -0.01em;
 }
 
 .topicCard p {
   font-family: var(--font-serif);
-  font-size: 0.9rem;
+  font-size: var(--text-base);
   line-height: 1.55;
   color: var(--text-muted);
   margin: 0;
