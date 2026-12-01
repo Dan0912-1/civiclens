@@ -24,29 +24,30 @@ export default function Dialog({ open, onClose, title, description, variant = 'd
   const ref = useRef(null)
   const titleId = useId()
   const descId = useId()
-  // Keep the content mounted while the exit plays.
-  const [closing, setClosing] = useState(false)
+  // `rendered` keeps the panel mounted while the exit plays. It is set
+  // during render, so the panel never unmounts and remounts on close.
+  const [rendered, setRendered] = useState(open)
+  if (open && !rendered) setRendered(true)
+  const closing = !open && rendered
 
   useEffect(() => {
     const el = ref.current
     if (!el) return
     if (open) {
-      setClosing(false)
       if (!el.open) {
         try { el.showModal() } catch { el.setAttribute('open', '') }
       }
       return
     }
-    if (!el.open) return
-    setClosing(true)
+    if (!el.open) { setRendered(false); return }
     let done = false
     const finish = () => {
       if (done) return
       done = true
       el.removeEventListener('animationend', onEnd)
       clearTimeout(timer)
-      setClosing(false)
       if (el.open) el.close()
+      setRendered(false)
     }
     const onEnd = e => { if (e.target === el) finish() }
     el.addEventListener('animationend', onEnd)
@@ -75,7 +76,7 @@ export default function Dialog({ open, onClose, title, description, variant = 'd
       onCancel={handleCancel}
       onClick={handleClick}
     >
-      {(open || closing) && (
+      {(open || rendered) && (
         <div className={styles.panel}>
           <header className={styles.header}>
             <div className={styles.titles}>

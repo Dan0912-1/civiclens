@@ -43,6 +43,10 @@
   .interactive:has(a[href]:active) {
     transform: scale(var(--press-scale));
   }
+  /* Only the card presses, never the card and the link (0.97 × 0.97). */
+  .interactive a[href]:active {
+    transform: none;
+  }
 }
 
 @media (hover: hover) {

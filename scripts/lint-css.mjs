@@ -134,7 +134,9 @@ const stats = { fontSizes: new Set(), hex: 0, rgba: 0, radius1px: 0, transitionA
 // A :hover rule must sit inside @media (hover: hover) (or (hover), or
 // (any-hover: hover)). Reported once per rule.
 const HOVER_GUARD = /^@media\b[^{]*\((?:any-)?hover(?:\s*:\s*hover)?\s*\)/
-const isHoverGuarded = stack => stack.some(s => HOVER_GUARD.test(s))
+// A negated query (`@media not all and (hover: hover)`) is the opposite of a
+// guard.
+const isHoverGuarded = stack => stack.some(s => HOVER_GUARD.test(s) && !/\bnot\b/i.test(s))
 
 // Keyframe names used by `animation` / `animation-name`, minus CSS-wide and
 // timing keywords and anything wrapped in :global().

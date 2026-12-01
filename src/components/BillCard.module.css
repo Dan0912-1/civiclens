@@ -30,6 +30,11 @@
   .card:has(.titleLink:active) {
     transform: scale(var(--press-scale));
   }
+  /* The card carries the press; the link itself stays put, so the title
+     isn't pressed twice (0.97 × 0.97 would go below the 0.96 floor). */
+  .titleLink:active {
+    transform: none;
+  }
 }
 
 /* Top accent line */
@@ -190,7 +195,7 @@
   color: inherit;
   line-height: inherit;
   text-align: left;
-  transition: color var(--dur-base) var(--ease-out);
+  transition: color var(--dur-base) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
 @media (hover: hover) {
