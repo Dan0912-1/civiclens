@@ -124,6 +124,8 @@ export default function Bookmarks() {
       setBookmarks(prev) // rollback on failure
       showToast('Could not remove bookmark', 'error')
     }
+    // BillCard plays the haptic for this outcome (error only; removing is silent).
+    return ok ? 'removed' : 'failed'
   }
 
   if (authLoading || loading) {

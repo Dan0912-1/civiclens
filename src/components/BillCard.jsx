@@ -49,6 +49,9 @@ function RelevanceMeter({ score }) {
 // current origin on web.
 const WEB_ORIGIN = 'https://capitolkey.org'
 
+// Resolves true only when the link was actually copied to the clipboard (no
+// Web Share API), so the caller can confirm the copy with a success haptic.
+// The share sheet gives its own feedback.
 function shareBill(bill, analysis) {
   const text = `${bill.title}: ${analysis?.headline || ''}`
   // Always use the production web URL so shared links work for recipients.
@@ -57,8 +60,13 @@ function shareBill(bill, analysis) {
   const url = `${origin}${billHref(bill, { canonical: true })}`
   if (navigator.share) {
     navigator.share({ title: bill.title, text, url }).catch(() => {})
-  } else {
-    try { navigator.clipboard?.writeText(`${text}\n${url}`)?.catch(() => {}) } catch {}
+    return Promise.resolve(false)
+  }
+  try {
+    const copied = navigator.clipboard?.writeText(`${text}\n${url}`)
+    return copied ? copied.then(() => true, () => false) : Promise.resolve(false)
+  } catch {
+    return Promise.resolve(false)
   }
 }
 
@@ -107,11 +115,14 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
 
   function onTouchEnd() {
     if (swipeOffset < -50 && onToggleBookmark) {
-      haptic('Medium')
+      // The commit itself gets Medium; only a failed save adds a second one.
+      haptic.medium()
       if (!isBookmarked && onTrackInteraction) {
         onTrackInteraction({ billId, actionType: 'bookmark', topicTag: analysis?.topic_tag })
       }
-      onToggleBookmark(billId, bill, analysis)
+      Promise.resolve(onToggleBookmark(billId, bill, analysis))
+        .then(result => { if (result === 'failed') haptic.error() })
+        .catch(() => {})
     }
     setSwipeOffset(0)
     swipeStart.current = null
@@ -321,7 +332,6 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
             <button
               className={styles.expandBtn}
               onClick={() => {
-                haptic('Light')
                 const next = !expanded
                 setExpanded(next)
                 if (next && onTrackInteraction) {
@@ -337,11 +347,17 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
                   className={`${styles.iconBtn} ${isBookmarked ? styles.bookmarkActive : ''}`}
                   onClick={e => {
                     e.stopPropagation()
-                    haptic('Medium')
                     if (!isBookmarked && onTrackInteraction) {
                       onTrackInteraction({ billId, actionType: 'bookmark', topicTag: analysis?.topic_tag })
                     }
-                    onToggleBookmark(billId, bill, analysis)
+                    // Haptic on the outcome, not the tap: success once the
+                    // save lands, error if it doesn't. Removing is silent.
+                    Promise.resolve(onToggleBookmark(billId, bill, analysis))
+                      .then(result => {
+                        if (result === 'added') haptic.success()
+                        else if (result === 'failed') haptic.error()
+                      })
+                      .catch(() => {})
                   }}
                   aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark this bill'}
                 >
@@ -352,7 +368,6 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
                 className={styles.iconBtn}
                 onClick={e => {
                   e.stopPropagation()
-                  haptic('Light')
                   // With an analysis loaded we open the advocacy-post composer
                   // so the user shares THEIR take, not just a link. Without an
                   // analysis there's nothing to advocate about yet, so fall
@@ -360,7 +375,7 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
                   if (analysis) {
                     setShareOpen(true)
                   } else {
-                    shareBill(bill, analysis)
+                    shareBill(bill, analysis).then(copied => { if (copied) haptic.success() })
                     setCopied(true)
                     setTimeout(() => setCopied(false), 2000)
                   }
@@ -376,7 +391,6 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
                 className={styles.contactRepBtn}
                 onClick={e => {
                   e.stopPropagation()
-                  haptic('Light')
                   // Opens in-app rather than punting to a third-party
                   // directory: the panel knows which chamber decides this bill
                   // and names the members when a state code is enough to.

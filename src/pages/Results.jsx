@@ -9,6 +9,7 @@ import {
 import { getApiBase } from '../lib/api'
 import { trackInteraction, computeLocalSummary, getLocalInteractions, syncLocalInteractions } from '../lib/interactions'
 import { phCapture } from '../lib/posthog'
+import { haptic } from '../lib/haptics'
 import { initPushNotifications } from '../lib/pushNotifications'
 import PushPrompt from '../components/PushPrompt.jsx'
 import { supabase, getSessionSafe } from '../lib/supabase'
@@ -429,6 +430,8 @@ export default function Results() {
   useEffect(() => { bookmarkedIdsRef.current = bookmarkedIds }, [bookmarkedIds])
   const bookmarkBusyRef = useRef(false)
 
+  // Resolves 'added' | 'removed' | 'failed' so BillCard can pick the haptic
+  // for the outcome (src/lib/haptics.js).
   const toggleBookmark = useCallback(async (billId, bill, analysis) => {
     if (!user || bookmarkBusyRef.current) return
     bookmarkBusyRef.current = true
@@ -437,10 +440,12 @@ export default function Results() {
         setBookmarkedIds(prev => { const next = new Set(prev); next.delete(billId); return next })
         const ok = await removeBookmark(user.id, billId)
         if (!ok) setBookmarkedIds(prev => new Set(prev).add(billId))
+        return ok ? 'removed' : 'failed'
       } else {
         setBookmarkedIds(prev => new Set(prev).add(billId))
         const ok = await addBookmark(user.id, billId, { bill, analysis })
         if (!ok) setBookmarkedIds(prev => { const next = new Set(prev); next.delete(billId); return next })
+        return ok ? 'added' : 'failed'
       }
     } finally { bookmarkBusyRef.current = false }
   }, [user])
@@ -616,13 +621,13 @@ export default function Results() {
         <div className={styles.tabBar}>
           <button
             className={`${styles.tab} ${activeTab === 'federal' ? styles.tabActive : ''}`}
-            onClick={() => { setActiveTab('federal'); setVisibleCount(BILLS_PER_PAGE); setActiveFilter('All') }}
+            onClick={() => { if (activeTab !== 'federal') haptic.selection(); setActiveTab('federal'); setVisibleCount(BILLS_PER_PAGE); setActiveFilter('All') }}
           >
             Federal
           </button>
           <button
             className={`${styles.tab} ${activeTab === 'state' ? styles.tabActive : ''}`}
-            onClick={() => { setActiveTab('state'); setVisibleCount(BILLS_PER_PAGE); setActiveFilter('All') }}
+            onClick={() => { if (activeTab !== 'state') haptic.selection(); setActiveTab('state'); setVisibleCount(BILLS_PER_PAGE); setActiveFilter('All') }}
           >
             {profile.state || 'State'}
           </button>
@@ -649,7 +654,7 @@ export default function Results() {
               <button
                 key={tag}
                 className={`${styles.filterBtn} ${activeFilter === tag ? styles.filterActive : ''}`}
-                onClick={() => setActiveFilter(tag)}
+                onClick={() => { if (activeFilter !== tag) haptic.selection(); setActiveFilter(tag) }}
               >
                 {tag}
               </button>

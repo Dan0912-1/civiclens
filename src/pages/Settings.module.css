@@ -230,3 +230,81 @@
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+/* This device: Haptics toggle */
+.signedOutNote {
+  margin-bottom: var(--space-6);
+}
+
+.toggleRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-4);
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: var(--space-4) var(--space-5);
+  cursor: pointer;
+}
+
+.toggleText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.toggleLabel {
+  font-family: var(--font-serif);
+  color: var(--navy);
+  font-weight: 600;
+  font-size: var(--text-base);
+}
+
+.toggleHint {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.switch {
+  flex: none;
+  margin: 0;
+  accent-color: var(--navy);
+  cursor: pointer;
+}
+
+/* Drawn switch for WebViews without <input switch> (before iOS 18). The off
+   track is --parchment-9 for 3:1 against the white row. Transitions collapse
+   under prefers-reduced-motion via the global rule in src/index.css. */
+.switchDrawn {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  width: 51px;
+  height: 31px;
+  border-radius: var(--radius-pill);
+  background: var(--parchment-9);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.switchDrawn::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.switchDrawn:checked {
+  background: var(--navy);
+}
+
+.switchDrawn:checked::before {
+  transform: translateX(20px);
+}

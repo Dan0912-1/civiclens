@@ -12,6 +12,7 @@ import AssignBillModal from '../components/AssignBillModal.jsx'
 import { syncGoogleGrades, syncSummary } from '../lib/googleClassroom'
 import styles from './ClassroomDetail.module.css'
 import { formatBillNumber } from '../lib/pageMeta'
+import { haptic } from '../lib/haptics'
 
 export default function ClassroomDetail() {
   const { id } = useParams()
@@ -231,6 +232,7 @@ export default function ClassroomDetail() {
   async function copyCode() {
     try {
       await navigator.clipboard.writeText(classroom.join_code)
+      haptic.success()
       setCodeCopied(true)
       setTimeout(() => setCodeCopied(false), 2000)
     } catch {}
@@ -329,7 +331,7 @@ export default function ClassroomDetail() {
         <div className={styles.tabs}>
           <button
             className={`${styles.tab} ${tab === 'assignments' ? styles.tabActive : ''}`}
-            onClick={() => setTab('assignments')}
+            onClick={() => { if (tab !== 'assignments') haptic.selection(); setTab('assignments') }}
           >
             Assignments
           </button>
@@ -337,6 +339,7 @@ export default function ClassroomDetail() {
             <button
               className={`${styles.tab} ${tab === 'students' ? styles.tabActive : ''}`}
               onClick={() => {
+                if (tab !== 'students') haptic.selection()
                 setTab('students')
                 if (!completionsData && !completionsLoading) loadCompletions()
               }}
@@ -347,7 +350,7 @@ export default function ClassroomDetail() {
           {isTeacher && (
             <button
               className={`${styles.tab} ${tab === 'dashboard' ? styles.tabActive : ''}`}
-              onClick={() => setTab('dashboard')}
+              onClick={() => { if (tab !== 'dashboard') haptic.selection(); setTab('dashboard') }}
             >
               Dashboard
             </button>
@@ -355,7 +358,7 @@ export default function ClassroomDetail() {
           {isTeacher && (
             <button
               className={`${styles.tab} ${tab === 'settings' ? styles.tabActive : ''}`}
-              onClick={() => setTab('settings')}
+              onClick={() => { if (tab !== 'settings') haptic.selection(); setTab('settings') }}
             >
               Settings
             </button>
