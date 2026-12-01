@@ -7,6 +7,7 @@ import { supabase, getSessionSafe } from '../lib/supabase'
 import usePullToRefresh from '../hooks/usePullToRefresh'
 import BillCard from '../components/BillCard.jsx'
 import AuthModal from '../components/AuthModal.jsx'
+import Icon from '../components/ui/Icon.jsx'
 import styles from './Bookmarks.module.css'
 import { stageDisplayLabel } from '../lib/billStage'
 
@@ -213,10 +214,7 @@ export default function Bookmarks() {
         {bookmarks.length === 0 ? (
           <div className={styles.empty}>
             <div className={styles.emptyIcon} aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"
-                      stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-              </svg>
+              <Icon name="bookmark" size={28} />
             </div>
             <h2 className={styles.emptyTitle}>No saved bills yet</h2>
             <p className={styles.emptyBody}>
@@ -243,7 +241,8 @@ export default function Bookmarks() {
                       color: 'var(--navy)',
                     }}
                   >
-                    ⚠️ Status changed from <strong>{prettyStage(bm.saved_status_stage)}</strong> to{' '}
+                    <Icon name="alert" size={16} className={styles.statusWarnIcon} />
+                    Status changed from <strong>{prettyStage(bm.saved_status_stage)}</strong> to{' '}
                     <strong>{prettyStage(bm.current_status_stage, bm.current_stage_versions)}</strong> since you saved this. The
                     analysis below reflects the earlier status. Open the bill for the latest take.
                   </div>

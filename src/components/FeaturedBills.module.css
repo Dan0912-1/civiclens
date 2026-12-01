@@ -20,7 +20,7 @@
   font-weight: 700;
   color: var(--navy);
   letter-spacing: -0.02em;
-  line-height: 1.1;
+  line-height: var(--leading-2xl);
 }
 
 .movingTitle em {
@@ -35,6 +35,7 @@
 .movingMeta {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   font-weight: 500;
   color: var(--text-muted);
   display: flex;
@@ -63,39 +64,16 @@
 }
 
 .billCard {
-  background: var(--white);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  padding: var(--space-5);
-  box-shadow: none;
-  transition: border-color 0.2s ease, background 0.2s ease;
+  /* Card (ruled, interactive) draws the surface, top rule and hover. */
   cursor: pointer;
-  position: relative;
-  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   text-align: left;
 }
 
-.billCard::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: var(--navy);
-}
 
-.billCard:hover {
-  border-color: var(--navy);
-  background: var(--parchment);
-}
 
-.billCard:focus-within {
-  border-color: var(--navy);
-}
 
 /* Stretched link: the title's link covers the whole card. */
 .billLink {
@@ -110,14 +88,20 @@
   z-index: 0;
 }
 
+/* Focus: the ring goes round the whole card (the link's stretched area),
+   in the same gap + ring as every other control. The card no longer clips
+   (overflow: hidden is gone), so the ring is never cut off. */
 .billLink:focus-visible {
   outline: none;
 }
 
 .billLink:focus-visible::after {
-  outline: 3px solid var(--navy);
-  outline-offset: -3px;
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 2px var(--focus-gap), 0 0 0 4px var(--focus-ring);
+  /* cover the card's own 1px border (and the 2px top rule) */
+  inset: -2px -1px -1px;
 }
+
 
 .billCardTop {
   display: flex;
@@ -127,55 +111,16 @@
   flex-wrap: wrap;
 }
 
-.statusBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-control);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  background: transparent;
-  border: 1px solid currentColor;
-}
 
-.status_active {
-  color: var(--status-failed);
-}
 
-.status_committee {
-  color: var(--status-pending);
-}
 
-.status_passed {
-  color: var(--status-active);
-}
 
-.statusDot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
 
-.topicPill {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-control);
-  background: transparent !important;
-  border: 1px solid currentColor;
-}
 
 .billId {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   color: var(--text-muted);
   font-weight: 500;
   letter-spacing: 0.05em;
@@ -190,9 +135,12 @@
   font-size: var(--text-md);
   font-weight: 700;
   color: var(--navy);
-  line-height: 1.2;
+  line-height: var(--leading-base);
   letter-spacing: -0.02em;
   margin: 0;
+}
+
+.billTitleText {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   line-clamp: 3;
@@ -204,7 +152,7 @@
   font-family: var(--font-serif);
   font-size: var(--text-base);
   color: var(--text-secondary);
-  line-height: 1.55;
+  line-height: var(--leading-base);
   padding-left: var(--space-3);
   border-left: 2px solid var(--amber);
 }
@@ -228,6 +176,7 @@
   display: block;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.12em;
@@ -261,6 +210,7 @@
 .relevanceLabel {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   font-weight: 600;
   color: var(--text-muted);
   text-transform: uppercase;
@@ -292,6 +242,7 @@
 .relevanceScore {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   font-weight: 600;
   color: var(--navy);
 }
@@ -299,6 +250,7 @@
 .readMore {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -306,8 +258,10 @@
   white-space: nowrap;
 }
 
-.billCard:hover .readMore {
-  color: var(--navy);
+@media (hover: hover) {
+  .billCard:hover .readMore {
+    color: var(--navy);
+  }
 }
 
 .profileHint {
@@ -324,11 +278,14 @@
   padding: var(--space-2) var(--space-3);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   font-weight: 600;
   cursor: pointer;
   margin-top: var(--space-1);
-  transition: all 0.15s ease;
-  text-align: center;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
 
 .profileHint:hover {
@@ -337,29 +294,9 @@
   color: var(--brass-12);  /* stays above 4.5:1 on parchment-4 */
 }
 
-/* ─── Skeleton loading state ─── */
-.skeleton {
-  cursor: default;
-  pointer-events: none;
-}
 
-.skeleton:hover {
-  transform: none;
-  box-shadow: none;
-}
 
-.skelLine {
-  height: 12px;
-  background: linear-gradient(90deg, var(--border-light) 0%, var(--parchment-4) 50%, var(--border-light) 100%);
-  background-size: 200% 100%;
-  border-radius: var(--radius-sm);
-  animation: shimmer 1.5s infinite;
-}
 
-@keyframes shimmer {
-  0%   { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
 
 /* ─── Tablet + mobile ─── */
 /* The section always renders exactly 3 bills (backend returns top3), so a

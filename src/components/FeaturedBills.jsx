@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { getApiBase } from '../lib/api'
 import { billHref } from '../lib/billUrl'
+import { Card, Skeleton, Tag } from './ui'
 import styles from './FeaturedBills.module.css'
 
 /**
@@ -22,33 +23,26 @@ import styles from './FeaturedBills.module.css'
  * changing the UI.
  */
 
-const TOPIC_STYLES = {
-  Education:    { bg: 'transparent', fg: 'var(--tag-education)' },
-  Healthcare:   { bg: 'transparent', fg: 'var(--tag-healthcare)' },
-  Environment:  { bg: 'transparent', fg: 'var(--tag-environment)' },
-  Economy:      { bg: 'transparent', fg: 'var(--tag-economy)' },
-  Housing:      { bg: 'transparent', fg: 'var(--tag-housing)' },
-  'Civil Rights': { bg: 'transparent', fg: 'var(--tag-civil_rights)' },
-  Immigration:  { bg: 'transparent', fg: 'var(--tag-immigration)' },
-  Other:        { bg: 'transparent', fg: 'var(--tag-other)' },
+const TOPIC_COLORS = {
+  Education:      'var(--tag-education)',
+  Healthcare:     'var(--tag-healthcare)',
+  Environment:    'var(--tag-environment)',
+  Economy:        'var(--tag-economy)',
+  Housing:        'var(--tag-housing)',
+  'Civil Rights': 'var(--tag-civil_rights)',
+  Immigration:    'var(--tag-immigration)',
+  Other:          'var(--tag-other)',
 }
 
+// Status kinds from /api/featured → Tag tones (same colors as before).
+const STATUS_TONES = { active: 'error', committee: 'warning', passed: 'success' }
+
 function StatusBadge({ label, kind }) {
-  return (
-    <span className={`${styles.statusBadge} ${styles['status_' + kind]}`}>
-      <span className={styles.statusDot} />
-      {label}
-    </span>
-  )
+  return <Tag tone={STATUS_TONES[kind] || 'neutral'} dot>{label}</Tag>
 }
 
 function TopicPill({ topic }) {
-  const s = TOPIC_STYLES[topic] || TOPIC_STYLES.Other
-  return (
-    <span className={styles.topicPill} style={{ background: s.bg, color: s.fg }}>
-      {topic}
-    </span>
-  )
+  return <Tag tone="navy" style={{ color: TOPIC_COLORS[topic] || TOPIC_COLORS.Other }}>{topic}</Tag>
 }
 
 function RelevanceBar({ score, isPersonalized }) {
@@ -148,12 +142,11 @@ export default function FeaturedBills() {
       {loading ? (
         <div className={styles.billGrid}>
           {[0, 1, 2].map(i => (
-            <div key={i} className={`${styles.billCard} ${styles.skeleton}`} aria-hidden="true">
-              <div className={styles.skelLine} style={{ width: '40%' }} />
-              <div className={styles.skelLine} style={{ width: '80%', height: '20px' }} />
-              <div className={styles.skelLine} style={{ width: '95%' }} />
-              <div className={styles.skelLine} style={{ width: '70%' }} />
-            </div>
+            <Card key={i} variant="ruled" padding="md" className={styles.billCard} aria-hidden="true">
+              <Skeleton width="40%" />
+              <Skeleton width="80%" height="var(--leading-base)" />
+              <Skeleton lines={2} />
+            </Card>
           ))}
         </div>
       ) : (
@@ -165,7 +158,7 @@ export default function FeaturedBills() {
               // The title is the card's link; its ::after stretches over the
               // whole card so the card stays clickable, while crawlers and
               // "open in new tab" get a real href.
-              <article key={row.slot} className={styles.billCard}>
+              <Card as="article" key={row.slot} variant="ruled" padding="md" interactive className={styles.billCard}>
                 <div className={styles.billCardTop}>
                   <StatusBadge label={row.status_label} kind={row.status_kind} />
                   {row.topic_tag && <TopicPill topic={row.topic_tag} />}
@@ -173,10 +166,15 @@ export default function FeaturedBills() {
                 <div className={styles.billId}>
                   {bill.type?.toUpperCase()} {bill.number} · {bill.congress}th Congress
                 </div>
+                {/* The 3-line clamp sits on a span inside the link, not on the
+                    h3 around it: a clamped (overflow: hidden) ancestor
+                    scrolled when the link took focus and cut the title. */}
                 <h3 className={styles.billTitle}>
                   {bill.type && bill.number ? (
-                    <Link className={styles.billLink} to={billHref(bill)} state={{ bill }}>{bill.title}</Link>
-                  ) : bill.title}
+                    <Link className={styles.billLink} to={billHref(bill)} state={{ bill }}>
+                      <span className={styles.billTitleText}>{bill.title}</span>
+                    </Link>
+                  ) : <span className={styles.billTitleText}>{bill.title}</span>}
                 </h3>
                 <div className={styles.impactLine}>
                   <span className={styles.ifPasses}>Latest action</span>
@@ -189,14 +187,14 @@ export default function FeaturedBills() {
                 </div>
                 <div className={styles.billFooter}>
                   <RelevanceBar score={score} isPersonalized={isPersonalized} />
-                  <span className={styles.readMore}>Read →</span>
+                  <span className={styles.readMore} aria-hidden="true">Read →</span>
                 </div>
                 {!isPersonalized && (
                   <Link className={styles.profileHint} to="/profile">
                     Build a profile for your personal match →
                   </Link>
                 )}
-              </article>
+              </Card>
             )
           })}
         </div>

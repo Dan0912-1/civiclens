@@ -58,6 +58,7 @@
 .heading {
   font-family: var(--font-display);
   font-size: var(--text-2xl);
+  line-height: var(--leading-2xl);
   font-weight: 700;
   color: var(--navy);
   letter-spacing: -0.02em;
@@ -68,6 +69,7 @@
   font-family: var(--font-serif);
   color: var(--text-secondary);
   font-size: var(--text-base);
+  line-height: var(--leading-base);
 }
 
 .grid {
@@ -106,14 +108,16 @@
   color: var(--amber);
 }
 
-.emptyIcon svg {
-  width: 30px;
-  height: 30px;
+.statusWarnIcon {
+  margin-right: var(--space-1);
+  vertical-align: -3px;
+  color: var(--warning-11);
 }
 
 .emptyTitle {
   font-family: var(--font-display);
   font-size: var(--text-lg);
+  line-height: var(--leading-lg);
   font-weight: 700;
   color: var(--navy);
   margin-bottom: var(--space-2);
@@ -124,7 +128,7 @@
 .emptyBody {
   color: var(--text-secondary);
   font-size: var(--text-base);
-  line-height: 1.55;
+  line-height: var(--leading-base);
   margin-bottom: var(--space-6);
 }
 
@@ -137,6 +141,7 @@
   font-family: var(--font-body);
   font-weight: 700;
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   transition: background 0.15s ease;
@@ -169,6 +174,7 @@
   font-family: var(--font-body);
   color: var(--navy);
   font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   font-weight: 700;
   letter-spacing: 0.04em;
 }
@@ -177,6 +183,7 @@
   font-family: var(--font-serif);
   color: var(--text-muted);
   font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   margin-top: 2px;
 }
 
@@ -215,7 +222,7 @@
 
 .skeleton {
   height: 280px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-card);
   background: linear-gradient(
     90deg,
     var(--parchment-4) 25%,

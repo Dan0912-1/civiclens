@@ -25,6 +25,7 @@ import { isReadBillAction, splitActionText } from '../lib/actionLinks'
 import { describeLatestAction } from '../lib/actionDate'
 import { formatBillText } from '../lib/billText'
 import { officialSummaryExcerpt } from '../lib/billSummary'
+import { Button, Card, Icon, Skeleton, Tag } from '../components/ui'
 import styles from './BillDetail.module.css'
 
 const API_BASE = getApiBase()
@@ -40,6 +41,20 @@ async function openInAppBrowser(url) {
   } catch {}
   // Fallback for web
   window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+// Topic tag text colors (the --tag-* tokens), keyed by TAG_COLORS' names.
+const TAG_TEXT = {
+  blue: 'var(--tag-education)',
+  green: 'var(--tag-healthcare)',
+  purple: 'var(--tag-economy)',
+  teal: 'var(--tag-environment)',
+  red: 'var(--tag-technology)',
+  orange: 'var(--tag-housing)',
+  violet: 'var(--tag-civil_rights)',
+  amber: 'var(--tag-immigration)',
+  slate: 'var(--tag-community)',
+  gray: 'var(--tag-other)',
 }
 
 const TAG_COLORS = {
@@ -862,23 +877,19 @@ export default function BillDetail() {
     return (
       <main className={styles.page}>
         <div className={styles.container}>
-          <div className={styles.skeletonBack} />
-          <div className={styles.skeletonHeader}>
-            <div className={styles.skeletonTag} />
-            <div className={styles.skeletonTitle} />
-            <div className={styles.skeletonLine} />
+          <div className={styles.skeletonHeader} aria-hidden="true">
+            <Skeleton width="120px" height="var(--control-md)" style={{ marginBottom: 'var(--space-6)' }} />
+            <Skeleton width="30%" />
+            <Skeleton width="90%" height="var(--leading-2xl)" style={{ margin: 'var(--space-3) 0' }} />
+            <Skeleton width="60%" />
           </div>
-          <div className={styles.skeletonAnalysis}>
-            <div className={styles.skeletonHeadline} />
-            <div className={styles.skeletonBar} />
-            <div className={styles.skeletonLine} />
-            <div className={styles.skeletonLine} style={{ width: '80%' }} />
-            <div className={styles.skeletonLine} style={{ width: '60%' }} />
-          </div>
-          <div className={styles.skeletonMeta}>
-            <div className={styles.skeletonLine} />
-            <div className={styles.skeletonLine} style={{ width: '70%' }} />
-          </div>
+          <Card variant="ruled" className={styles.skeletonCard} aria-hidden="true">
+            <Skeleton width="70%" height="var(--leading-lg)" style={{ marginBottom: 'var(--space-4)' }} />
+            <Skeleton lines={3} />
+          </Card>
+          <Card variant="ruled" className={styles.skeletonCard} aria-hidden="true">
+            <Skeleton lines={2} />
+          </Card>
         </div>
       </main>
     )
@@ -889,9 +900,9 @@ export default function BillDetail() {
       <main className={styles.page}>
         <div className={styles.container}>
           <p className={styles.error}>{error}</p>
-          <button className={styles.backBtn} onClick={() => navigate(returnTo)}>
-            ← Go back
-          </button>
+          <Button variant="quiet" iconStart="arrowLeft" className={styles.backBtn} onClick={() => navigate(returnTo)}>
+            Go back
+          </Button>
         </div>
       </main>
     )
@@ -900,16 +911,17 @@ export default function BillDetail() {
   return (
     <main className={styles.page}>
       <div className={styles.container}>
-        <button className={styles.backBtn} onClick={() => navigate(returnTo)}>
-          ← Back to results
-        </button>
+        <Button variant="quiet" iconStart="arrowLeft" className={styles.backBtn} onClick={() => navigate(returnTo)}>
+          Back to results
+        </Button>
 
         {gcrAssignmentId && (
           <div className={styles.assignmentBanner}>
             <div className={styles.assignmentBannerMain}>
               <span className={styles.assignmentBannerText}>
+                {gcrCompleted && <Icon name="check" size={16} className={styles.bannerCheck} />}
                 {gcrCompleted
-                  ? (gcrGradeNote || '✓ Submitted for credit in Google Classroom')
+                  ? (gcrGradeNote || 'Submitted for credit in Google Classroom')
                   : !user
                     ? 'This is your Google Classroom assignment. Sign in with your school Google account to get credit.'
                     : gcrError
@@ -921,26 +933,26 @@ export default function BillDetail() {
                           : 'This is your Google Classroom assignment. We submit it for credit automatically as you read.'}
               </span>
               {!gcrCompleted && (!user ? (
-                <button className={styles.markCompleteBtn} onClick={handleGoogleSignInForCredit}>
+                <Button variant="primary" className={styles.markCompleteBtn} onClick={handleGoogleSignInForCredit}>
                   Sign in with Google
-                </button>
+                </Button>
               ) : (gcrError || gcrManual) ? (
-                <button
+                <Button
+                  variant="primary"
                   className={styles.markCompleteBtn}
                   onClick={handleGcrComplete}
-                  disabled={gcrBusy}
-                  aria-busy={gcrBusy || undefined}
+                  loading={gcrBusy}
                 >
-                  {gcrBusy ? 'Submitting...' : 'Submit for credit'}
-                </button>
+                  Submit for credit
+                </Button>
               ) : null)}
               {/* The one failure the student can fix themselves: they're signed
                   in with an account that isn't on the Google Classroom roster.
                   Re-running Google sign-in lets them pick the school one. */}
               {gcrCompleted && gcrNeedsSchoolAccount && (
-                <button className={styles.markCompleteBtn} onClick={handleGoogleSignInForCredit}>
+                <Button variant="secondary" className={styles.markCompleteBtn} onClick={handleGoogleSignInForCredit}>
                   Switch Google account
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -964,20 +976,21 @@ export default function BillDetail() {
           <div className={styles.assignmentBanner}>
             <div className={styles.assignmentBannerMain}>
               <span className={styles.assignmentBannerText}>
+                {assignmentCompleted && <Icon name="check" size={16} className={styles.bannerCheck} />}
                 {assignmentCompleted
-                  ? '✓ You finished this assignment'
+                  ? 'You finished this assignment'
                   : 'Assigned by your class — mark done when you finish reading'}
               </span>
               {!assignmentCompleted && (
-                <button
+                <Button
+                  variant="primary"
                   className={styles.markCompleteBtn}
                   onClick={handleMarkComplete}
-                  disabled={markCompleteBusy}
-                  aria-busy={markCompleteBusy || undefined}
+                  loading={markCompleteBusy}
                   title="Tells your teacher you've read the bill"
                 >
-                  {markCompleteBusy ? 'Saving…' : 'Mark assignment done'}
-                </button>
+                  Mark assignment done
+                </Button>
               )}
             </div>
             {assignmentInstructions && (
@@ -991,16 +1004,16 @@ export default function BillDetail() {
         <div className={styles.header}>
           <div className={styles.headerMeta}>
             {analysis && (
-              <span className={`${styles.tag} ${styles[`tag_${tagColor}`]}`}>
+              <Tag tone="navy" style={{ color: TAG_TEXT[tagColor] }}>
                 {analysis.topic_tag}
-              </span>
+              </Tag>
             )}
             <span className={styles.billId}>
               {billHeaderLabel}
             </span>
-            <span className={styles.chamber}>
+            <Tag tone="neutral">
               {bill?.originChamber || detail?.originChamber || 'Congress'}
-            </span>
+            </Tag>
           </div>
           <h1 className={styles.title}>{displayTitle}</h1>
           {headerAction && (() => {
@@ -1017,8 +1030,9 @@ export default function BillDetail() {
               which put it about two screens down for a first-time visitor.
               This keeps it one tap from the top. */}
           {bill && (
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              iconStart="question"
               className={styles.askJump}
               onClick={() => {
                 const section = document.getElementById('ask')
@@ -1027,22 +1041,18 @@ export default function BillDetail() {
                 section.querySelector('textarea')?.focus({ preventScroll: true })
               }}
             >
-              <span className={styles.askJumpIcon} aria-hidden="true">?</span>
               Ask a question about this bill
-            </button>
+            </Button>
           )}
         </div>
 
         {/* What this bill does: the official summary, no profile needed.
             Space is held while the detail request loads so nothing jumps. */}
         {loading && !detail ? (
-          <div className={styles.skeletonAnalysis} aria-hidden="true">
-            <div className={styles.skeletonLine} style={{ width: '35%' }} />
-            <div className={styles.skeletonLine} />
-            <div className={styles.skeletonLine} />
-            <div className={styles.skeletonLine} style={{ width: '90%' }} />
-            <div className={styles.skeletonLine} style={{ width: '60%' }} />
-          </div>
+          <Card variant="plain" className={styles.skeletonCard} aria-hidden="true">
+            <Skeleton width="35%" style={{ marginBottom: 'var(--space-3)' }} />
+            <Skeleton lines={4} />
+          </Card>
         ) : detail ? (
           <OfficialSummary
             summary={officialSummary}
@@ -1070,8 +1080,8 @@ export default function BillDetail() {
             8: 5, // Signed / chaptered
           }
           return (
-            <div className={styles.progressSection}>
-              <h3 className={styles.progressHeading}>Bill progress</h3>
+            <Card as="section" variant="ruled" className={styles.progressSection} aria-labelledby="bill-progress-heading">
+              <h3 id="bill-progress-heading" className={styles.progressHeading}>Bill progress</h3>
               <div className={styles.progressBar}>
                 {labels.map((label, i) => {
                   const stage = i + 1
@@ -1110,13 +1120,16 @@ export default function BillDetail() {
 
             {detail.history?.length > 0 && (
               <>
-                <button
+                <Button
+                  variant="quiet"
+                  block
+                  iconEnd={historyOpen ? 'chevronUp' : 'chevronDown'}
                   className={styles.historyToggle}
                   onClick={() => setHistoryOpen(o => !o)}
                   aria-expanded={historyOpen}
                 >
-                  {historyOpen ? 'Hide history ↑' : `Show full history (${detail.history.length}) ↓`}
-                </button>
+                  {historyOpen ? 'Hide history' : `Show full history (${detail.history.length})`}
+                </Button>
 
                 {historyOpen && (
                   <div className={styles.historyTimeline}>
@@ -1130,24 +1143,27 @@ export default function BillDetail() {
                       </div>
                     ))}
                     {detail.history.length > 20 && (
-                      <button
+                      <Button
+                        variant="quiet"
+                        size="sm"
+                        iconEnd="external"
                         className={styles.historyMore}
                         onClick={() => openInAppBrowser(billUrl)}
                       >
-                        View all on LegiScan →
-                      </button>
+                        View all on LegiScan
+                      </Button>
                     )}
                   </div>
                 )}
               </>
             )}
-          </div>
+          </Card>
           )
         })()}
 
         {/* Personalized analysis */}
         {analysis ? (
-          <div className={styles.analysisSection}>
+          <Card variant="ruled" className={styles.analysisSection}>
             <div className={`${styles.headline} ${styles[`headline_${tagColor}`]}`}>
               {analysis.headline}
             </div>
@@ -1202,16 +1218,15 @@ export default function BillDetail() {
                       <p className={styles.actionHow}>{
                         shown.map((part, j) =>
                           part.href
-                            ? <span key={j}><a href={part.href} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--amber)', textDecoration: 'underline' }}>{part.text}</a>{part.trailing}</span>
+                            ? <span key={j}><a href={part.href} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--brass-11)', textDecoration: 'underline' }}>{part.text}</a>{part.trailing}</span>
                             : part.text
                         )
                       }</p>
                       <div className={styles.actionMeta}>
                         {hasFinder && (
-                          <button className={styles.actionRepBtn} onClick={() => setRepsOpen(true)}>
-                            <span>Contact your lawmakers</span>
-                            <span aria-hidden="true">→</span>
-                          </button>
+                          <Button variant="secondary" iconEnd="arrowRight" className={styles.actionRepBtn} onClick={() => setRepsOpen(true)}>
+                            Contact your lawmakers
+                          </Button>
                         )}
                         {a.time && <span className={styles.actionTime}>~{a.time}</span>}
                       </div>
@@ -1227,25 +1242,29 @@ export default function BillDetail() {
                 ? analysis.sources.join(' and ')
                 : 'bill data from our database'}
             </div>
-          </div>
+          </Card>
         ) : personalizationError ? (
-          <div className={styles.loadingAnalysis} role="status">
+          <Card variant="plain" className={styles.loadingAnalysis} role="status">
             <span>
               Your personal summary is taking longer than usual. The bill&apos;s
               details, progress and full text are below, and you can still ask
               questions about it.
             </span>
-            <button
+            <Button
+              variant="secondary"
+              iconStart="refresh"
               className={styles.retryBtn}
               onClick={() => retryPersonalization()}
             >
               Try again
-            </button>
-          </div>
+            </Button>
+          </Card>
         ) : noProfile ? (
-          <div className={styles.loadingAnalysis}>
+          <Card variant="plain" className={styles.loadingAnalysis}>
             <span>Want this explained for you? Add your state and interests.</span>
-            <button
+            {/* One primary per view: an assignment banner's button outranks this. */}
+            <Button
+              variant={assignmentId || gcrAssignmentId ? 'secondary' : 'primary'}
               className={styles.retryBtn}
               onClick={() => navigate('/profile', {
                 state: {
@@ -1261,17 +1280,17 @@ export default function BillDetail() {
               })}
             >
               Complete your profile
-            </button>
-          </div>
+            </Button>
+          </Card>
         ) : (
-          <div className={styles.loadingAnalysis} role="status">
+          <Card variant="plain" className={styles.loadingAnalysis} role="status">
             <div className={styles.spinner} />
             <span>
               {personalizeSlow
                 ? 'Still working on your personal summary. Long bills take a little longer.'
                 : 'Personalizing this bill for you...'}
             </span>
-          </div>
+          </Card>
         )}
 
         {/* Follow-up questions. Works without a profile or a finished
@@ -1303,10 +1322,7 @@ export default function BillDetail() {
         {/* One canonical entrance to an immersive document reader. */}
         <section className={styles.billTextSection} aria-labelledby="bill-text-card-heading">
           <span className={styles.billTextIcon} aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="24" height="24">
-              <path d="M7 3.75h6.6L18 8.15v12.1H7z" />
-              <path d="M13.5 3.9v4.4h4.35M9.5 12h6M9.5 15h6" />
-            </svg>
+            <Icon name="document" size={24} />
           </span>
           <span className={styles.billTextCardCopy}>
             <span className={styles.billTextEyebrow}>Official source document</span>
@@ -1315,15 +1331,16 @@ export default function BillDetail() {
               Open a focused, readable copy without leaving CapitolKey.
             </span>
           </span>
-          <button
+          <Button
             ref={billTextTriggerRef}
+            variant="secondary"
+            iconEnd="arrowRight"
             className={styles.billTextLaunchButton}
             onClick={handleOpenFullText}
             aria-haspopup="dialog"
           >
-            <span>Read full text</span>
-            <span aria-hidden="true">→</span>
-          </button>
+            Read full text
+          </Button>
         </section>
 
         {fullTextOpen && (
@@ -1428,8 +1445,8 @@ export default function BillDetail() {
 
         {/* Bill metadata from detail API */}
         {detail && (
-          <div className={styles.metaSection}>
-            <h3 className={styles.metaHeading}>Bill details</h3>
+          <Card as="section" variant="ruled" className={styles.metaSection} aria-labelledby="bill-details-heading">
+            <h3 id="bill-details-heading" className={styles.metaHeading}>Bill details</h3>
             <div className={styles.metaGrid}>
               {sponsorLine && (
                 <div className={styles.metaItem}>
@@ -1468,15 +1485,16 @@ export default function BillDetail() {
                 </div>
               )}
             </div>
-          </div>
+          </Card>
         )}
 
         <div className={styles.footer}>
           <div className={styles.footerActions}>
             {user && (
-              <button
-                className={`${styles.footerBtn} ${bookmarked ? styles.footerBtnActive : ''}`}
-                disabled={bookmarkBusy}
+              <Button
+                variant="secondary"
+                iconStart={bookmarked ? 'bookmarkFilled' : 'bookmark'}
+                loading={bookmarkBusy}
                 onClick={async () => {
                   if (bookmarkBusy) return
                   setBookmarkBusy(true)
@@ -1496,11 +1514,13 @@ export default function BillDetail() {
                   } finally { setBookmarkBusy(false) }
                 }}
               >
-                {bookmarked ? '★ Saved' : '☆ Save'}
-              </button>
+                {bookmarked ? 'Saved' : 'Save'}
+              </Button>
             )}
-            <button
-              className={styles.footerBtn}
+            {/* A copy confirms inline (checkmark + label), not with a toast. */}
+            <Button
+              variant="secondary"
+              iconStart={shareMsg === 'copied' ? 'check' : 'share'}
               onClick={async () => {
                 const WEB_ORIGIN = 'https://capitolkey.org'
                 const origin = window.location.origin.startsWith('capacitor://') ? WEB_ORIGIN : window.location.origin
@@ -1514,28 +1534,31 @@ export default function BillDetail() {
                   try {
                     await navigator.clipboard.writeText(text)
                     haptic.success()
-                    setShareMsg('Link copied!')
-                  } catch { setShareMsg('Could not copy') }
+                    setShareMsg('copied')
+                  } catch { setShareMsg('failed') }
                   setTimeout(() => setShareMsg(''), 2000)
                 }
               }}
             >
-              {shareMsg || 'Share'}
-            </button>
-            <button
-              className={styles.footerBtn}
+              <span aria-live="polite">
+                {shareMsg === 'copied' ? 'Link copied' : shareMsg === 'failed' ? 'Could not copy' : 'Share'}
+              </span>
+            </Button>
+            <Button
+              variant="secondary"
               onClick={() => setRepsOpen(true)}
             >
-              Contact Lawmakers
-            </button>
+              Contact lawmakers
+            </Button>
             {user && (
               <div className={styles.assignWrapper} ref={assignRef}>
-                <button
-                  className={styles.footerBtn}
+                <Button
+                  variant="secondary"
                   onClick={handleAssignOpen}
+                  aria-expanded={assignOpen}
                 >
-                  Assign to Class
-                </button>
+                  Assign to class
+                </Button>
                 {assignOpen && (
                   <div className={styles.assignDropdown}>
                     <button

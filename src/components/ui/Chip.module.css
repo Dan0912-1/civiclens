@@ -1,0 +1,116 @@
+/* Chip — an interactive, compact choice (a suggestion, a filter).
+   Tag — a static label (topic, status, chamber). Tags are true labels, so
+   they keep the small uppercase mono treatment; chips are sentence case. */
+
+.chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: var(--control-sm);
+  min-width: var(--hit-target-min);
+  padding: 0 var(--space-3);
+  margin: 0;
+  background: var(--white);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+/* 32px to the eye, 44×44 to a finger. */
+@media (pointer: coarse) {
+  .chip::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--hit-target));
+    height: max(100%, var(--hit-target));
+    transform: translate(-50%, -50%);
+  }
+}
+
+@media (hover: hover) {
+  .chip:hover {
+    border-color: var(--brass);
+    color: var(--brass-11);
+    background: var(--parchment-4);
+  }
+  .selected:hover {
+    background: var(--navy-10);
+    border-color: var(--navy-10);
+    color: var(--white);
+  }
+}
+
+.chip:active {
+  transform: scale(var(--press-scale));
+}
+
+.chip:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--focus-gap), 0 0 0 4px var(--focus-ring);
+}
+
+.selected {
+  background: var(--navy);
+  border-color: var(--navy);
+  color: var(--white);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip:active { transform: none; }
+}
+
+/* ── Tag ───────────────────────────────────────────────────────────── */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Neutral tags draw a hairline instead of a currentColor border. */
+.tone_neutral { color: var(--text-muted); border-color: var(--border); }
+.tone_navy    { color: var(--navy); }
+.tone_brass   { color: var(--brass-11); }
+.tone_success { color: var(--status-active); }
+.tone_warning { color: var(--status-pending); }
+.tone_error   { color: var(--status-failed); }
+.tone_house   { color: var(--house-text); }
+.tone_senate  { color: var(--senate-text); }
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+}

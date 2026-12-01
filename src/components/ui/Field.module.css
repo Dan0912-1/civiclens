@@ -1,0 +1,114 @@
+/* Field — label, optional hint, the control, and an inline error. */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.label {
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.hint {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+
+.error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: 600;
+  color: var(--error-9);  /* 6.0:1 on parchment, 6.5:1 on white */
+}
+
+.error svg {
+  margin-top: 2px;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── Input ─────────────────────────────────────────────────────────── */
+.inputWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.inputIcon {
+  position: absolute;
+  left: var(--space-4);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-md);
+  padding: var(--space-3) var(--space-4);
+  background: var(--white);
+  color: var(--text-primary);
+  border: 1px solid var(--navy-8);
+  border-radius: var(--radius-control);
+  font-family: var(--font-body);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.lg {
+  min-height: var(--control-lg);
+}
+
+.withIcon {
+  padding-left: calc(var(--space-4) + 20px + var(--space-3));
+}
+
+.input::placeholder {
+  color: var(--text-muted);
+}
+
+@media (hover: hover) {
+  .input:hover {
+    border-color: var(--navy);
+  }
+}
+
+/* A real focus ring: the same gap + ring every control uses. */
+.input:focus,
+.input:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--navy);
+  box-shadow: 0 0 0 2px var(--focus-gap), 0 0 0 4px var(--focus-ring);
+}
+
+.input[aria-invalid='true'] {
+  border-color: var(--error-9);
+}
+
+.input[aria-invalid='true']:focus {
+  box-shadow: 0 0 0 2px var(--focus-gap), 0 0 0 4px var(--error-9);
+}

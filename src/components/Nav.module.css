@@ -10,6 +10,7 @@
   font-weight: 700;
   z-index: 101;
   font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 .skipLink:focus {
   top: calc(env(safe-area-inset-top, 0px) + 0px);
@@ -72,6 +73,7 @@
 .barBot { transform: translateY(-7px) rotate(-45deg); }
 
 .logo {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -96,6 +98,7 @@
 .logoText {
   font-family: var(--font-display);
   font-size: var(--text-md);
+  line-height: var(--leading-base);
   font-weight: 700;
   letter-spacing: 0.02em;
   white-space: nowrap;
@@ -123,6 +126,7 @@
   background: var(--amber);
   color: var(--navy);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   vertical-align: 1px;
@@ -137,6 +141,7 @@
   padding: var(--space-2) var(--space-5);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -184,8 +189,10 @@
 }
 
 .signIn {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   color: var(--white-a11);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -205,12 +212,14 @@
 }
 
 .cta {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   background: var(--amber);
   color: var(--navy);
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-control);
   font-weight: 700;
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   transition: background 0.15s ease;
@@ -227,6 +236,7 @@
   color: var(--white-a11);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -261,6 +271,7 @@
   justify-content: center;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   font-weight: 700;
 }
 
@@ -282,6 +293,7 @@
   .cta {
     padding: var(--space-2) var(--space-2);
     font-size: var(--text-xs);
+    line-height: var(--leading-xs);
     letter-spacing: 0.08em;
   }
 }

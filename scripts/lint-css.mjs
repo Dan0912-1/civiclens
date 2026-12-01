@@ -7,6 +7,8 @@
 //   3. font-size below the 12px floor (px, rem, em, and the min of clamp())
 //   4. raw hex colors in CSS Modules (use a token from src/index.css)
 //   5. literal fontSize in JSX inline styles (use a --text-* token)
+//   6. emoji or symbol glyphs (✓ ★ ⚠ 📍 ...) in JS/JSX: use <Icon> from
+//      src/components/ui/Icon.jsx, one icon set at one stroke weight
 //
 // Also prints informational counts (distinct font sizes, hex/rgba literals,
 // literal 1px radii) so design-system PRs can report what is left.
@@ -175,10 +177,16 @@ for (const [f, decls] of parsed) {
   }
 }
 
+// Pictographs, dingbats, misc symbols, stars, variation selector 16, and
+// their \u escapes. Arrows (→ ↗) are typography, not icons, and are allowed.
+const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}]|\\u(?:2605|2606|2713|2714|26A0)/iu
+
 for (const [f, src] of jsSources) {
   const lines = src.split('\n')
   lines.forEach((text, i) => {
     if (/^\s*(\/\/|\*)/.test(text)) return
+    const emoji = EMOJI.exec(text)
+    if (emoji) report(f, i + 1, 'jsx-emoji', `"${emoji[0]}" used as an icon — use <Icon name="..."> (src/components/ui/Icon.jsx)`)
     for (const v of varUses(text)) {
       if (!defined.has(v)) report(f, i + 1, 'undefined-var', `${v} is not defined`)
     }

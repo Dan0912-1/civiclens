@@ -213,9 +213,12 @@
   --leading-base: 1.5rem;   /* 24 */
   --leading-md:   1.75rem;  /* 28 */
   --leading-lg:   1.75rem;  /* 28 */
-  --leading-xl:   2.25rem;  /* 36 */
-  --leading-2xl:  2.75rem;  /* 44 */
-  --leading-3xl:  3.5rem;   /* 56 */
+  /* The three fluid steps keep leading at size + 8px, so they flex with the
+     size: 32→36, 36→44, 44→56. Fixed values left a 36px phone headline at
+     1.55 leading. */
+  --leading-xl:   calc(var(--text-xl) + 0.5rem);   /* 32 → 36 */
+  --leading-2xl:  calc(var(--text-2xl) + 0.5rem);  /* 36 → 44 */
+  --leading-3xl:  calc(var(--text-3xl) + 0.5rem);  /* 44 → 56 */
 
   /* Spacing — 4px base */
   --space-1: 0.25rem;  /* 4 */
@@ -238,16 +241,26 @@
   /* Minimum touch target (WCAG 2.5.5 / Apple HIG). Controls that look
      smaller extend an invisible ::after hit area to this size. */
   --hit-target: 2.75rem;  /* 44 */
+  /* WCAG 2.5.8 floor for anything interactive, on any pointer. */
+  --hit-target-min: 1.5rem;  /* 24 */
+
+  /* Control heights (Button, IconButton, inputs, SegmentedControl) */
+  --control-sm: 2rem;      /* 32 — dense rows; hit area grows to 44 on touch */
+  --control-md: 2.75rem;   /* 44 — default */
+  --control-lg: 3.25rem;   /* 52 — page-level CTAs */
+
+  /* Focus ring, drawn with box-shadow so it follows the radius: a gap in the
+     surface color, then the ring. Navy on white/parchment is 15.9:1+; dark
+     surfaces set --focus-ring: var(--white) and --focus-gap: var(--navy). */
+  --focus-ring: var(--navy);
+  --focus-gap:  var(--white);
 
   /* Radius roles — square, institutional */
   --radius-control: 1px;    /* buttons, inputs, chips, tags, badges */
   --radius-card:    1px;    /* cards, panels, modals, banners */
   --radius-pill:    999px;  /* the few true pills */
-  /* Legacy rounded radii, still used by a handful of components */
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 20px;
+  /* The legacy rounded radii (--radius-sm/md/lg/xl, 6–20px) are gone: their
+     17 uses moved onto the three roles above in phase 2. */
 
   /* Shadows */
   --shadow-sm: 0 1px 3px var(--navy-a3);
@@ -263,6 +276,12 @@
   --dur-base:   320ms;
   --dur-slow:   520ms;
   --dur-xslow:  720ms;
+  /* Press feedback (Button, Chip, SegmentedControl) and Toast. The toast
+     leaves faster than it arrives. */
+  --dur-press:     150ms;
+  --press-scale:   0.97;   /* never below 0.96 */
+  --dur-toast-in:  240ms;
+  --dur-toast-out: 160ms;
 }
 
 html {

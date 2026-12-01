@@ -5,6 +5,7 @@ import { loadProfile, saveProfile, normalizeProfileAge } from '../lib/userProfil
 import { phCapture } from '../lib/posthog'
 import { haptic } from '../lib/haptics'
 import AuthModal from '../components/AuthModal.jsx'
+import { Button, Icon } from '../components/ui'
 import styles from './Profile.module.css'
 
 const US_STATES = [
@@ -59,16 +60,17 @@ const US_STATES = [
   { code: 'WY', name: 'Wyoming' },
 ]
 
+// Icons come from the id: <Icon name={id} /> (src/components/ui/Icon.jsx).
 const INTERESTS = [
-  { id: 'education',   label: 'Education',     emoji: '📚' },
-  { id: 'environment', label: 'Environment',   emoji: '🌿' },
-  { id: 'economy',     label: 'Economy & Jobs', emoji: '💼' },
-  { id: 'healthcare',  label: 'Healthcare',    emoji: '🏥' },
-  { id: 'technology',  label: 'Technology',    emoji: '💻' },
-  { id: 'housing',     label: 'Housing',       emoji: '🏠' },
-  { id: 'immigration', label: 'Immigration',   emoji: '🌎' },
-  { id: 'civil_rights',label: 'Civil Rights',  emoji: '⚖️' },
-  { id: 'community',   label: 'Community',     emoji: '🤝' },
+  { id: 'education',   label: 'Education' },
+  { id: 'environment', label: 'Environment' },
+  { id: 'economy',     label: 'Economy & Jobs' },
+  { id: 'healthcare',  label: 'Healthcare' },
+  { id: 'technology',  label: 'Technology' },
+  { id: 'housing',     label: 'Housing' },
+  { id: 'immigration', label: 'Immigration' },
+  { id: 'civil_rights',label: 'Civil Rights' },
+  { id: 'community',   label: 'Community' },
 ]
 
 // Household options cover both ends of the audience: a 16-year-old living at
@@ -301,7 +303,7 @@ export default function Profile() {
           {[1, 2, 3].map(n => (
             <div key={n} className={styles.progressStep}>
               <div className={`${styles.dot} ${step >= n ? styles.dotActive : ''} ${step > n ? styles.dotDone : ''}`}>
-                {step > n ? '✓' : n}
+                {step > n ? <Icon name="check" size={16} label="Done" /> : n}
               </div>
               <span className={styles.progressLabel}>
                 {n === 1 ? 'Basics' : n === 2 ? 'Your situation' : 'Your interests'}
@@ -481,7 +483,7 @@ export default function Profile() {
                     className={`${styles.interestBtn} ${profile.interests.includes(i.id) ? styles.interestActive : ''}`}
                     onClick={() => toggleInterest(i.id)}
                   >
-                    <span className={styles.interestEmoji}>{i.emoji}</span>
+                    <Icon name={i.id} size={24} className={styles.interestIcon} />
                     <span>{i.label}</span>
                   </button>
                 ))}
@@ -499,7 +501,10 @@ export default function Profile() {
                     const interest = INTERESTS.find(i => i.id === interestId)
                     return (
                       <div key={interestId} className={styles.subInterestGroup}>
-                        <span className={styles.subInterestCategory}>{interest?.emoji} {interest?.label}</span>
+                        <span className={styles.subInterestCategory}>
+                          {interest && <Icon name={interest.id} size={16} />}
+                          {interest?.label}
+                        </span>
                         <div className={styles.subInterestChips}>
                           {subs.map(sub => (
                             <button
@@ -519,20 +524,19 @@ export default function Profile() {
             </div>
           )}
 
-          {error && <p className={styles.error}>{error}</p>}
+          {error && <p className={styles.error} role="alert">{error}</p>}
 
           <div className={styles.navRow}>
             {step > 1 && (
-              <button className={styles.backBtn} onClick={() => { setStep(s => s - 1); setError('') }}>
-                ← Back
-              </button>
+              <Button variant="quiet" iconStart="arrowLeft" onClick={() => { setStep(s => s - 1); setError('') }}>
+                Back
+              </Button>
             )}
-            <button
-              className={`${styles.nextBtn} ${!canAdvance() ? styles.nextBtnDisabled : ''}`}
-              onClick={handleNext}
-            >
-              {step === 3 ? (isAssignmentReturn ? 'Continue to your assignment →' : 'Show me my legislation →') : 'Next →'}
-            </button>
+            {/* Never pre-disabled (the greyed button was 2.91:1): a click
+                with fields missing explains what's needed in the error above. */}
+            <Button variant="primary" iconEnd="arrowRight" onClick={handleNext}>
+              {step === 3 ? (isAssignmentReturn ? 'Continue to your assignment' : 'Show me my legislation') : 'Next'}
+            </Button>
           </div>
 
         </div>
