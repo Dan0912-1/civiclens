@@ -1,6 +1,6 @@
 import { forwardRef } from 'react'
 import Icon from './Icon.jsx'
-import { buttonClassName } from './Button.jsx'
+import { buttonClassName, swallow } from './Button.jsx'
 import styles from './Button.module.css'
 
 // Square icon-only button: 32 / 44 / 52, same states as Button. `label` is
@@ -8,7 +8,7 @@ import styles from './Button.module.css'
 //
 // TODO(haptics): Phase 5 adds press haptics on native builds.
 const IconButton = forwardRef(function IconButton(
-  { icon, label, variant = 'quiet', size = 'md', inverse = false, loading = false, disabled = false, pressed, className = '', type = 'button', ...rest },
+  { icon, label, variant = 'quiet', size = 'md', inverse = false, loading = false, disabled = false, pressed, className = '', type = 'button', onClick, ...rest },
   ref,
 ) {
   const iconSize = size === 'lg' ? 24 : size === 'sm' ? 16 : 20
@@ -20,8 +20,10 @@ const IconButton = forwardRef(function IconButton(
       aria-label={label}
       title={label}
       aria-pressed={pressed}
-      disabled={disabled || loading}
+      disabled={disabled}
+      aria-disabled={loading || undefined}
       aria-busy={loading || undefined}
+      onClick={loading ? swallow : onClick}
       {...rest}
     >
       {loading

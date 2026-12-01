@@ -489,6 +489,9 @@
 
 .send {
   flex-shrink: 0;
+  /* The one-line textarea's height, from the same tokens: one line box +
+     its padding + its border. It grows; the button doesn't. */
+  min-height: calc(var(--leading-base) + 2 * var(--space-3) + 2px);
   min-width: 84px;
 }
 

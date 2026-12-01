@@ -11,13 +11,22 @@ import styles from './Button.module.css'
 //   - One primary per view; labels are verbs in sentence case (no uppercase
 //     transform here, ever).
 //   - `loading` shows a spinner, keeps the label, and disables the button
-//     while the request is in flight (aria-busy).
+//     while the request is in flight: aria-disabled + aria-busy, clicks (and
+//     form submits) swallowed. Not native `disabled`, which would drop
+//     keyboard focus to <body> mid-request.
 //   - Don't pre-disable submit buttons: let the click through and validate
 //     inline (see Field's `error`). `disabled` is for actions that are truly
 //     unavailable.
 //
 // TODO(haptics): Phase 5 wires a light impact on press for native builds
 // (src/lib/haptics.js). Leave it to that phase; don't import haptics here.
+
+// While loading: no second request, and no form submit (preventDefault on a
+// submit button's click cancels the submission, Enter-key submits included).
+export function swallow(e) {
+  e.preventDefault()
+  e.stopPropagation()
+}
 
 export function buttonClassName({ variant = 'secondary', size = 'md', block = false, inverse = false, loading = false, iconOnly = false, className = '' } = {}) {
   return [
@@ -46,6 +55,7 @@ const Button = forwardRef(function Button(
     href,
     type,
     className = '',
+    onClick,
     children,
     ...rest
   },
@@ -64,18 +74,20 @@ const Button = forwardRef(function Button(
   )
 
   if (to != null) {
-    return <Link ref={ref} to={to} className={cls} {...rest}>{content}</Link>
+    return <Link ref={ref} to={to} className={cls} onClick={onClick} {...rest}>{content}</Link>
   }
   if (href != null) {
-    return <a ref={ref} href={href} className={cls} {...rest}>{content}</a>
+    return <a ref={ref} href={href} className={cls} onClick={onClick} {...rest}>{content}</a>
   }
   return (
     <button
       ref={ref}
       type={type || 'button'}
       className={cls}
-      disabled={disabled || loading}
+      disabled={disabled}
+      aria-disabled={loading || undefined}
       aria-busy={loading || undefined}
+      onClick={loading ? swallow : onClick}
       {...rest}
     >
       {content}

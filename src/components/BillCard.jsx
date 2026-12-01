@@ -346,7 +346,7 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
                     }
                     onToggleBookmark(billId, bill, analysis)
                   }}
-                  aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark this bill'}
+                  aria-label="Bookmark this bill"
                   aria-pressed={isBookmarked}
                 >
                   <Icon name={isBookmarked ? 'bookmarkFilled' : 'bookmark'} size={20} />

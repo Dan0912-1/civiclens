@@ -462,7 +462,8 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
           aria-invalid={overLimit || tooShort || undefined}
           aria-describedby={hintId}
         />
-        <Button type="submit" variant="primary" className={styles.send} loading={busy}>
+        {/* Secondary: the bill page's primary is the profile or assignment action. */}
+        <Button type="submit" variant="secondary" className={styles.send} loading={busy}>
           Ask
         </Button>
       </form>

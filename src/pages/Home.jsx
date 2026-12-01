@@ -133,7 +133,7 @@ export default function Home() {
     // The button is never disabled: an empty or one-letter search explains
     // itself inline instead (the Search page needs 2+ characters).
     if (q.length < 2) {
-      setSearchError('Type at least 2 characters: a topic, keyword or bill number.')
+      setSearchError(q ? 'Type at least 2 characters to search.' : 'Type a topic, keyword or bill number to search.')
       e.currentTarget.querySelector('input')?.focus()
       return
     }
@@ -324,7 +324,9 @@ export default function Home() {
             ? 'Welcome back. Jump back into your feed — or update your answers in Settings.'
             : 'No account needed. Set your state and interests to get started.'}
         </p>
-        <Button variant="primary" inverse size="lg" to={exploreHref}>
+        {/* One primary per view: the hero's "Get started" is the primary;
+            this band repeats it as a secondary. */}
+        <Button variant="secondary" inverse size="lg" to={exploreHref}>
           {hasExistingProfile ? 'See my bills' : 'Get started'}
         </Button>
       </section>

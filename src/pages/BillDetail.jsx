@@ -1493,7 +1493,6 @@ export default function BillDetail() {
               <Button
                 variant="secondary"
                 iconStart={bookmarked ? 'bookmarkFilled' : 'bookmark'}
-                aria-pressed={bookmarked}
                 loading={bookmarkBusy}
                 onClick={async () => {
                   if (bookmarkBusy) return

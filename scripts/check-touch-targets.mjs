@@ -19,7 +19,8 @@
 //     link); it is never a touch target
 //
 // --api forwards GET /api/* to that origin (real data without a local
-// backend); other methods get an empty 204, so nothing is written.
+// backend); other methods get an empty 204, so nothing is written. Without a
+// local backend, pass it: otherwise the bill page measures its error state.
 //
 // Needs Playwright with Chromium. It is not a project dependency; install it
 // globally or with `npx playwright install chromium`.

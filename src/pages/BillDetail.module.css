@@ -11,8 +11,15 @@
 }
 
 .backBtn {
-  /* Quiet button: pull it left so its label lines up with the content. */
-  margin: 0 0 var(--space-5) calc(-1 * var(--space-5));
+  margin: 0 0 var(--space-5);
+}
+
+/* Quiet button: pull it left so its label lines up with the content. On
+   phones that would put it at x=0 (clipped ring), so only where there's room. */
+@media (min-width: 600px) {
+  .backBtn {
+    margin-left: calc(-1 * var(--space-5));
+  }
 }
 
 /* Header */

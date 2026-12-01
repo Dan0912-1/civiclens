@@ -239,7 +239,7 @@ export default function Bookmarks() {
                       color: 'var(--navy)',
                     }}
                   >
-                    <Icon name="alert" size={16} label="Status changed" className={styles.statusWarnIcon} />
+                    <Icon name="alert" size={16} className={styles.statusWarnIcon} />
                     Status changed from <strong>{prettyStage(bm.saved_status_stage)}</strong> to{' '}
                     <strong>{prettyStage(bm.current_status_stage, bm.current_stage_versions)}</strong> since you saved this. The
                     analysis below reflects the earlier status. Open the bill for the latest take.
