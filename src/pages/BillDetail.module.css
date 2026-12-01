@@ -1433,6 +1433,20 @@
   color: var(--navy);
 }
 
+/* Hit area: grow to --hit-target without changing the look. */
+.footerBtn {
+  position: relative;
+}
+.footerBtn::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: max(100%, var(--hit-target));
+  transform: translateY(-50%);
+}
+
 .footerBtnActive {
   background: var(--amber);
   border-color: var(--amber);

@@ -6,6 +6,7 @@
 //   2. transition: all / transition-property: all (unless allowlisted)
 //   3. font-size below the 12px floor (px, rem, em, and the min of clamp())
 //   4. raw hex colors in CSS Modules (use a token from src/index.css)
+//   5. literal fontSize in JSX inline styles (use a --text-* token)
 //
 // Also prints informational counts (distinct font sizes, hex/rgba literals,
 // literal 1px radii) so design-system PRs can report what is left.
@@ -142,7 +143,7 @@ for (const [f, decls] of parsed) {
       if (!allowed('transition-all', file, d.selector)) report(f, d.line, 'transition-all', `list the properties instead of "all" (${d.selector})`)
     }
     if (d.prop === 'font-size') {
-      stats.fontSizes.add(d.value.replace(/\s+/g, ' '))
+      stats.fontSizes.add(d.value.replace(/\s*!important/, '').replace(/\s+/g, ' '))
       if (fontSizeTooSmall(d.value)) report(f, d.line, 'font-size-floor', `${d.value} is below ${FLOOR_PX}px (${d.selector})`)
     }
     if (d.prop === 'border-radius' && d.value === '1px') stats.radius1px++
@@ -161,11 +162,9 @@ for (const [f, src] of jsSources) {
     for (const v of varUses(text)) {
       if (!defined.has(v)) report(f, i + 1, 'undefined-var', `${v} is not defined`)
     }
+    // Inline styles use the type scale too: fontSize: 'var(--text-sm)'.
     const fs = /fontSize:\s*['"`]?([\d.]+(?:px|rem|em)?)/.exec(text)
-    if (fs) {
-      const token = /^[\d.]+$/.test(fs[1]) ? `${fs[1]}px` : fs[1]
-      if (fontSizeTooSmall(token)) report(f, i + 1, 'font-size-floor', `${fs[1]} is below ${FLOOR_PX}px`)
-    }
+    if (fs) report(f, i + 1, 'jsx-font-size', `fontSize ${fs[1]} — use a --text-* token`)
     if (/transition:\s*['"`]all\b/.test(text)) report(f, i + 1, 'transition-all', 'list the properties instead of "all"')
   })
 }

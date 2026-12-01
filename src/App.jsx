@@ -79,10 +79,10 @@ function NotFound() {
   return (
     <main style={{
       display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-      minHeight: 'calc(100vh - 64px)', background: 'var(--cream)', textAlign: 'center', padding: '2rem',
+      minHeight: 'calc(100vh - 64px)', background: 'var(--parchment)', textAlign: 'center', padding: 'var(--space-6)',
     }}>
-      <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '2rem', color: 'var(--navy)', marginBottom: '0.5rem' }}>Page not found</h1>
-      <p style={{ color: 'var(--text-secondary)', marginBottom: '1.5rem' }}>The page you're looking for doesn't exist.</p>
+      <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-2xl)', color: 'var(--navy)', marginBottom: 'var(--space-2)' }}>Page not found</h1>
+      <p style={{ color: 'var(--text-secondary)', marginBottom: 'var(--space-5)' }}>The page you're looking for doesn't exist.</p>
       <Link to="/" style={{ color: 'var(--navy)', fontWeight: 600, textDecoration: 'underline' }}>Go home</Link>
     </main>
   )

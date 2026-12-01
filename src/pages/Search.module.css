@@ -127,7 +127,6 @@
   display: flex;
   border: 1px solid var(--navy);
   border-radius: var(--radius-card);
-  overflow: hidden;
   background: var(--white);
 }
 
@@ -153,6 +152,20 @@
 .tabActive {
   background: var(--navy);
   color: var(--white);
+}
+
+/* Hit area: grow to --hit-target without changing the look. */
+.tab {
+  position: relative;
+}
+.tab::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: max(100%, var(--hit-target));
+  transform: translateY(-50%);
 }
 
 .filterBar {
