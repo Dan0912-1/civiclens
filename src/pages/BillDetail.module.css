@@ -1008,14 +1008,14 @@
   background: var(--error-2);
   color: var(--parchment-11);
   text-decoration: line-through;
-  text-decoration-color: var(--error-8);
+  text-decoration-color: var(--error-9);
 }
 
 /* States strike words inside an otherwise current sentence. */
 .billTextStruck {
   color: var(--parchment-11);
   text-decoration: line-through;
-  text-decoration-color: var(--error-8);
+  text-decoration-color: var(--error-9);
   text-decoration-thickness: 1px;
 }
 
@@ -1417,6 +1417,7 @@
 }
 
 .footerBtn {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   padding: var(--space-2) var(--space-5);
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
@@ -1433,30 +1434,16 @@
   color: var(--navy);
 }
 
-/* Hit area: grow to --hit-target without changing the look. */
-.footerBtn {
-  position: relative;
-}
-.footerBtn::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: max(100%, var(--hit-target));
-  transform: translateY(-50%);
-}
-
 .footerBtnActive {
   background: var(--amber);
   border-color: var(--amber);
-  color: var(--white);
+  color: var(--navy);  /* 4.75:1 on brass; white was 3.73:1 */
 }
 
 .footerBtnActive:hover {
   background: var(--warning-9);
   border-color: var(--warning-9);
-  color: var(--white);
+  color: var(--navy);  /* 5.87:1; white was 3.02:1 */
 }
 
 /* Assign to Class */
@@ -1546,8 +1533,9 @@
 }
 
 .markCompleteBtn {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   background: var(--amber);
-  color: var(--white);
+  color: var(--navy);  /* 4.75:1 on brass; white was 3.73:1 */
   font-family: var(--font-body);
   font-weight: 700;
   font-size: var(--text-xs);
@@ -1555,10 +1543,10 @@
   text-transform: uppercase;
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-control);
-  transition: opacity 0.15s;
+  transition: background 0.15s;
 }
 
-.markCompleteBtn:hover { opacity: 0.85; }
+.markCompleteBtn:hover { background: var(--warning-9); }
 
 /* ─── Print Stylesheet ───────────────────────────────── */
 @media print {
@@ -1597,6 +1585,7 @@
    lookup form contradicted that, so the link becomes a button that opens the
    panel which can name the actual member. */
 .actionRepBtn {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   display: inline-flex;
   align-items: center;
   justify-content: space-between;

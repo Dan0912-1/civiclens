@@ -138,6 +138,7 @@
 }
 
 .deleteBtn {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   background: var(--white);
   color: var(--status-failed);
   border: 1px solid var(--status-failed);
@@ -183,6 +184,7 @@
 }
 
 .confirmDeleteBtn {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   background: var(--status-failed);
   color: var(--white);
   border: 1px solid var(--status-failed);
@@ -206,6 +208,7 @@
 }
 
 .cancelBtn {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   background: var(--white);
   color: var(--text-secondary);
   border: 1px solid var(--border);

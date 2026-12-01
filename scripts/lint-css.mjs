@@ -48,9 +48,13 @@ function* declarations(css) {
   let bufLine = 1
   let line = 1
   let paren = 0
+  let quote = null
   for (let i = 0; i < src.length; i++) {
     const ch = src[i]
     if (ch === '\n') line++
+    // Quoted strings ('(' in content: "(") must not move the parser.
+    if (quote) { buf += ch; if (ch === '\\') { buf += src[++i] ?? '' } else if (ch === quote) quote = null; continue }
+    if (ch === '"' || ch === "'") { if (!buf.trim()) bufLine = line; quote = ch; buf += ch; continue }
     if (ch === '(') paren++
     if (ch === ')') paren--
     if (paren > 0) { buf += ch; continue }
@@ -64,8 +68,7 @@ function* declarations(css) {
         if (idx > 0) {
           const prop = text.slice(0, idx).trim().toLowerCase()
           const value = text.slice(idx + 1).trim()
-          const lead = buf.match(/^\s*/)[0].split('\n').length - 1
-          yield { prop, value, line: bufLine + lead, selector: stack[stack.length - 1] }
+          yield { prop, value, line: bufLine, selector: stack[stack.length - 1] }
         }
       }
       buf = ''; bufLine = line
@@ -78,12 +81,13 @@ function* declarations(css) {
 }
 
 // ── Allowlist ────────────────────────────────────────────────────────────
-// Format: "<rule> <file> <selector>" per line, '#' comments.
+// Format: "<rule> <file> <selector>" per line. Lines starting with '#' are
+// comments ('#' elsewhere is kept, so ID selectors can be listed).
 const allow = new Map()
 if (existsSync(ALLOWLIST)) {
   for (const raw of readFileSync(ALLOWLIST, 'utf8').split('\n')) {
-    const lineText = raw.replace(/#.*/, '').trim()
-    if (!lineText) continue
+    const lineText = raw.trim()
+    if (!lineText || lineText.startsWith('#')) continue
     const [rule, file, ...sel] = lineText.split(/\s+/)
     const key = `${rule} ${file} ${sel.join(' ')}`
     allow.set(key, (allow.get(key) || 0) + 1)
@@ -115,17 +119,25 @@ for (const src of jsSources.values()) {
 const errors = []
 const report = (file, line, rule, msg) => errors.push(`${rel(file)}:${line}  [${rule}] ${msg}`)
 
-function toPx(token) {
-  const m = /^(-?[\d.]+)(px|rem|em)$/.exec(token.trim())
-  if (!m) return null
-  return m[2] === 'px' ? +m[1] : +m[1] * 16
-}
+const UNIT_PX = { px: 1, rem: 16, em: 16, pt: 4 / 3 }
+const LENGTH = /(-?\d*\.?\d+)(px|rem|em|pt)\b/g
+// Any absolute length in a font-size value (plain, calc/min/max/clamp terms)
+// that is above 0 and below the floor fails. vw terms are ignored.
 function fontSizeTooSmall(value) {
   const v = value.replace(/!important/, '').trim()
-  if (v === '0' || v.startsWith('var(') || /^(inherit|initial|unset|smaller|larger|[a-z-]+)$/.test(v)) return false
-  const clamp = /^clamp\(\s*([^,]+),/.exec(v)
-  const candidates = clamp ? [clamp[1]] : [v]
-  return candidates.some(c => { const px = toPx(c); return px !== null && px > 0 && px < FLOOR_PX })
+  for (const m of v.matchAll(LENGTH)) {
+    const px = +m[1] * UNIT_PX[m[2]]
+    // calc(1rem + 2px): a small term added to a larger one is fine
+    if (px > 0 && px < FLOOR_PX && !/[+]\s*$/.test(v.slice(0, m.index)) && !/^\s*[+]/.test(v.slice(m.index + m[0].length).replace(/^[^\s+)]*/, ''))) return true
+  }
+  return false
+}
+// `font: 700 9px/1 mono` — the size is the length before '/' or the first length.
+function fontShorthandSize(value) {
+  const slash = /(-?\d*\.?\d+(?:px|rem|em|pt))\s*\//.exec(value)
+  if (slash) return slash[1]
+  const first = /(?:^|\s)(-?\d*\.?\d+(?:px|rem|em|pt))(?=\s|$)/.exec(value)
+  return first ? first[1] : null
 }
 const varUses = s => [...s.matchAll(/var\(\s*(--[\w-]+)/g)].map(m => m[1])
 
@@ -141,6 +153,14 @@ for (const [f, decls] of parsed) {
     if ((d.prop === 'transition' || d.prop === 'transition-property') && /(^|,)\s*all\b/.test(d.value)) {
       stats.transitionAll++
       if (!allowed('transition-all', file, d.selector)) report(f, d.line, 'transition-all', `list the properties instead of "all" (${d.selector})`)
+    }
+    if (d.prop === 'font') {
+      const size = fontShorthandSize(d.value)
+      if (size && fontSizeTooSmall(size)) report(f, d.line, 'font-size-floor', `font shorthand size ${size} is below ${FLOOR_PX}px (${d.selector})`)
+    }
+    // Type-scale tokens themselves must respect the floor.
+    if (d.prop.startsWith('--text-') && fontSizeTooSmall(d.value)) {
+      report(f, d.line, 'font-size-floor', `${d.prop}: ${d.value} is below ${FLOOR_PX}px`)
     }
     if (d.prop === 'font-size') {
       stats.fontSizes.add(d.value.replace(/\s*!important/, '').replace(/\s+/g, ' '))
@@ -163,8 +183,8 @@ for (const [f, src] of jsSources) {
       if (!defined.has(v)) report(f, i + 1, 'undefined-var', `${v} is not defined`)
     }
     // Inline styles use the type scale too: fontSize: 'var(--text-sm)'.
-    const fs = /fontSize:\s*['"`]?([\d.]+(?:px|rem|em)?)/.exec(text)
-    if (fs) report(f, i + 1, 'jsx-font-size', `fontSize ${fs[1]} — use a --text-* token`)
+    const fs = /fontSize:\s*['"`]?([\d.]+(?:px|rem|em|pt)?)/.exec(text)
+    if (fs && !/^0+(\.0+)?$/.test(fs[1])) report(f, i + 1, 'jsx-font-size', `fontSize ${fs[1]} — use a --text-* token`)
     if (/transition:\s*['"`]all\b/.test(text)) report(f, i + 1, 'transition-all', 'list the properties instead of "all"')
   })
 }

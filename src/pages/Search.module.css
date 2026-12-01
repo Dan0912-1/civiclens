@@ -131,6 +131,7 @@
 }
 
 .tab {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   padding: var(--space-2) var(--space-5);
   font-family: var(--font-body);
   font-size: var(--text-xs);
@@ -152,20 +153,6 @@
 .tabActive {
   background: var(--navy);
   color: var(--white);
-}
-
-/* Hit area: grow to --hit-target without changing the look. */
-.tab {
-  position: relative;
-}
-.tab::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: max(100%, var(--hit-target));
-  transform: translateY(-50%);
 }
 
 .filterBar {

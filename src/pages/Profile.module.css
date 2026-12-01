@@ -525,6 +525,7 @@
 }
 
 .signInBtn {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -544,20 +545,6 @@
 
 .signInBtn:hover {
   background: var(--navy-10);
-}
-
-/* Hit area: grow to --hit-target without changing the look. */
-.signInBtn {
-  position: relative;
-}
-.signInBtn::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: max(100%, var(--hit-target));
-  transform: translateY(-50%);
 }
 
 .signInLink {

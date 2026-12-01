@@ -334,7 +334,7 @@
 .profileHint:hover {
   background: var(--parchment-4);
   border-color: var(--amber-dark);
-  color: var(--amber-dark);
+  color: var(--brass-12);  /* stays above 4.5:1 on parchment-4 */
 }
 
 /* ─── Skeleton loading state ─── */

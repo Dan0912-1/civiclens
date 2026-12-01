@@ -71,6 +71,7 @@
 }
 
 .btnCancel {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   background: var(--white);
   color: var(--text-secondary);
   font-family: var(--font-body);
@@ -86,6 +87,7 @@
 .btnCancel:hover { border-color: var(--navy); color: var(--navy); }
 
 .btnCreate {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   background: var(--navy);
   color: var(--white);
   font-family: var(--font-body);

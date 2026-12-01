@@ -44,6 +44,7 @@
 }
 
 .more {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   margin-top: var(--space-4);
   padding: var(--space-1) 0;
   background: none;

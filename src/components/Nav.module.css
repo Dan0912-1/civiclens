@@ -129,7 +129,9 @@
 }
 
 .dropItem {
-  display: block;
+  display: flex;
+  align-items: center;
+  min-height: var(--hit-target);  /* stacked menu: grow the row, no overlapping hit areas */
   width: 100%;
   text-align: left;
   padding: var(--space-2) var(--space-5);

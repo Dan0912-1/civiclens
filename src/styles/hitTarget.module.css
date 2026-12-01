@@ -1,0 +1,18 @@
+/* Shared touch target. A control that looks smaller than 44px pulls this in
+   with `composes: hitTarget from '../styles/hitTarget.module.css';` and gets
+   an invisible ::after hit area of at least --hit-target tall, centered on
+   it, so it is easy to tap on a phone without changing how it looks.
+   Needs room around the control (no clipping ancestor, a gap to neighbours). */
+.hitTarget {
+  position: relative;
+}
+
+.hitTarget::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: max(100%, var(--hit-target));
+  transform: translateY(-50%);
+}

@@ -372,7 +372,7 @@
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: 700;
-  color: var(--white);
+  color: var(--navy);  /* 4.75:1 on brass; white was 3.73:1 */
   background: var(--amber);
   padding: 1px var(--space-2);
   border-radius: 8px;
