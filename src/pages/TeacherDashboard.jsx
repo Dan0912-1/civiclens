@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { getMyClassrooms, getJoinedClassrooms } from '../lib/classroom'
 import { getGoogleStatus, getGoogleConnectUrl, disconnectGoogle, googleErrorMessage } from '../lib/googleClassroom'
+import { haptic } from '../lib/haptics'
 import CreateClassroomModal from '../components/CreateClassroomModal.jsx'
 import { Capacitor } from '@capacitor/core'
 import { Browser } from '@capacitor/browser'
@@ -144,6 +145,7 @@ export default function TeacherDashboard() {
   async function copyCode(code, id) {
     try {
       await navigator.clipboard.writeText(code)
+      haptic.success()
       setCodeCopied(id)
       setTimeout(() => setCodeCopied(null), 2000)
     } catch {}

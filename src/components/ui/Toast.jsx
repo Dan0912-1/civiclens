@@ -9,7 +9,9 @@ import styles from './Toast.module.css'
 // Not for copy actions: a copy shows an inline checkmark on the control that
 // copied (see BillDetail's Share and SharePostModal's Copy).
 //
-// TODO(haptics): Phase 5 may add a notification haptic for type="error".
+// Haptics: callers fire them for the outcome (haptic.selection() on a
+// changed choice, haptic.success() on a save or copy; src/lib/haptics.js).
+// The component plays none of its own.
 export function ToastRegion({ children }) {
   return (
     <div className={styles.region} role="status" aria-live="polite" aria-atomic="true">

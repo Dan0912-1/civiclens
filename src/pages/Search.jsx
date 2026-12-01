@@ -7,6 +7,7 @@ import {
 } from '../lib/userProfile'
 import { getApiBase } from '../lib/api'
 import { trackInteraction } from '../lib/interactions'
+import { haptic } from '../lib/haptics'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import BillCard from '../components/BillCard.jsx'
 import {
@@ -226,6 +227,7 @@ export default function Search() {
   }
 
   function handleTabSwitch(tab) {
+    if (tab !== activeTab) haptic.selection()
     setActiveTab(tab)
     setChamberFilter('All')
     if (activeQuery) {
@@ -325,14 +327,22 @@ export default function Search() {
   const bookmarkedIdsRef = useRef(bookmarkedIds)
   useEffect(() => { bookmarkedIdsRef.current = bookmarkedIds }, [bookmarkedIds])
 
+  // Resolves 'added' | 'removed' | 'failed' so BillCard can pick the haptic
+  // for the outcome (src/lib/haptics.js).
   const toggleBookmark = useCallback(async (billId, bill, analysis) => {
     if (!user) return
+    // Optimistic, rolled back on failure (as in Results.jsx) so the star
+    // matches the error haptic BillCard plays.
     if (bookmarkedIdsRef.current.has(billId)) {
       setBookmarkedIds(prev => { const next = new Set(prev); next.delete(billId); return next })
-      await removeBookmark(user.id, billId)
+      const ok = await removeBookmark(user.id, billId)
+      if (!ok) setBookmarkedIds(prev => new Set(prev).add(billId))
+      return ok ? 'removed' : 'failed'
     } else {
       setBookmarkedIds(prev => new Set(prev).add(billId))
-      await addBookmark(user.id, billId, { bill, analysis })
+      const ok = await addBookmark(user.id, billId, { bill, analysis })
+      if (!ok) setBookmarkedIds(prev => { const next = new Set(prev); next.delete(billId); return next })
+      return ok ? 'added' : 'failed'
     }
   }, [user])
 
@@ -427,7 +437,7 @@ export default function Search() {
               <Chip
                 key={chamber}
                 selected={chamberFilter === chamber}
-                onClick={() => setChamberFilter(chamber)}
+                onClick={() => { if (chamberFilter !== chamber) haptic.selection(); setChamberFilter(chamber) }}
               >
                 {chamber}
               </Chip>

@@ -6,7 +6,9 @@ import styles from './Button.module.css'
 // Square icon-only button: 32 / 44 / 52, same states as Button. `label` is
 // required: it becomes the accessible name (and the tooltip).
 //
-// TODO(haptics): Phase 5 adds press haptics on native builds.
+// Haptics: callers fire them for the outcome (haptic.selection() on a
+// changed choice, haptic.success() on a save or copy; src/lib/haptics.js).
+// The component plays none of its own.
 const IconButton = forwardRef(function IconButton(
   { icon, label, variant = 'quiet', size = 'md', inverse = false, loading = false, disabled = false, pressed, className = '', type = 'button', onClick, ...rest },
   ref,

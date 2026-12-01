@@ -6,7 +6,9 @@ import styles from './Chip.module.css'
 // Chip: an interactive suggestion or filter. A <Link> with `to`, otherwise a
 // <button>. Pass `selected` for a toggle (sets aria-pressed).
 //
-// TODO(haptics): Phase 5 adds a selection tick on native builds.
+// Haptics: callers fire them for the outcome (haptic.selection() on a
+// changed choice, haptic.success() on a save or copy; src/lib/haptics.js).
+// The component plays none of its own.
 export const Chip = forwardRef(function Chip(
   { to, selected, icon, className = '', children, type = 'button', ...rest },
   ref,

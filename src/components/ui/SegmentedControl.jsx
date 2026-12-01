@@ -7,7 +7,9 @@ import styles from './SegmentedControl.module.css'
 //   <SegmentedControl label="Jurisdiction" value={tab} onChange={setTab}
 //     options={[{ value: 'federal', label: 'Federal' }, { value: 'state', label: 'State' }]} />
 //
-// TODO(haptics): Phase 5 adds a selection tick on native builds.
+// Haptics: callers fire them for the outcome (haptic.selection() on a
+// changed choice, haptic.success() on a save or copy; src/lib/haptics.js).
+// The component plays none of its own.
 export default function SegmentedControl({ label, options, value, onChange, block = false, className = '' }) {
   const refs = useRef([])
   const index = Math.max(0, options.findIndex(o => o.value === value))

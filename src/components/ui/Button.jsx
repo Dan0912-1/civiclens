@@ -18,8 +18,9 @@ import styles from './Button.module.css'
 //     inline (see Field's `error`). `disabled` is for actions that are truly
 //     unavailable.
 //
-// TODO(haptics): Phase 5 wires a light impact on press for native builds
-// (src/lib/haptics.js). Leave it to that phase; don't import haptics here.
+// Haptics: callers fire them for the outcome (haptic.selection() on a
+// changed choice, haptic.success() on a save or copy; src/lib/haptics.js).
+// The component plays none of its own.
 
 // While loading: no second request, and no form submit (preventDefault on a
 // submit button's click cancels the submission, Enter-key submits included).

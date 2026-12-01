@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import { getApiBase } from '../lib/api'
 import { trackInteraction } from '../lib/interactions'
+import { haptic } from '../lib/haptics'
 import {
   addBookmark, removeBookmark, getBookmarks,
   readCachedProfile, resolveProfile, isPersonalizable,
@@ -1504,11 +1505,11 @@ export default function BillDetail() {
                     if (bookmarked) {
                       const ok = await removeBookmark(user.id, bId)
                       if (ok) { setBookmarked(false); showToast('Bookmark removed') }
-                      else showToast('Could not remove bookmark', 'error')
+                      else { haptic.error(); showToast('Could not remove bookmark', 'error') }
                     } else {
                       const ok = await addBookmark(user.id, bId, { bill: { ...bill }, analysis })
-                      if (ok) { setBookmarked(true); showToast('Bill saved to bookmarks') }
-                      else showToast('Could not save bookmark', 'error')
+                      if (ok) { haptic.success(); setBookmarked(true); showToast('Bill saved to bookmarks') }
+                      else { haptic.error(); showToast('Could not save bookmark', 'error') }
                     }
                   } finally { setBookmarkBusy(false) }
                 }}
@@ -1532,6 +1533,7 @@ export default function BillDetail() {
                 } else {
                   try {
                     await navigator.clipboard.writeText(text)
+                    haptic.success()
                     setShareMsg('copied')
                   } catch { setShareMsg('failed') }
                   setTimeout(() => setShareMsg(''), 2000)

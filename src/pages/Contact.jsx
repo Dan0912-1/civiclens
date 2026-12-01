@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { getApiBase } from '../lib/api'
+import { haptic } from '../lib/haptics'
 import styles from './Contact.module.css'
 
 const API_BASE = getApiBase()
@@ -101,7 +102,10 @@ export default function Contact() {
                     key={t.value}
                     type="button"
                     className={`${styles.typeBtn} ${form.type === t.value ? styles.typeBtnActive : ''}`}
-                    onClick={() => setForm(f => ({ ...f, type: t.value }))}
+                    onClick={() => {
+                      if (form.type !== t.value) haptic.selection()
+                      setForm(f => ({ ...f, type: t.value }))
+                    }}
                   >
                     {t.label}
                   </button>

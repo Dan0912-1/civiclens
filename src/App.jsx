@@ -6,7 +6,7 @@ import { initPushIfGranted, setPushNavigate } from './lib/pushNotifications'
 import { flush as flushOfflineQueue } from './lib/offlineQueue'
 import { getApiBase } from './lib/api'
 import { setPageMeta } from './lib/pageMeta'
-import { haptic, isNativePlatform } from './lib/haptics'
+import { isNativePlatform } from './lib/haptics'
 import Onboarding from './components/Onboarding.jsx'
 import Nav from './components/Nav.jsx'
 import OfflineScreen from './components/OfflineScreen.jsx'
@@ -160,41 +160,13 @@ export default function App() {
     link.setAttribute('href', `https://capitolkey.org${pathname}`)
   }, [pathname])
 
-  // Hide splash screen with a brief branded moment + smooth haptic wave
+  // Hide splash screen after a brief branded moment. No haptic here: nothing
+  // the user did caused it (see src/lib/haptics.js).
   useEffect(() => {
     if (loading) return
     let cancelled = false
 
     async function splashSequence() {
-      // Haptics only exist on native. On web the Capacitor shim throws on
-      // Safari (no navigator.vibrate), so don't even load it off-native.
-      const native = await isNativePlatform()
-
-      let Haptics, ImpactStyle
-      if (native) {
-        try {
-          ;({ Haptics, ImpactStyle } = await import('@capacitor/haptics'))
-        } catch { /* plugin missing */ }
-      }
-
-      const delay = ms => new Promise(r => setTimeout(r, ms))
-      const tap = async (style) => {
-        if (Haptics && !cancelled) await Haptics.impact({ style }).catch(() => {})
-      }
-
-      // Quick haptic wave: build → peak → release. Skip entirely when the
-      // haptics import failed or didn't run (web, or a stale chunk after
-      // redeploy) — ImpactStyle is undefined there and ImpactStyle.Light
-      // throws before tap() can guard it, surfacing as an unhandled rejection.
-      if (ImpactStyle) {
-        await tap(ImpactStyle.Light);  await delay(30)
-        await tap(ImpactStyle.Medium); await delay(25)
-        await tap(ImpactStyle.Heavy);  await delay(25)
-        await tap(ImpactStyle.Heavy);  await delay(25)
-        await tap(ImpactStyle.Medium); await delay(30)
-        await tap(ImpactStyle.Light)
-      }
-
       if (!cancelled) {
         try {
           const { SplashScreen } = await import('@capacitor/splash-screen')
@@ -220,35 +192,6 @@ export default function App() {
       })
       .catch(() => {})
   }, []) // style never varies — run once
-
-  // Haptic feedback when pulling past the top of screen (iOS overscroll)
-  // Uses touch events because WKWebView never fires scroll events during rubber-band
-  useEffect(() => {
-    let startY = 0
-    let fired = false
-
-    function onTouchStart(e) {
-      startY = e.touches[0].clientY
-      fired = false
-    }
-
-    function onTouchMove(e) {
-      if (fired) return
-      const atTop = window.scrollY <= 0
-      const pullingDown = e.touches[0].clientY - startY > 40
-      if (atTop && pullingDown) {
-        fired = true
-        haptic('Light')
-      }
-    }
-
-    window.addEventListener('touchstart', onTouchStart, { passive: true })
-    window.addEventListener('touchmove', onTouchMove, { passive: true })
-    return () => {
-      window.removeEventListener('touchstart', onTouchStart)
-      window.removeEventListener('touchmove', onTouchMove)
-    }
-  }, [])
 
   // Re-register push for logged-in native users who ALREADY granted
   // permission. First-time permission is requested via the PushPrompt soft

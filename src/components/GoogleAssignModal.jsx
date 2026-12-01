@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext'
 import { makeBillId } from '../lib/billId'
 import { listGoogleCourses, createGoogleCoursework, getGoogleConnectUrl, googleErrorMessage } from '../lib/googleClassroom'
 import { defaultCourseworkTitle, COURSEWORK_TITLE_MAX } from '../lib/courseworkTitle'
+import { haptic } from '../lib/haptics'
 import { Capacitor } from '@capacitor/core'
 import { Browser } from '@capacitor/browser'
 import { App } from '@capacitor/app'
@@ -288,10 +289,10 @@ export default function GoogleAssignModal({ bill, onClose }) {
 
             <label className={styles.label}>Credit</label>
             <div className={styles.toggle}>
-              <button type="button" className={autoSubmit ? styles.toggleActive : styles.toggleBtn} onClick={() => setAutoSubmit(true)}>
+              <button type="button" className={autoSubmit ? styles.toggleActive : styles.toggleBtn} onClick={() => { if (!autoSubmit) haptic.selection(); setAutoSubmit(true) }}>
                 Automatic
               </button>
-              <button type="button" className={!autoSubmit ? styles.toggleActive : styles.toggleBtn} onClick={() => setAutoSubmit(false)}>
+              <button type="button" className={!autoSubmit ? styles.toggleActive : styles.toggleBtn} onClick={() => { if (autoSubmit) haptic.selection(); setAutoSubmit(false) }}>
                 Student submits
               </button>
             </div>
@@ -308,10 +309,10 @@ export default function GoogleAssignModal({ bill, onClose }) {
 
             <label className={styles.label}>Post as</label>
             <div className={styles.toggle}>
-              <button type="button" className={!publish ? styles.toggleActive : styles.toggleBtn} onClick={() => setPublish(false)}>
+              <button type="button" className={!publish ? styles.toggleActive : styles.toggleBtn} onClick={() => { if (publish) haptic.selection(); setPublish(false) }}>
                 Save as draft
               </button>
-              <button type="button" className={publish ? styles.toggleActive : styles.toggleBtn} onClick={() => setPublish(true)}>
+              <button type="button" className={publish ? styles.toggleActive : styles.toggleBtn} onClick={() => { if (!publish) haptic.selection(); setPublish(true) }}>
                 Assign now
               </button>
             </div>
