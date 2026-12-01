@@ -14,6 +14,15 @@ import styles from './Icon.module.css'
 // (education, environment, economy, ...), so TOPIC lists can say
 // <Icon name={topic.id} />.
 
+// Scales of justice: the civil-rights topic, and the legal-notice icon on
+// Terms (named `scales` there).
+const SCALES = (
+  <>
+    <path d="M12 4v16M8 20h8M5 7h14M12 4.5 12 7" />
+    <path d="M5 7l-2.5 6a2.5 2.5 0 0 0 5 0zM19 7l-2.5 6a2.5 2.5 0 0 0 5 0z" />
+  </>
+)
+
 const PATHS = {
   // ── Topics ────────────────────────────────────────────────────────────
   education: (
@@ -57,12 +66,7 @@ const PATHS = {
       <path d="M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z" />
     </>
   ),
-  civil_rights: (
-    <>
-      <path d="M12 4v16M8 20h8M5 7h14M12 4.5 12 7" />
-      <path d="M5 7l-2.5 6a2.5 2.5 0 0 0 5 0zM19 7l-2.5 6a2.5 2.5 0 0 0 5 0z" />
-    </>
-  ),
+  civil_rights: SCALES,
   community: (
     <>
       <circle cx="9" cy="8" r="3.25" />
@@ -79,6 +83,14 @@ const PATHS = {
     </>
   ),
   check: <path d="m4.5 12.5 5 5 10-11" />,
+  pause: <path d="M9 5.5v13M15 5.5v13" />,
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3.5 2" />
+    </>
+  ),
+  scales: SCALES,
   close: <path d="M6 6l12 12M18 6 6 18" />,
   alert: (
     <>

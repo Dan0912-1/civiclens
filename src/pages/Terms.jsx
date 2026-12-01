@@ -1,4 +1,5 @@
 import styles from './About.module.css'
+import Icon from '../components/ui/Icon.jsx'
 
 /* Terms shares About's stylesheet — both are legal text pages with identical layout */
 export default function Terms() {
@@ -25,7 +26,7 @@ export default function Terms() {
         <div className={styles.section}>
           <h2>Eligibility</h2>
           <div className={styles.neutralBox}>
-            <div className={styles.neutralIcon}>&#9432;</div>
+            <Icon name="info" size={24} className={styles.neutralIcon} />
             <p>
               You must be at least <strong>13 years of age</strong> to use
               CapitolKey. By using the app, you represent and warrant that you
@@ -51,7 +52,7 @@ export default function Terms() {
         <div className={styles.section}>
           <h2>Not legal or political advice</h2>
           <div className={styles.neutralBox}>
-            <div className={styles.neutralIcon}>&#9878;</div>
+            <Icon name="scales" size={24} className={styles.neutralIcon} />
             <p>
               CapitolKey does not provide legal, political, or professional
               advice. AI-generated explanations are approximations and may not

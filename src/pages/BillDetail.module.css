@@ -25,7 +25,6 @@
 /* Header */
 .header {
   margin-bottom: var(--space-7);
-  animation: fadeUp var(--dur-slow) var(--ease-out) forwards;
 }
 
 .askJump {
@@ -61,6 +60,9 @@
   line-height: var(--leading-2xl);
   letter-spacing: -0.02em;
   margin-bottom: var(--space-4);
+  /* Shared with the tapped feed card's title on the route crossfade
+     (src/lib/viewTransition.js). */
+  view-transition-name: bill-title;
 }
 
 .action {
@@ -77,7 +79,6 @@
 .progressSection {
   /* Card (ruled) draws the surface */
   margin-bottom: var(--space-6);
-  animation: fadeUp var(--dur-slow) 40ms var(--ease-out) both;
 }
 
 .progressHeading {
@@ -117,7 +118,7 @@
   background: var(--white);
   position: relative;
   z-index: 1;
-  transition: all var(--dur-base) var(--ease-out);
+  transition: background-color var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
 
 .progressReached .progressDot {
@@ -297,7 +298,6 @@
 /* Analysis section */
 .analysisSection {
   margin-bottom: var(--space-6);
-  animation: fadeUp var(--dur-slow) 80ms var(--ease-out) both;
 }
 
 .headline {
@@ -332,7 +332,6 @@
 .relevanceFill {
   height: 100%;
   border-radius: var(--radius-control);
-  transition: width var(--dur-xslow) var(--ease-emphasized);
 }
 
 .relevanceLabel {
@@ -511,7 +510,6 @@
   border: 1px solid var(--border);
   border-left: 3px solid var(--amber);
   border-radius: var(--radius-card);
-  animation: fadeUp var(--dur-slow) var(--ease-out) forwards;
 }
 
 .billTextEyebrow {
@@ -662,13 +660,15 @@
   font-weight: 600;
   letter-spacing: 0.07em;
   text-transform: uppercase;
-  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.billTextOriginalButton:hover,
-.billTextCloseButton:hover {
-  background: var(--white-a3);
-  border-color: var(--white-a9);
+@media (hover: hover) {
+  .billTextOriginalButton:hover,
+  .billTextCloseButton:hover {
+    background: var(--white-a3);
+    border-color: var(--white-a9);
+  }
 }
 
 .billTextCloseButton {
@@ -755,8 +755,10 @@
   text-transform: uppercase;
 }
 
-.billTextChangeButton:hover {
-  border-color: var(--navy);
+@media (hover: hover) {
+  .billTextChangeButton:hover {
+    border-color: var(--navy);
+  }
 }
 
 /* ─── The bill as a printed document ─────────────────────────────────────
@@ -1178,7 +1180,6 @@
 /* Bill metadata */
 .metaSection {
   margin-bottom: var(--space-6);
-  animation: fadeUp var(--dur-slow) 160ms var(--ease-out) both;
 }
 
 .metaHeading {
@@ -1271,15 +1272,17 @@
   text-align: left;
   cursor: pointer;
   border-bottom: 1px solid var(--border-light);
-  transition: background 0.15s;
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
 .assignItem:last-child {
   border-bottom: none;
 }
 
-.assignItem:hover {
-  background: var(--parchment);
+@media (hover: hover) {
+  .assignItem:hover {
+    background: var(--parchment);
+  }
 }
 
 .error {
@@ -1399,3 +1402,11 @@
   }
 }
 
+/* Reduced motion: enters fade without moving and loops hold still (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+  @keyframes billReaderEnter {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
+}

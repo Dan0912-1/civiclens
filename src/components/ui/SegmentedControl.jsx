@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { haptic } from '../../lib/haptics'
 import styles from './SegmentedControl.module.css'
 
 // SegmentedControl — a radiogroup. Arrow keys move and select (roving
@@ -7,16 +8,23 @@ import styles from './SegmentedControl.module.css'
 //   <SegmentedControl label="Jurisdiction" value={tab} onChange={setTab}
 //     options={[{ value: 'federal', label: 'Federal' }, { value: 'state', label: 'State' }]} />
 //
-// Haptics: callers fire them for the outcome (haptic.selection() on a
-// changed choice, haptic.success() on a save or copy; src/lib/haptics.js).
-// The component plays none of its own.
+// Haptics: the control plays haptic.selection() itself, once, when the
+// value actually changes (a click on the chosen segment, or an arrow key at
+// a one-option group, plays nothing). Callers don't add their own.
+// src/lib/haptics.js; a no-op on the web.
 export default function SegmentedControl({ label, options, value, onChange, block = false, className = '' }) {
   const refs = useRef([])
   const index = Math.max(0, options.findIndex(o => o.value === value))
 
+  function select(i) {
+    if (i === index) return
+    haptic.selection()
+    onChange?.(options[i].value)
+  }
+
   function move(to) {
     const next = (to + options.length) % options.length
-    onChange?.(options[next].value)
+    select(next)
     refs.current[next]?.focus()
   }
 
@@ -45,7 +53,7 @@ export default function SegmentedControl({ label, options, value, onChange, bloc
             aria-checked={selected}
             tabIndex={selected ? 0 : -1}
             className={`${styles.segment} ${selected ? styles.selected : ''}`}
-            onClick={() => { if (!selected) onChange?.(o.value) }}
+            onClick={() => select(i)}
           >
             {o.label}
           </button>

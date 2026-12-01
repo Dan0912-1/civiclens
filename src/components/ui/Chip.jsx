@@ -1,18 +1,25 @@
 import { forwardRef } from 'react'
 import { Link } from 'react-router-dom'
 import Icon from './Icon.jsx'
+import { haptic } from '../../lib/haptics'
 import styles from './Chip.module.css'
 
 // Chip: an interactive suggestion or filter. A <Link> with `to`, otherwise a
 // <button>. Pass `selected` for a toggle (sets aria-pressed).
 //
-// Haptics: callers fire them for the outcome (haptic.selection() on a
-// changed choice, haptic.success() on a save or copy; src/lib/haptics.js).
-// The component plays none of its own.
+// Haptics: a toggle chip (`selected` passed) plays haptic.selection()
+// itself when a press selects it. Pressing a chip that is already selected
+// plays nothing: in a one-choice filter it changes nothing. Callers don't
+// add their own. A plain chip (no `selected`) plays none; callers fire
+// outcome haptics (haptic.success() on a save). src/lib/haptics.js; a no-op
+// on the web.
 export const Chip = forwardRef(function Chip(
-  { to, selected, icon, className = '', children, type = 'button', ...rest },
+  { to, selected, icon, className = '', children, type = 'button', onClick, ...rest },
   ref,
 ) {
+  const handleClick = selected === false
+    ? e => { haptic.selection(); onClick?.(e) }
+    : onClick
   const cls = [styles.chip, selected && styles.selected, className].filter(Boolean).join(' ')
   const content = (
     <>
@@ -21,7 +28,7 @@ export const Chip = forwardRef(function Chip(
     </>
   )
   if (to != null) {
-    return <Link ref={ref} to={to} className={cls} {...rest}>{content}</Link>
+    return <Link ref={ref} to={to} className={cls} onClick={handleClick} {...rest}>{content}</Link>
   }
   return (
     <button
@@ -29,6 +36,7 @@ export const Chip = forwardRef(function Chip(
       type={type}
       className={cls}
       aria-pressed={selected === undefined ? undefined : Boolean(selected)}
+      onClick={handleClick}
       {...rest}
     >
       {content}

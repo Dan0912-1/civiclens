@@ -13,11 +13,13 @@
   color: var(--text-muted);
   font-size: var(--text-sm);
   margin-bottom: var(--space-5);
-  transition: color 0.15s;
+  transition: color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.backBtn:hover {
-  color: var(--navy);
+@media (hover: hover) {
+  .backBtn:hover {
+    color: var(--navy);
+  }
 }
 
 .container h1 {
@@ -87,6 +89,8 @@
   text-decoration: underline;
 }
 
-.section a:hover {
-  color: var(--navy);
+@media (hover: hover) {
+  .section a:hover {
+    color: var(--navy);
+  }
 }

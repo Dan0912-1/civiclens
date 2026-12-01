@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import IconButton from './IconButton.jsx'
 import styles from './Dialog.module.css'
 
@@ -12,20 +12,46 @@ import styles from './Dialog.module.css'
 //   </Dialog>
 //
 // variant="sheet" docks to the bottom edge on phones (a centered dialog on
-// wider screens). Motion beyond a short fade is Phase 3.
+// wider screens).
+//
+// Motion (Dialog.module.css): a dialog fades in from scale 0.97 on ease-out;
+// a sheet slides up from the bottom edge on --ease-sheet. Both finish within
+// 300ms, and closing is faster than opening: on close we play the exit, then
+// call close() when it ends. Under reduced motion both are a short fade.
+const EXIT_FALLBACK_MS = 400 // close anyway if animationend never fires
+
 export default function Dialog({ open, onClose, title, description, variant = 'dialog', footer, children, className = '' }) {
   const ref = useRef(null)
   const titleId = useId()
   const descId = useId()
+  // Keep the content mounted while the exit plays.
+  const [closing, setClosing] = useState(false)
 
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    if (open && !el.open) {
-      try { el.showModal() } catch { el.setAttribute('open', '') }
-    } else if (!open && el.open) {
-      el.close()
+    if (open) {
+      setClosing(false)
+      if (!el.open) {
+        try { el.showModal() } catch { el.setAttribute('open', '') }
+      }
+      return
     }
+    if (!el.open) return
+    setClosing(true)
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      el.removeEventListener('animationend', onEnd)
+      clearTimeout(timer)
+      setClosing(false)
+      if (el.open) el.close()
+    }
+    const onEnd = e => { if (e.target === el) finish() }
+    el.addEventListener('animationend', onEnd)
+    const timer = setTimeout(finish, EXIT_FALLBACK_MS)
+    return finish
   }, [open])
 
   // Escape fires "cancel"; route it through onClose so state stays the
@@ -43,13 +69,13 @@ export default function Dialog({ open, onClose, title, description, variant = 'd
   return (
     <dialog
       ref={ref}
-      className={[styles.dialog, variant === 'sheet' && styles.sheet, className].filter(Boolean).join(' ')}
+      className={[styles.dialog, variant === 'sheet' && styles.sheet, closing && styles.closing, className].filter(Boolean).join(' ')}
       aria-labelledby={titleId}
       aria-describedby={description ? descId : undefined}
       onCancel={handleCancel}
       onClick={handleClick}
     >
-      {open && (
+      {(open || closing) && (
         <div className={styles.panel}>
           <header className={styles.header}>
             <div className={styles.titles}>

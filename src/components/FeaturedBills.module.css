@@ -236,7 +236,6 @@
   border-radius: 0;
   /* brass-10: 3.46:1 against the --border track (brass-9 was 2.52:1) */
   background: var(--brass-10);
-  transition: width 0.6s ease;
 }
 
 .relevanceScore {
@@ -282,16 +281,17 @@
   font-weight: 600;
   cursor: pointer;
   margin-top: var(--space-1);
-  transition:
-    background-color var(--dur-fast) var(--ease-out),
+  transition: background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
+    color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.profileHint:hover {
-  background: var(--parchment-4);
-  border-color: var(--amber-dark);
-  color: var(--brass-12);  /* stays above 4.5:1 on parchment-4 */
+@media (hover: hover) {
+  .profileHint:hover {
+    background: var(--parchment-4);
+    border-color: var(--amber-dark);
+    color: var(--brass-12);  /* stays above 4.5:1 on parchment-4 */
+  }
 }
 
 
@@ -310,4 +310,9 @@
   .moving {
     padding: var(--space-7) var(--space-5);
   }
+}
+
+/* Reduced motion: loops hold still (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  .pulse { animation: none; }
 }

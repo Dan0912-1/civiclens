@@ -7,7 +7,7 @@
   justify-content: center;
   padding: var(--space-4);
   z-index: 1000;
-  animation: fadeIn var(--dur-fast) var(--ease-out);
+  animation: overlayIn var(--dur-fast) var(--ease-out) both;
 }
 
 .modal {
@@ -20,6 +20,7 @@
   overflow-y: auto;
   padding: var(--space-5) var(--space-6) var(--space-6);
   box-shadow: var(--shadow-lg);
+  animation: modalIn var(--dur-dialog-in) var(--ease-out) both;
 }
 
 .header {
@@ -42,7 +43,9 @@
   padding: 2px var(--space-2);
 }
 
-.close:hover { color: var(--navy); }
+@media (hover: hover) {
+  .close:hover { color: var(--navy); }
+}
 
 .billTitle {
   font-family: var(--font-serif);
@@ -100,10 +103,12 @@
   font-size: var(--text-xs);
   background: var(--white);
   color: var(--text-secondary);
-  transition: all 0.15s;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.toggleBtn:hover { color: var(--navy); }
+@media (hover: hover) {
+  .toggleBtn:hover { color: var(--navy); }
+}
 .toggleActive { background: var(--navy); color: var(--white); }
 
 .hint {
@@ -141,9 +146,13 @@
 }
 
 .cancel { background: var(--white); border: 1px solid var(--border); color: var(--navy); }
-.cancel:hover { border-color: var(--navy); }
+@media (hover: hover) {
+  .cancel:hover { border-color: var(--navy); }
+}
 .assign { background: var(--navy); color: var(--white); }
-.assign:hover { background: var(--navy-light); }
+@media (hover: hover) {
+  .assign:hover { background: var(--navy-light); }
+}
 .assign:disabled, .cancel:disabled { opacity: 0.6; cursor: default; }
 
 .loading,
@@ -176,7 +185,9 @@
   margin-right: var(--space-2);
 }
 
-.openBtn:hover { background: var(--amber-dark); }
+@media (hover: hover) {
+  .openBtn:hover { background: var(--amber-dark); }
+}
 
 .doneBtn {
   display: inline-block;
@@ -227,4 +238,25 @@
   padding: var(--space-2) var(--space-2);
   background: var(--parchment);
   border-radius: var(--radius-card);
+}
+
+/* Dialog motion: the backdrop fades, the panel fades up from 0.97. Both
+   enter on ease-out within --dur-dialog-in; closing is instant (faster
+   than the enter). */
+@keyframes overlayIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes modalIn {
+  from { opacity: 0; transform: scale(0.97); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* Reduced motion: enters fade without moving (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  @keyframes modalIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
 }

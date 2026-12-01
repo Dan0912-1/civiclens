@@ -58,7 +58,9 @@
   cursor: pointer;
 }
 
-.more:hover { color: var(--brass-10); }
+@media (hover: hover) {
+  .more:hover { color: var(--brass-10); }
+}
 
 .empty {
   margin: 0;

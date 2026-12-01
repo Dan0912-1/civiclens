@@ -3,7 +3,7 @@
   display: flex;
   justify-content: center;
   padding: var(--space-4) 0 0;
-  transition: opacity 0.15s;
+  transition: opacity var(--dur-fast) var(--ease-out);
 }
 
 .pullSpinner {
@@ -12,7 +12,7 @@
   border: 3px solid var(--border);
   border-top-color: var(--navy);
   border-radius: 50%;
-  transition: transform 0.1s;
+  transition: transform var(--dur-instant) var(--ease-out);
 }
 
 .pullSpinnerActive {
@@ -52,7 +52,6 @@
 
 .header {
   margin-bottom: var(--space-7);
-  animation: fadeUp 0.5s ease forwards;
 }
 
 .profilePill {
@@ -98,11 +97,13 @@
   color: var(--text-muted);
   font-weight: 500;
   padding: var(--space-1) 0;
-  transition: color 0.2s;
+  transition: color var(--dur-base) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.editBtn:hover {
-  color: var(--navy);
+@media (hover: hover) {
+  .editBtn:hover {
+    color: var(--navy);
+  }
 }
 
 /* Federal / State tab bar */
@@ -128,11 +129,13 @@
   border-bottom: 2px solid transparent;
   margin-bottom: -2px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: color var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.tab:hover {
-  color: var(--navy);
+@media (hover: hover) {
+  .tab:hover {
+    color: var(--navy);
+  }
 }
 
 .tabActive {
@@ -161,12 +164,14 @@
   text-transform: uppercase;
   color: var(--text-secondary);
   background: var(--white);
-  transition: all 0.15s ease;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.filterBtn:hover {
-  border-color: var(--navy);
-  color: var(--navy);
+@media (hover: hover) {
+  .filterBtn:hover {
+    border-color: var(--navy);
+    color: var(--navy);
+  }
 }
 
 .filterActive {
@@ -235,11 +240,13 @@
   letter-spacing: 0.12em;
   text-transform: uppercase;
   border: 1px solid var(--navy);
-  transition: background 0.2s;
+  transition: background var(--dur-base) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.retryBtn:hover {
-  background: var(--navy-light);
+@media (hover: hover) {
+  .retryBtn:hover {
+    background: var(--navy-light);
+  }
 }
 
 /* Load more */
@@ -262,12 +269,14 @@
   letter-spacing: 0.12em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.loadMoreBtn:hover:not(:disabled) {
-  background: var(--navy);
-  color: var(--white);
+@media (hover: hover) {
+  .loadMoreBtn:hover:not(:disabled) {
+    background: var(--navy);
+    color: var(--white);
+  }
 }
 
 .loadMoreBtn:disabled {
@@ -411,10 +420,12 @@
   background: var(--parchment);
   text-align: left;
   cursor: pointer;
-  transition: background 0.1s;
+  transition: background var(--dur-instant) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.assignmentItem:hover { background: var(--white); }
+@media (hover: hover) {
+  .assignmentItem:hover { background: var(--white); }
+}
 
 .assignmentBillNum {
   font-family: var(--font-mono);
@@ -445,4 +456,16 @@
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
   color: var(--text-secondary);
+}
+
+/* Skeleton shimmer (ambient, so it may run longer than 300ms). */
+@keyframes shimmer {
+  0%   { background-position: -200% 0; }
+  100% { background-position:  200% 0; }
+}
+
+/* Reduced motion: loops hold still (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  .pullSpinnerActive { animation: none; }
+  .skeleton { animation: none; }
 }

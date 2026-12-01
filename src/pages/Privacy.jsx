@@ -1,4 +1,5 @@
 import styles from './Privacy.module.css'
+import Icon from '../components/ui/Icon.jsx'
 
 export default function Privacy() {
   return (
@@ -116,7 +117,7 @@ export default function Privacy() {
 
           <h3 style={{ marginTop: 'var(--space-5)', marginBottom: 'var(--space-3)', fontSize: 'var(--text-md)', color: 'var(--navy)' }}>Parental Notice</h3>
           <div className={styles.neutralBox}>
-            <div className={styles.neutralIcon}>&#9432;</div>
+            <Icon name="info" size={24} className={styles.neutralIcon} />
             <p>
               If you are under 18 and using CapitolKey through a school, your
               parent or guardian should be aware that your anonymized profile
@@ -230,7 +231,7 @@ export default function Privacy() {
         <div className={styles.section}>
           <h2>Children's privacy (COPPA compliance)</h2>
           <div className={styles.neutralBox}>
-            <div className={styles.neutralIcon}>&#9432;</div>
+            <Icon name="info" size={24} className={styles.neutralIcon} />
             <p>
               CapitolKey is intended for users aged 13 and older. We do not
               knowingly collect, use, or disclose personal information from

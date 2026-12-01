@@ -7,7 +7,6 @@ import {
 } from '../lib/userProfile'
 import { getApiBase } from '../lib/api'
 import { trackInteraction } from '../lib/interactions'
-import { haptic } from '../lib/haptics'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import BillCard from '../components/BillCard.jsx'
 import {
@@ -226,8 +225,8 @@ export default function Search() {
     setSearchParams(searchParamsFor(q, activeTab))
   }
 
+  // SegmentedControl plays the selection haptic itself.
   function handleTabSwitch(tab) {
-    if (tab !== activeTab) haptic.selection()
     setActiveTab(tab)
     setChamberFilter('All')
     if (activeQuery) {
@@ -437,7 +436,7 @@ export default function Search() {
               <Chip
                 key={chamber}
                 selected={chamberFilter === chamber}
-                onClick={() => { if (chamberFilter !== chamber) haptic.selection(); setChamberFilter(chamber) }}
+                onClick={() => setChamberFilter(chamber)}
               >
                 {chamber}
               </Chip>
@@ -485,7 +484,7 @@ export default function Search() {
               {totalResults} result{totalResults !== 1 ? 's' : ''} for "{activeQuery}" &middot; {filterLabel}
             </div>
             <div className={styles.grid}>
-              {filteredBills.map((bill, i) => {
+              {filteredBills.map(bill => {
                 const billId = makeBillId(bill)
                 return (
                   <BillCard
@@ -498,7 +497,6 @@ export default function Search() {
                     isBookmarked={bookmarkedIds.has(billId)}
                     onToggleBookmark={user ? toggleBookmark : undefined}
                     onTrackInteraction={handleTrackInteraction}
-                    animationDelay={`${i * 0.08}s`}
                   />
                 )
               })}

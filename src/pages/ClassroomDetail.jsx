@@ -13,6 +13,7 @@ import { syncGoogleGrades, syncSummary } from '../lib/googleClassroom'
 import styles from './ClassroomDetail.module.css'
 import { formatBillNumber } from '../lib/pageMeta'
 import { haptic } from '../lib/haptics'
+import Icon from '../components/ui/Icon.jsx'
 
 export default function ClassroomDetail() {
   const { id } = useParams()
@@ -524,7 +525,7 @@ export default function ClassroomDetail() {
                                 }
                               >
                                 {completion ? (
-                                  <span className={styles.checkmark} aria-label={`Completed ${new Date(completion.completedAt).toLocaleDateString()}`}>&#10003;</span>
+                                  <Icon name="check" size={18} className={styles.checkmark} label={`Completed ${new Date(completion.completedAt).toLocaleDateString()}`} />
                                 ) : (
                                   <span className={styles.pending} aria-label="Not completed">&mdash;</span>
                                 )}

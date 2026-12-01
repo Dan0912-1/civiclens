@@ -14,12 +14,17 @@
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   font-weight: 600;
-  animation: slideDown 0.3s ease forwards;
+  animation: slideDown var(--dur-slow) var(--ease-out) forwards;
 }
 
 .text {
   flex: 1;
   text-align: center;
+}
+
+.icon {
+  margin-right: var(--space-2);
+  vertical-align: -3px;
 }
 
 .dismiss {
@@ -32,11 +37,13 @@
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-control);
   opacity: 0.8;
-  transition: opacity 0.2s ease;
+  transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.dismiss:hover {
-  opacity: 1;
+@media (hover: hover) {
+  .dismiss:hover {
+    opacity: 1;
+  }
 }
 
 @keyframes slideDown {
@@ -47,5 +54,13 @@
   to {
     transform: translateY(0);
     opacity: 1;
+  }
+}
+
+/* Reduced motion: enters fade without moving (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  @keyframes slideDown {
+    from { opacity: 0; }
+    to   { opacity: 1; }
   }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState, Suspense, lazy } from 'react'
+import { useEffect, useLayoutEffect, useState, Suspense, lazy } from 'react'
 import { Routes, Route, Navigate, useLocation, useNavigate, Link } from 'react-router-dom'
 import { useAuth } from './context/AuthContext'
 import { supabase, getSessionSafe } from './lib/supabase'
@@ -12,6 +12,9 @@ import Nav from './components/Nav.jsx'
 import OfflineScreen from './components/OfflineScreen.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
 import { settleRouteModule } from './lib/chunkRecovery'
+import PageSkeleton from './components/PageSkeleton.jsx'
+import { holdForSkeleton } from './lib/routeLoader'
+import { useViewTransitionLocation } from './lib/viewTransition'
 
 // Home is imported statically: it's the most-visited route, and lazy-loading
 // it put an extra network round trip (chunk fetch after React mounts) between
@@ -20,8 +23,9 @@ import Home from './pages/Home.jsx'
 
 // Lazy-loaded pages — reduces initial bundle size. lazyRoute holds the
 // Suspense loader if a stale-chunk reload is already on its way (see
-// settleRouteModule in src/lib/chunkRecovery.js).
-const lazyRoute = (load) => lazy(() => load().then(settleRouteModule))
+// settleRouteModule in src/lib/chunkRecovery.js), and keeps the route
+// skeleton up for its minimum time once it has appeared (routeLoader.js).
+const lazyRoute = (load) => lazy(() => load().then(settleRouteModule).then(mod => holdForSkeleton().then(() => mod)))
 const Profile = lazyRoute(() => import('./pages/Profile.jsx'))
 const Results = lazyRoute(() => import('./pages/Results.jsx'))
 const BillDetail = lazyRoute(() => import('./pages/BillDetail.jsx'))
@@ -41,23 +45,6 @@ const ClassroomDetail = lazyRoute(() => import('./pages/ClassroomDetail.jsx'))
 const ClassroomView = lazyRoute(() => import('./pages/ClassroomView.jsx'))
 // Component sheet: unlinked and noindex (see UiDemo.jsx).
 const UiDemo = lazyRoute(() => import('./pages/UiDemo.jsx'))
-
-function PageLoader() {
-  return (
-    <div style={{
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      minHeight: 'calc(100vh - 64px)', background: 'var(--cream)',
-    }}>
-      <div style={{
-        width: 24, height: 24,
-        border: '3px solid var(--border)',
-        borderTopColor: 'var(--navy)',
-        borderRadius: '50%',
-        animation: 'spin 0.8s linear infinite',
-      }} />
-    </div>
-  )
-}
 
 const PAGE_TITLES = {
   '/': 'CapitolKey: Legislation That Affects You',
@@ -94,6 +81,9 @@ function NotFound() {
 export default function App() {
   const { user, loading } = useAuth()
   const { pathname } = useLocation()
+  // The location the routes render: it trails the URL by one frame during a
+  // route crossfade (src/lib/viewTransition.js).
+  const routeLocation = useViewTransitionLocation()
   const navigate = useNavigate()
   // The intro carousel is for the native app's first launch only. On the web
   // it covered the homepage on a first visit (full screen on phones) with
@@ -112,8 +102,9 @@ export default function App() {
   // Inject navigate into push notification handler so it uses SPA routing
   useEffect(() => { setPushNavigate(navigate) }, [navigate])
 
-  // Scroll to top on route change
-  useEffect(() => { window.scrollTo(0, 0) }, [pathname])
+  // Scroll to top on route change: when the new page renders, so the
+  // crossfade starts from where the old page was.
+  useLayoutEffect(() => { window.scrollTo(0, 0) }, [routeLocation.pathname])
 
   // After OAuth sign-in, return to where the user started (e.g. a student who
   // tapped "Sign in with Google" on a Google Classroom assignment). The OAuth
@@ -319,9 +310,9 @@ export default function App() {
       {/* Each page renders its own <main>; this wrapper is only the skip
           link's target. It was a second <main> nested around every page's. */}
       <div id="main-content" tabIndex={-1}>
-      <ErrorBoundary resetKey={pathname}>
-      <Suspense fallback={<PageLoader />}>
-        <Routes>
+      <ErrorBoundary resetKey={routeLocation.pathname}>
+      <Suspense fallback={<PageSkeleton pathname={routeLocation.pathname} />}>
+        <Routes location={routeLocation}>
           <Route path="/"          element={<Home />} />
           <Route path="/profile"   element={<Profile />} />
           <Route path="/results"   element={<Results />} />

@@ -10,7 +10,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  animation: fadeIn 0.3s ease;
+  animation: fadeIn var(--dur-slow) var(--ease-out);
 }
 
 @keyframes fadeIn {
@@ -44,9 +44,11 @@
   border-radius: var(--radius-control);
 }
 
-.skip:hover {
-  color: var(--white-a12);
-  border-color: var(--white-a7);
+@media (hover: hover) {
+  .skip:hover {
+    color: var(--white-a12);
+    border-color: var(--white-a7);
+  }
 }
 
 .brandMark {
@@ -127,7 +129,7 @@
   flex: 1;
   height: 2px;
   background: var(--white-a4);
-  transition: background 0.2s;
+  transition: background var(--dur-base) var(--ease-out);
 }
 
 .progressSegmentActive {
@@ -148,11 +150,13 @@
   border: none;
   border-radius: var(--radius-control);
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.nextBtn:hover {
-  background: var(--amber-dark);
+@media (hover: hover) {
+  .nextBtn:hover {
+    background: var(--amber-dark);
+  }
 }
 
 .footer {
@@ -164,4 +168,12 @@
   color: var(--white-a8);
   letter-spacing: 0.06em;
   text-align: center;
+}
+
+/* Reduced motion: enters fade without moving (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  @keyframes slideUp {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
 }

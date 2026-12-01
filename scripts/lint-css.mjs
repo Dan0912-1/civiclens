@@ -3,26 +3,33 @@
 //
 // Fails (exit 1) on:
 //   1. var(--x) where --x is never defined (in any CSS file or set from JS)
-//   2. transition: all / transition-property: all (unless allowlisted)
+//   2. transition: all / transition-property: all (no allowlist: name the
+//      properties that change)
 //   3. font-size below the 12px floor (px, rem, em, and the min of clamp())
 //   4. raw hex colors in CSS Modules (use a token from src/index.css)
 //   5. literal fontSize in JSX inline styles (use a --text-* token)
-//   6. emoji or symbol glyphs (✓ ★ ⚠ 📍 ...) in JS/JSX: use <Icon> from
-//      src/components/ui/Icon.jsx, one icon set at one stroke weight
+//   6. emoji or symbol glyphs (✓ ★ ⚠ ⏸ ⓘ 📍 ...) in JS/JSX, written as the
+//      character, an HTML entity (&#9888; &#x26A0;) or a \u escape: use
+//      <Icon> from src/components/ui/Icon.jsx, one icon set at one stroke
+//      weight. Arrows (→ ↗) are typography and stay allowed.
+//   7. a :hover rule outside @media (hover: hover). On touch screens :hover
+//      sticks after a tap, so every hover style sits behind the guard.
+//   8. an animation in a CSS Module whose @keyframes is not in that module.
+//      CSS Modules rename the keyframes, so a global name (fadeUp in
+//      index.css) silently never runs. Define it locally or use :global().
 //
 // Also prints informational counts (distinct font sizes, hex/rgba literals,
 // literal 1px radii) so design-system PRs can report what is left.
 //
 // No dependencies: a small comment-aware CSS walker is enough for the rules
-// above. Allowlist: scripts/css-lint-allowlist.txt.
+// above. There is no allowlist.
 
-import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SRC = join(ROOT, 'src')
-const ALLOWLIST = join(ROOT, 'scripts', 'css-lint-allowlist.txt')
 const FLOOR_PX = 12
 
 function walk(dir, out = []) {
@@ -42,7 +49,7 @@ const rel = f => relative(ROOT, f)
 // Blank out comments but keep newlines so line numbers stay true.
 const stripComments = s => s.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' '))
 
-// Yields { prop, value, line, selector } for every declaration.
+// Yields { prop, value, line, selector, stack } for every declaration.
 function* declarations(css) {
   const src = stripComments(css)
   const stack = []
@@ -70,7 +77,7 @@ function* declarations(css) {
         if (idx > 0) {
           const prop = text.slice(0, idx).trim().toLowerCase()
           const value = text.slice(idx + 1).trim()
-          yield { prop, value, line: bufLine, selector: stack[stack.length - 1] }
+          yield { prop, value, line: bufLine, selector: stack[stack.length - 1], stack: [...stack] }
         }
       }
       buf = ''; bufLine = line
@@ -80,27 +87,6 @@ function* declarations(css) {
       buf += ch
     }
   }
-}
-
-// ── Allowlist ────────────────────────────────────────────────────────────
-// Format: "<rule> <file> <selector>" per line. Lines starting with '#' are
-// comments ('#' elsewhere is kept, so ID selectors can be listed).
-const allow = new Map()
-if (existsSync(ALLOWLIST)) {
-  for (const raw of readFileSync(ALLOWLIST, 'utf8').split('\n')) {
-    const lineText = raw.trim()
-    if (!lineText || lineText.startsWith('#')) continue
-    const [rule, file, ...sel] = lineText.split(/\s+/)
-    const key = `${rule} ${file} ${sel.join(' ')}`
-    allow.set(key, (allow.get(key) || 0) + 1)
-  }
-}
-const allowUsed = new Map()
-function allowed(rule, file, selector) {
-  const key = `${rule} ${file} ${selector}`
-  const used = allowUsed.get(key) || 0
-  if (used < (allow.get(key) || 0)) { allowUsed.set(key, used + 1); return true }
-  return false
 }
 
 // ── Collect definitions ─────────────────────────────────────────────────
@@ -143,18 +129,50 @@ function fontShorthandSize(value) {
 }
 const varUses = s => [...s.matchAll(/var\(\s*(--[\w-]+)/g)].map(m => m[1])
 
-const stats = { fontSizes: new Set(), hex: 0, rgba: 0, radius1px: 0, transitionAll: 0 }
+const stats = { fontSizes: new Set(), hex: 0, rgba: 0, radius1px: 0, transitionAll: 0, hoverGuarded: 0 }
+
+// A :hover rule must sit inside @media (hover: hover) (or (hover), or
+// (any-hover: hover)). Reported once per rule.
+const HOVER_GUARD = /^@media\b[^{]*\((?:any-)?hover(?:\s*:\s*hover)?\s*\)/
+const isHoverGuarded = stack => stack.some(s => HOVER_GUARD.test(s))
+
+// Keyframe names used by `animation` / `animation-name`, minus CSS-wide and
+// timing keywords and anything wrapped in :global().
+const ANIM_KEYWORDS = new Set(['none', 'infinite', 'linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out', 'step-start', 'step-end',
+  'forwards', 'backwards', 'both', 'normal', 'reverse', 'alternate', 'alternate-reverse', 'running', 'paused', 'initial', 'inherit', 'unset', 'revert'])
+function animationNames(value) {
+  const v = value.replace(/!important/, '').replace(/:global\([^)]*\)/g, ' ').replace(/[a-z-]+\([^()]*(\([^()]*\)[^()]*)*\)/gi, ' ')
+  const names = []
+  for (const item of v.split(',')) {
+    const tok = item.trim().split(/\s+/).find(t => /^-?[a-z_][\w-]*$/i.test(t) && !ANIM_KEYWORDS.has(t.toLowerCase()))
+    if (tok) names.push(tok)
+  }
+  return names
+}
 
 for (const [f, decls] of parsed) {
   const isModule = f.endsWith('.module.css')
-  const file = rel(f)
+  const localKeyframes = new Set([...readFileSync(f, 'utf8').matchAll(/@keyframes\s+([\w-]+)/g)].map(m => m[1]))
+  const hoverSeen = new Set()
   for (const d of decls) {
+    if (d.selector.includes(':hover')) {
+      if (isHoverGuarded(d.stack)) stats.hoverGuarded++
+      else if (!hoverSeen.has(d.selector + d.stack.length)) {
+        hoverSeen.add(d.selector + d.stack.length)
+        report(f, d.line, 'unguarded-hover', `put "${d.selector}" inside @media (hover: hover)`)
+      }
+    }
+    if (isModule && (d.prop === 'animation' || d.prop === 'animation-name')) {
+      for (const name of animationNames(d.value)) {
+        if (!localKeyframes.has(name)) report(f, d.line, 'undefined-keyframes', `@keyframes ${name} is not in this module, so the animation never runs (${d.selector})`)
+      }
+    }
     for (const v of varUses(d.value)) {
       if (!defined.has(v)) report(f, d.line, 'undefined-var', `${v} is not defined (in ${d.selector})`)
     }
     if ((d.prop === 'transition' || d.prop === 'transition-property') && /(^|,)\s*all\b/.test(d.value)) {
       stats.transitionAll++
-      if (!allowed('transition-all', file, d.selector)) report(f, d.line, 'transition-all', `list the properties instead of "all" (${d.selector})`)
+      report(f, d.line, 'transition-all', `list the properties instead of "all" (${d.selector})`)
     }
     if (d.prop === 'font') {
       const size = fontShorthandSize(d.value)
@@ -177,16 +195,29 @@ for (const [f, decls] of parsed) {
   }
 }
 
-// Pictographs, dingbats, misc symbols, stars, variation selector 16, and
-// their \u escapes. Arrows (→ ↗) are typography, not icons, and are allowed.
-const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}]|\\u(?:2605|2606|2713|2714|26A0)/iu
+// Pictographs, dingbats, misc symbols and technical symbols (⏸ ⏱ ⌛),
+// enclosed alphanumerics (ⓘ), stars, variation selector 16. Arrows (→ ↗,
+// U+2190–21FF) are typography, not icons, and are allowed.
+const GLYPH = /[\u{1F000}-\u{1FAFF}\u{2300}-\u{23FF}\u{2460}-\u{24FF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}]/u
+// The same glyphs written as an HTML entity (&#9888; &#x26A0;) or a JS
+// escape (\u26A0, \u{1F4CD}) are decoded and checked too.
+const ESCAPED = /&#(\d+);|&#x([0-9a-f]+);|\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})/gi
+function findGlyph(text) {
+  const direct = GLYPH.exec(text)
+  if (direct) return direct[0]
+  for (const m of text.matchAll(ESCAPED)) {
+    const cp = m[1] ? parseInt(m[1], 10) : parseInt(m[2] || m[3] || m[4], 16)
+    if (cp <= 0x10FFFF && GLYPH.test(String.fromCodePoint(cp))) return m[0]
+  }
+  return null
+}
 
 for (const [f, src] of jsSources) {
   const lines = src.split('\n')
   lines.forEach((text, i) => {
     if (/^\s*(\/\/|\*)/.test(text)) return
-    const emoji = EMOJI.exec(text)
-    if (emoji) report(f, i + 1, 'jsx-emoji', `"${emoji[0]}" used as an icon — use <Icon name="..."> (src/components/ui/Icon.jsx)`)
+    const glyph = findGlyph(text)
+    if (glyph) report(f, i + 1, 'jsx-emoji', `"${glyph}" used as an icon — use <Icon name="..."> (src/components/ui/Icon.jsx)`)
     for (const v of varUses(text)) {
       if (!defined.has(v)) report(f, i + 1, 'undefined-var', `${v} is not defined`)
     }
@@ -197,19 +228,13 @@ for (const [f, src] of jsSources) {
   })
 }
 
-// Allowlist entries that no longer match anything should be deleted.
-const stale = [...allow].filter(([k, n]) => (allowUsed.get(k) || 0) < n).map(([k]) => k)
-
 console.log('CSS token lint')
 console.log(`  distinct font-size values: ${stats.fontSizes.size}`)
 console.log(`  hex literals in CSS Modules: ${stats.hex}`)
 console.log(`  rgba() literals in CSS Modules: ${stats.rgba}`)
 console.log(`  border-radius: 1px literals: ${stats.radius1px}`)
-console.log(`  transition: all (allowlisted, TODO phase 3): ${stats.transitionAll}`)
-if (stale.length) {
-  console.log(`\n  ${stale.length} stale allowlist entr${stale.length === 1 ? 'y' : 'ies'} (remove from scripts/css-lint-allowlist.txt):`)
-  for (const s of stale) console.log(`    ${s}`)
-}
+console.log(`  transition: all: ${stats.transitionAll}`)
+console.log(`  :hover declarations inside @media (hover: hover): ${stats.hoverGuarded}`)
 if (errors.length) {
   console.error(`\n${errors.length} problem${errors.length === 1 ? '' : 's'}:`)
   for (const e of errors) console.error('  ' + e)

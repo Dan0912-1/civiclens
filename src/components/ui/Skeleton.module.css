@@ -1,5 +1,6 @@
-/* Skeleton — a placeholder block while real content loads. Static under
-   reduced motion (the global rule stops the shimmer). */
+/* Skeleton — a placeholder block while real content loads. The shimmer is
+   ambient, so it may run longer than 300ms; it holds still under reduced
+   motion (the block at the end of this file). */
 .skeleton {
   display: block;
   background: linear-gradient(90deg, var(--parchment-4) 25%, var(--parchment-2) 50%, var(--parchment-4) 75%);
@@ -24,4 +25,9 @@
 @keyframes skeletonShimmer {
   0%   { background-position: 200% 0; }
   100% { background-position: -200% 0; }
+}
+
+/* Reduced motion: loops hold still (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
 }
