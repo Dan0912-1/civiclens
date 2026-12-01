@@ -82,6 +82,7 @@ import { validateFundingClaims } from './personalizationValidation.js'
 import { representativesFor } from './representatives.js'
 import { classifyActionDate, todayIso } from '../src/lib/actionDate.js'
 import { stripMarginLineNumbers } from '../src/lib/billText.js'
+import { capSummaryAtSentence } from '../src/lib/billSummary.js'
 import {
   googleConfigured,
   buildConsentUrl,
@@ -2144,6 +2145,9 @@ function legiscanTextUrl(b) {
   return latest?.state_link || latest?.url || null
 }
 
+// Cap on bill.description in the federal detail payload (see below).
+const BILL_DESCRIPTION_MAX_CHARS = 6000
+
 app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res) => {
   const { congress, type, number } = req.params
   const legiscanId = req.query.legiscan_id
@@ -2343,6 +2347,13 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       if (!bill.introducedDate) bill.introducedDate = row.latest_action_date || ''
       // "Senate amendment pending in the House" needs the long form somewhere.
       bill.stageNote = stageBadge(bill.statusStage, bill.originChamber || type, { textVersion: bill.textVersion, latestAction: bill.latestAction.text }).note || null
+      // HR 1's official summary is 169,000 characters, and this payload was
+      // ~170 KB for it. The page shows a few sentences (src/lib/billSummary.js)
+      // and links out for the rest, so send the first ~6,000 characters, cut
+      // at a sentence. Only this branch: the ?legiscan_id= branch above shares
+      // its cache key with cachedGetBill, whose description the bill-text
+      // fallback reads in full.
+      bill.description = capSummaryAtSentence(bill.description, BILL_DESCRIPTION_MAX_CHARS)
 
       const result = { bill }
       setCache(cacheKey, result)
