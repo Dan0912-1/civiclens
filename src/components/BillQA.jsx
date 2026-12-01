@@ -3,6 +3,7 @@ import { getApiBase } from '../lib/api'
 import { getSessionSafe } from '../lib/supabase'
 import { resolveProfile, isPersonalizable } from '../lib/userProfile'
 import { phCapture } from '../lib/posthog'
+import { haptic } from '../lib/haptics'
 import styles from './BillQA.module.css'
 
 const API_BASE = getApiBase()
@@ -213,6 +214,7 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
         has_tradeoffs: !!data.tradeoffs,
       })
     } catch (err) {
+      haptic.error()
       updateTurn(id, { status: 'error', error: friendlyError(err) })
     } finally {
       inFlightRef.current = false

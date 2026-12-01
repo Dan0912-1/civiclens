@@ -1,11 +1,57 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { getSessionSafe } from '../lib/supabase'
 import { getApiBase } from '../lib/api'
+import { haptic, hapticsEnabled, setHapticsEnabled, isNativePlatform } from '../lib/haptics'
 import styles from './Settings.module.css'
 
 const API_BASE = getApiBase()
+
+// Safari 18 (and the iOS 18 WebView) draws <input type="checkbox" switch> as a
+// system switch and plays its own haptic on a real tap. Elsewhere we draw one.
+const NATIVE_SWITCH = typeof HTMLInputElement !== 'undefined' && 'switch' in HTMLInputElement.prototype
+
+// Per-device setting, so it lives outside the account sections and shows to
+// signed-out students too. Only on the native app: the web has no haptics.
+function DeviceSettings() {
+  const [native, setNative] = useState(false)
+  const [on, setOn] = useState(hapticsEnabled)
+
+  useEffect(() => {
+    let cancelled = false
+    isNativePlatform().then(n => { if (!cancelled) setNative(n) })
+    return () => { cancelled = true }
+  }, [])
+
+  if (!native) return null
+
+  return (
+    <div className={styles.section}>
+      <h2>This device</h2>
+      <label className={styles.toggleRow}>
+        <span className={styles.toggleText}>
+          <span className={styles.toggleLabel}>Haptics</span>
+          <span className={styles.toggleHint}>
+            A tap you can feel when you save a bill, copy a link, switch tabs, or when something fails.
+          </span>
+        </span>
+        {/* No JS haptic here: the system switch already gives one. */}
+        <input
+          type="checkbox"
+          switch=""
+          role="switch"
+          className={NATIVE_SWITCH ? styles.switch : `${styles.switch} ${styles.switchDrawn}`}
+          checked={on}
+          onChange={e => {
+            setHapticsEnabled(e.target.checked)
+            setOn(e.target.checked)
+          }}
+        />
+      </label>
+    </div>
+  )
+}
 
 export default function Settings() {
   const navigate = useNavigate()
@@ -34,7 +80,8 @@ export default function Settings() {
             ← Back
           </button>
           <h1>Settings</h1>
-          <p className={styles.muted}>Sign in to manage your account settings.</p>
+          <p className={`${styles.muted} ${styles.signedOutNote}`}>Sign in to manage your account settings.</p>
+          <DeviceSettings />
         </div>
       </main>
     )
@@ -86,6 +133,7 @@ export default function Settings() {
       if (err?.name === 'AbortError') {
         setError('The request timed out. Please try again.')
       } else {
+        haptic.error()
         setError('Network error. Please check your connection and try again.')
       }
       setDeleting(false)
@@ -121,6 +169,8 @@ export default function Settings() {
             Saved bills →
           </button>
         </div>
+
+        <DeviceSettings />
 
         <div className={styles.section}>
           <h2>Legal</h2>

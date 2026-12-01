@@ -7,6 +7,7 @@ import {
 } from '../lib/userProfile'
 import { getApiBase } from '../lib/api'
 import { trackInteraction } from '../lib/interactions'
+import { haptic } from '../lib/haptics'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import BillCard from '../components/BillCard.jsx'
 import { makeBillId, stripBillForPersonalize } from '../lib/billId'
@@ -214,6 +215,7 @@ export default function Search() {
   }
 
   function handleTabSwitch(tab) {
+    if (tab !== activeTab) haptic.selection()
     setActiveTab(tab)
     setChamberFilter('All')
     if (activeQuery) {
@@ -312,14 +314,16 @@ export default function Search() {
   const bookmarkedIdsRef = useRef(bookmarkedIds)
   useEffect(() => { bookmarkedIdsRef.current = bookmarkedIds }, [bookmarkedIds])
 
+  // Resolves 'added' | 'removed' | 'failed' so BillCard can pick the haptic
+  // for the outcome (src/lib/haptics.js).
   const toggleBookmark = useCallback(async (billId, bill, analysis) => {
     if (!user) return
     if (bookmarkedIdsRef.current.has(billId)) {
       setBookmarkedIds(prev => { const next = new Set(prev); next.delete(billId); return next })
-      await removeBookmark(user.id, billId)
+      return (await removeBookmark(user.id, billId)) ? 'removed' : 'failed'
     } else {
       setBookmarkedIds(prev => new Set(prev).add(billId))
-      await addBookmark(user.id, billId, { bill, analysis })
+      return (await addBookmark(user.id, billId, { bill, analysis })) ? 'added' : 'failed'
     }
   }, [user])
 
@@ -420,7 +424,7 @@ export default function Search() {
               <button
                 key={chamber}
                 className={`${styles.filterBtn} ${chamberFilter === chamber ? styles.filterActive : ''}`}
-                onClick={() => setChamberFilter(chamber)}
+                onClick={() => { if (chamberFilter !== chamber) haptic.selection(); setChamberFilter(chamber) }}
               >
                 {chamber}
               </button>

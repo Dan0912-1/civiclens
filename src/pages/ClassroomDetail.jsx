@@ -12,6 +12,7 @@ import AssignBillModal from '../components/AssignBillModal.jsx'
 import { syncGoogleGrades, syncSummary } from '../lib/googleClassroom'
 import styles from './ClassroomDetail.module.css'
 import { formatBillNumber } from '../lib/pageMeta'
+import { haptic } from '../lib/haptics'
 
 export default function ClassroomDetail() {
   const { id } = useParams()
@@ -231,6 +232,7 @@ export default function ClassroomDetail() {
   async function copyCode() {
     try {
       await navigator.clipboard.writeText(classroom.join_code)
+      haptic.success()
       setCodeCopied(true)
       setTimeout(() => setCodeCopied(false), 2000)
     } catch {}

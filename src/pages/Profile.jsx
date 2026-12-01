@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { loadProfile, saveProfile, normalizeProfileAge } from '../lib/userProfile'
 import { phCapture } from '../lib/posthog'
+import { haptic } from '../lib/haptics'
 import AuthModal from '../components/AuthModal.jsx'
 import styles from './Profile.module.css'
 
@@ -182,6 +183,7 @@ export default function Profile() {
   const [showAuth, setShowAuth] = useState(false)
 
   function toggleInterest(id) {
+    haptic.selection()
     setProfile(prev => ({
       ...prev,
       interests: prev.interests.includes(id)
@@ -195,6 +197,7 @@ export default function Profile() {
   }
 
   function toggleSubInterest(sub) {
+    haptic.selection()
     setProfile(prev => ({
       ...prev,
       subInterests: prev.subInterests.includes(sub)
@@ -268,6 +271,8 @@ export default function Profile() {
       // to have, not required to proceed.
       const savedProfile = normalizeProfileAge(profile)
       sessionStorage.setItem('civicProfile', JSON.stringify(savedProfile))
+      // Profile saved (the Supabase copy below is best-effort).
+      haptic.success()
       // Still fire-and-forget (awaiting it can wedge, per above), but no
       // longer silent: saveProfile reports whether the write landed, and a
       // failure gets one retry. Before this, a dropped write left the profile
@@ -394,7 +399,10 @@ export default function Profile() {
                     <button
                       key={opt.value}
                       className={`${styles.toggleBtn} ${profile.employment === opt.value ? styles.toggleActive : ''}`}
-                      onClick={() => setProfile(p => ({ ...p, employment: opt.value }))}
+                      onClick={() => {
+                        if (profile.employment !== opt.value) haptic.selection()
+                        setProfile(p => ({ ...p, employment: opt.value }))
+                      }}
                     >{opt.label}</button>
                   ))}
                 </div>
@@ -411,12 +419,15 @@ export default function Profile() {
                       <button
                         key={opt.value}
                         className={`${styles.familyBtn} ${selected ? styles.familyBtnActive : ''}`}
-                        onClick={() => setProfile(p => ({
-                          ...p,
-                          familySituation: selected
-                            ? p.familySituation.filter(v => v !== opt.value)
-                            : [...p.familySituation, opt.value]
-                        }))}
+                        onClick={() => {
+                          haptic.selection()
+                          setProfile(p => ({
+                            ...p,
+                            familySituation: selected
+                              ? p.familySituation.filter(v => v !== opt.value)
+                              : [...p.familySituation, opt.value]
+                          }))
+                        }}
                       >
                         {opt.label}
                       </button>
@@ -432,7 +443,10 @@ export default function Profile() {
                     <button
                       key={opt.value}
                       className={`${styles.familyBtn} ${profile.career === opt.value ? styles.familyBtnActive : ''}`}
-                      onClick={() => setProfile(p => ({ ...p, career: p.career === opt.value ? '' : opt.value }))}
+                      onClick={() => {
+                        haptic.selection()
+                        setProfile(p => ({ ...p, career: p.career === opt.value ? '' : opt.value }))
+                      }}
                     >
                       {opt.label}
                     </button>

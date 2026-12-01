@@ -110,6 +110,7 @@ export default function SharePostModal({ isOpen, onClose, bill, analysis }) {
     } catch (err) {
       // Superseded by a newer generate() — that call owns the UI state now
       if (abortRef.current !== controller) return
+      haptic.error()
       setError(err.name === 'AbortError'
         ? 'The request timed out. Please try again.'
         : err.message || 'Something went wrong')
@@ -120,15 +121,15 @@ export default function SharePostModal({ isOpen, onClose, bill, analysis }) {
   }
 
   function copyDraft(text, idx) {
-    haptic('Light')
     // navigator.clipboard is missing on older browsers; calling into it threw.
-    try { navigator.clipboard?.writeText(text)?.catch(() => {}) } catch {}
+    // Success haptic only once the copy has actually landed.
+    try { navigator.clipboard?.writeText(text)?.then(() => haptic.success(), () => {}) } catch {}
     setCopiedIdx(idx)
     setTimeout(() => setCopiedIdx(null), 2000)
   }
 
   function shareDraft(text) {
-    haptic('Light')
+    // No haptic for opening the share sheet; the copy fallback plays success.
     if (navigator.share) {
       navigator.share({ text }).catch(() => {})
     } else {
@@ -157,7 +158,7 @@ export default function SharePostModal({ isOpen, onClose, bill, analysis }) {
               <button
                 key={p.id}
                 className={`${styles.platformBtn} ${platform === p.id ? styles.platformBtnActive : ''}`}
-                onClick={() => { setPlatform(p.id); setDrafts([]) }}
+                onClick={() => { if (platform !== p.id) haptic.selection(); setPlatform(p.id); setDrafts([]) }}
                 type="button"
               >
                 {p.label}
