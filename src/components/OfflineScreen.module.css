@@ -12,6 +12,7 @@
   background: var(--amber-dark);
   color: var(--white);
   font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   font-weight: 600;
   animation: slideDown 0.3s ease forwards;
 }
@@ -26,9 +27,10 @@
   border: none;
   color: var(--white);
   font-size: var(--text-md);
+  line-height: var(--leading-md);
   cursor: pointer;
   padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   opacity: 0.8;
   transition: opacity 0.2s ease;
 }

@@ -28,6 +28,7 @@
 .text strong {
   display: block;
   font-size: var(--text-base);
+  line-height: var(--leading-base);
   margin-bottom: 2px;
 }
 
@@ -35,7 +36,7 @@
   margin: 0;
   font-size: var(--text-sm);
   color: var(--navy-8);
-  line-height: 1.4;
+  line-height: var(--leading-sm);
 }
 
 .actions {
@@ -48,9 +49,10 @@
   background: var(--amber);
   color: var(--navy);
   padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   font-weight: 600;
   font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   white-space: nowrap;
   transition: background 0.15s;
 }
@@ -62,6 +64,7 @@
 .dismissBtn {
   color: var(--navy-8);
   font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   white-space: nowrap;
   transition: color 0.15s;
 }

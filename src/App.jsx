@@ -39,6 +39,8 @@ const TeacherDashboard = lazyRoute(() => import('./pages/TeacherDashboard.jsx'))
 const JoinClassroom = lazyRoute(() => import('./pages/JoinClassroom.jsx'))
 const ClassroomDetail = lazyRoute(() => import('./pages/ClassroomDetail.jsx'))
 const ClassroomView = lazyRoute(() => import('./pages/ClassroomView.jsx'))
+// Component sheet: unlinked and noindex (see UiDemo.jsx).
+const UiDemo = lazyRoute(() => import('./pages/UiDemo.jsx'))
 
 function PageLoader() {
   return (
@@ -73,6 +75,7 @@ const PAGE_TITLES = {
   '/admin': 'Admin | CapitolKey',
   '/classroom': 'Classrooms | CapitolKey',
   '/classroom/join': 'Join Classroom | CapitolKey',
+  '/__ui': 'UI kit | CapitolKey',
 }
 
 function NotFound() {
@@ -405,6 +408,7 @@ export default function App() {
           <Route path="/classroom/join/:code" element={<JoinClassroom />} />
           <Route path="/classroom/:id"       element={<ClassroomDetail />} />
           <Route path="/classroom/view/:code" element={<ClassroomView />} />
+          <Route path="/__ui" element={<UiDemo />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Suspense>

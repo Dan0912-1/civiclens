@@ -1,0 +1,48 @@
+/* Card roles:
+     plain  — white surface, hairline border
+     ruled  — plain + the 2px navy rule on top (the house "document" card)
+     raised — plain + a soft shadow, for things that float (menus, popovers)
+   `interactive` cards (a stretched link inside) darken their border on hover
+   and on focus-within. */
+
+.card {
+  position: relative;
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  color: var(--text-primary);
+}
+
+.ruled {
+  border-top: 2px solid var(--navy);
+}
+
+.raised {
+  box-shadow: var(--shadow-md);
+}
+
+.pad_none { padding: 0; }
+.pad_sm   { padding: var(--space-4); }
+.pad_md   { padding: var(--space-5); }
+.pad_lg   { padding: var(--space-6); }
+
+@media (max-width: 600px) {
+  .pad_lg { padding: var(--space-5); }
+}
+
+.interactive {
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .interactive:hover {
+    border-color: var(--navy);
+    background: var(--parchment-1);
+  }
+}
+
+.interactive:focus-within {
+  border-color: var(--navy);
+}

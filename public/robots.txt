@@ -3,5 +3,6 @@ Allow: /
 Disallow: /api/
 Disallow: /settings
 Disallow: /admin
+Disallow: /__ui
 
 Sitemap: https://capitolkey.org/sitemap.xml

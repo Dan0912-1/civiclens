@@ -19,6 +19,7 @@
 .hero h1 {
   font-family: var(--font-display);
   font-size: var(--text-3xl);
+  line-height: var(--leading-3xl);
   font-weight: 700;
   color: var(--navy);
   letter-spacing: -0.02em;
@@ -28,6 +29,7 @@
 .hero p {
   font-family: var(--font-serif);
   font-size: var(--text-md);
+  line-height: var(--leading-md);
   color: var(--text-secondary);
 }
 
@@ -52,6 +54,7 @@
 .faq summary {
   font-family: var(--font-display);
   font-size: var(--text-base);
+  line-height: var(--leading-sm);
   font-weight: 600;
   color: var(--navy);
   cursor: pointer;
@@ -71,7 +74,7 @@
 .faq p {
   font-family: var(--font-serif);
   color: var(--text-secondary);
-  line-height: 1.6;
+  line-height: var(--leading-base);  /* inherits the 16px body size */
   margin-top: var(--space-4);
   margin-bottom: 0;
 }
@@ -79,6 +82,7 @@
 .section h2 {
   font-family: var(--font-display);
   font-size: var(--text-lg);
+  line-height: var(--leading-lg);
   font-weight: 700;
   color: var(--navy);
   letter-spacing: -0.015em;
@@ -89,7 +93,7 @@
 .section p {
   font-family: var(--font-serif);
   color: var(--text-secondary);
-  line-height: 1.75;
+  line-height: var(--leading-base);
   margin-bottom: var(--space-4);
   font-size: var(--text-base);
 }
@@ -112,14 +116,14 @@
 }
 
 .neutralIcon {
-  font-size: var(--text-xl);
   flex-shrink: 0;
+  color: var(--navy);
 }
 
 .neutralBox p {
   margin: 0;
   font-size: var(--text-base);
-  line-height: 1.7;
+  line-height: var(--leading-base);
   color: var(--text-secondary);
 }
 
@@ -146,6 +150,7 @@
   border: 1px solid var(--amber);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.12em;
@@ -157,6 +162,7 @@
 .techCard h3 {
   font-family: var(--font-body);
   font-size: var(--text-base);
+  line-height: var(--leading-base);
   font-weight: 700;
   color: var(--navy);
   margin-bottom: var(--space-1);
@@ -165,7 +171,7 @@
 .techCard p {
   font-size: var(--text-base);
   color: var(--text-muted);
-  line-height: 1.55;
+  line-height: var(--leading-base);
   margin: 0;
 }
 
@@ -183,6 +189,7 @@
   color: var(--white);
   margin-bottom: var(--space-5);
   font-size: var(--text-xl);
+  line-height: var(--leading-xl);
 }
 
 .ctaBtn {
@@ -194,6 +201,7 @@
   font-family: var(--font-body);
   font-weight: 700;
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   transition: background 0.15s ease;
@@ -211,6 +219,7 @@
   gap: var(--space-2);
   padding: var(--space-6) 0 var(--space-4);
   font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .legal button,
@@ -220,6 +229,7 @@
   border: none;
   cursor: pointer;
   font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   padding: 0;
   text-decoration: none;
   transition: color 0.2s;

@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { loadProfile } from '../lib/userProfile'
 import FeaturedBills from '../components/FeaturedBills'
+import { Button, Card, Chip, Field, Icon, Input } from '../components/ui'
 import styles from './Home.module.css'
 
 const SEARCH_CHIPS = ['Student Loans', 'Climate', 'Healthcare', 'Immigration', 'Education', 'Housing']
@@ -34,16 +35,17 @@ const DEMO_BILLS = [
   },
 ]
 
+// Each topic's icon is <Icon name={id} /> (src/components/ui/Icon.jsx).
 const TOPICS = [
-  { id: 'education',   label: 'Education',       emoji: '📚', color: 'var(--navy)', bg: 'var(--white)' },
-  { id: 'environment', label: 'Environment',     emoji: '🌿', color: 'var(--navy)', bg: 'var(--white)' },
-  { id: 'economy',     label: 'Economy & Jobs',  emoji: '💼', color: 'var(--navy)', bg: 'var(--white)' },
-  { id: 'healthcare',  label: 'Healthcare',      emoji: '🏥', color: 'var(--navy)', bg: 'var(--white)' },
-  { id: 'technology',  label: 'Tech & Privacy',  emoji: '💻', color: 'var(--navy)', bg: 'var(--white)' },
-  { id: 'housing',     label: 'Housing',         emoji: '🏠', color: 'var(--navy)', bg: 'var(--white)' },
-  { id: 'immigration', label: 'Immigration',     emoji: '🌎', color: 'var(--navy)', bg: 'var(--white)' },
-  { id: 'civil_rights',label: 'Civil Rights',    emoji: '⚖️', color: 'var(--navy)', bg: 'var(--white)' },
-  { id: 'community',   label: 'Community',       emoji: '🤝', color: 'var(--navy)', bg: 'var(--white)' },
+  { id: 'education',   label: 'Education' },
+  { id: 'environment', label: 'Environment' },
+  { id: 'economy',     label: 'Economy & Jobs' },
+  { id: 'healthcare',  label: 'Healthcare' },
+  { id: 'technology',  label: 'Tech & Privacy' },
+  { id: 'housing',     label: 'Housing' },
+  { id: 'immigration', label: 'Immigration' },
+  { id: 'civil_rights',label: 'Civil Rights' },
+  { id: 'community',   label: 'Community' },
 ]
 
 // The animated demo card owns its own state so the 40ms typewriter tick
@@ -117,6 +119,7 @@ export default function Home() {
   const navigate = useNavigate()
   const { user } = useAuth()
   const [searchQuery, setSearchQuery] = useState('')
+  const [searchError, setSearchError] = useState('')
   // Treat a logged-in user OR an anonymous sessionStorage profile as "returning"
   // so the hero CTA re-labels from "Get Started" → "See my bills" and skips the
   // questionnaire. Read once at mount; the CTA doesn't need reactive updates.
@@ -127,9 +130,15 @@ export default function Home() {
   function handleSearch(e) {
     e.preventDefault()
     const q = searchQuery.trim()
-    if (q) {
-      navigate(`/search?q=${encodeURIComponent(q)}`)
+    // The button is never disabled: an empty or one-letter search explains
+    // itself inline instead (the Search page needs 2+ characters).
+    if (q.length < 2) {
+      setSearchError('Type at least 2 characters: a topic, keyword or bill number.')
+      e.currentTarget.querySelector('input')?.focus()
+      return
     }
+    setSearchError('')
+    navigate(`/search?q=${encodeURIComponent(q)}`)
   }
 
   // Skip the questionnaire for returning users. Logged-in users have their
@@ -202,22 +211,22 @@ export default function Home() {
             Nonpartisan. Built by a student.
           </p>
           <div className={styles.ctaRow}>
-            <Link className={styles.ctaPrimary} to={exploreHref}>
-              {hasExistingProfile ? 'See my bills' : 'Get Started'}
-            </Link>
-            <Link className={styles.ctaSecondary} to={searchHref}>
-              Search Bills
-            </Link>
+            <Button variant="primary" size="lg" to={exploreHref} className={styles.cta}>
+              {hasExistingProfile ? 'See my bills' : 'Get started'}
+            </Button>
+            <Button variant="secondary" size="lg" to={searchHref} className={styles.cta}>
+              Search bills
+            </Button>
           </div>
           {/* No interpunct separators between these: once the strip wraps
               (it does below ~1100px, and on every phone) a separator gets
               stranded at the end of a line. The row gap carries the
               separation instead. */}
           <div className={styles.trustStrip}>
-            <span><span className={styles.trustCheck}>✓</span>Congress.gov</span>
-            <span><span className={styles.trustCheck}>✓</span>State Legislatures</span>
-            <span><span className={styles.trustCheck}>✓</span>Nonpartisan</span>
-            <span><span className={styles.trustCheck}>✓</span>Updated Daily</span>
+            <span>Congress.gov</span>
+            <span>State Legislatures</span>
+            <span>Nonpartisan</span>
+            <span>Updated Daily</span>
           </div>
         </div>
 
@@ -232,26 +241,28 @@ export default function Home() {
       <section className={styles.searchSection}>
         <h2 className={styles.searchHeading}>Search Bills</h2>
         <p className={styles.searchSub}>Find bills by keyword, topic, bill number, or sponsor.</p>
-        <form className={styles.searchForm} onSubmit={handleSearch}>
-          <input
-            type="text"
-            className={styles.searchInput}
-            placeholder="e.g. student loans, minimum wage, climate..."
-            aria-label="Search bills"
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-          />
-          <button type="submit" className={styles.searchBtn}>Search</button>
+        <form className={styles.searchForm} onSubmit={handleSearch} noValidate>
+          <Field label="Search bills" hideLabel error={searchError} className={styles.searchField}>
+            <Input
+              type="search"
+              icon="search"
+              size="lg"
+              enterKeyHint="search"
+              placeholder="e.g. student loans, minimum wage, climate..."
+              value={searchQuery}
+              onChange={e => {
+                setSearchQuery(e.target.value)
+                if (searchError && e.target.value.trim().length >= 2) setSearchError('')
+              }}
+            />
+          </Field>
+          <Button type="submit" variant="secondary" size="lg" className={styles.searchBtn}>Search</Button>
         </form>
         <div className={styles.searchChips}>
           {SEARCH_CHIPS.map(chip => (
-            <Link
-              key={chip}
-              className={styles.searchChip}
-              to={`/search?q=${encodeURIComponent(chip)}`}
-            >
+            <Chip key={chip} to={`/search?q=${encodeURIComponent(chip)}`}>
               {chip}
-            </Link>
+            </Chip>
           ))}
         </div>
       </section>
@@ -261,18 +272,17 @@ export default function Home() {
         <h2 className={styles.topicsHeading}>Explore by Topic</h2>
         <div className={styles.topicScroll}>
           {TOPICS.map(t => (
-            <Link
+            <Card
+              as={Link}
               key={t.id}
+              variant="ruled"
+              padding="none"
               className={styles.topicCard}
               to={`/search?q=${encodeURIComponent(t.label)}`}
-              style={{
-                '--topic-color': t.color,
-                '--topic-bg':    t.bg,
-              }}
             >
-              <span className={styles.topicEmoji}>{t.emoji}</span>
+              <Icon name={t.id} size={24} className={styles.topicIcon} />
               <span className={styles.topicLabel}>{t.label}</span>
-            </Link>
+            </Card>
           ))}
         </div>
       </section>
@@ -314,9 +324,9 @@ export default function Home() {
             ? 'Welcome back. Jump back into your feed — or update your answers in Settings.'
             : 'No account needed. Set your state and interests to get started.'}
         </p>
-        <Link className={styles.ctaPrimary} to={exploreHref}>
-          {hasExistingProfile ? 'See my bills' : 'Get Started'}
-        </Link>
+        <Button variant="primary" inverse size="lg" to={exploreHref}>
+          {hasExistingProfile ? 'See my bills' : 'Get started'}
+        </Button>
       </section>
 
       {/* Footer */}

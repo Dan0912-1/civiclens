@@ -17,6 +17,7 @@ import usePullToRefresh from '../hooks/usePullToRefresh'
 import BillCard from '../components/BillCard.jsx'
 import { makeBillId, stripBillForPersonalize } from '../lib/billId'
 import { getSessionNote } from '../lib/stateSessions'
+import Icon from '../components/ui/Icon.jsx'
 import styles from './Results.module.css'
 import { formatBillNumber } from '../lib/pageMeta'
 
@@ -547,7 +548,8 @@ export default function Results() {
         {/* Header */}
         <div className={styles.header}>
           <div className={styles.profilePill}>
-            📍 {profile.state} · Age {getProfileAge(profile)}
+            <Icon name="pin" size={16} label="Location" />
+            {profile.state} · Age {getProfileAge(profile)}
             {profile.employment === 'retired'
               ? ' · Retired'
               : (profile.employment && profile.employment !== 'none' ? ' · Works' : '')}

@@ -1,0 +1,27 @@
+/* Skeleton — a placeholder block while real content loads. Static under
+   reduced motion (the global rule stops the shimmer). */
+.skeleton {
+  display: block;
+  background: linear-gradient(90deg, var(--parchment-4) 25%, var(--parchment-2) 50%, var(--parchment-4) 75%);
+  background-size: 200% 100%;
+  border-radius: var(--radius-control);
+  animation: skeletonShimmer 1.5s linear infinite;
+}
+
+.text {
+  height: var(--leading-sm);
+  /* text lines sit on the line box, not edge to edge */
+  background-clip: content-box;
+  padding: 4px 0;
+}
+
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+@keyframes skeletonShimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}

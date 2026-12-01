@@ -9,6 +9,9 @@ import { getApiBase } from '../lib/api'
 import { trackInteraction } from '../lib/interactions'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import BillCard from '../components/BillCard.jsx'
+import {
+  Button, Card, Chip, EmptyState, ErrorState, Field, Input, SegmentedControl, Skeleton,
+} from '../components/ui'
 import { makeBillId, stripBillForPersonalize } from '../lib/billId'
 import styles from './Search.module.css'
 
@@ -80,6 +83,10 @@ export default function Search() {
   const initialQuery = searchParams.get('q') || ''
   const initialTab = searchParams.get('tab') || 'federal'
   const [inputValue, setInputValue] = useState(initialQuery)
+  // Inline validation: the Search button stays enabled and a short query
+  // explains itself here instead (it used to grey out at 50% opacity).
+  const [inputError, setInputError] = useState('')
+  const inputRef = useRef(null)
   const [bills, setBills] = useState([])
   const [loading, setLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -209,7 +216,12 @@ export default function Search() {
   function handleSubmit(e) {
     e.preventDefault()
     const q = inputValue.trim()
-    if (!q || q.length < 2) return
+    if (q.length < 2) {
+      setInputError(q ? 'Type at least 2 characters to search.' : 'Type a topic, keyword or bill number to search.')
+      inputRef.current?.focus()
+      return
+    }
+    setInputError('')
     setSearchParams(searchParamsFor(q, activeTab))
   }
 
@@ -222,6 +234,7 @@ export default function Search() {
   }
 
   function handleChipClick(topic) {
+    setInputError('')
     setInputValue(topic)
     setSearchParams(searchParamsFor(topic, activeTab))
   }
@@ -347,51 +360,45 @@ export default function Search() {
         )}
 
         {/* Search card */}
-        <div className={styles.searchCard}>
-          <form className={styles.searchForm} onSubmit={handleSubmit}>
-            <div className={styles.searchInputWrap}>
-              <svg className={styles.searchIcon} width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-              <input
-                className={styles.searchInput}
-                type="text"
-                value={inputValue}
-                onChange={e => setInputValue(e.target.value)}
-                placeholder="Search bills..."
-                aria-label="Search bills"
-              />
-            </div>
-            <button
-              className={styles.searchBtn}
-              type="submit"
-              disabled={loading || inputValue.trim().length < 2}
+        <Card variant="ruled" padding="md" className={styles.searchCard}>
+          <form className={styles.searchForm} onSubmit={handleSubmit} noValidate role="search">
+            <Field
+              label="Search bills"
+              hideLabel
+              hintBelow
+              hint={'Try a topic like "climate" or a bill number like "HR 1234" or "S 5678"'}
+              error={inputError}
+              className={styles.searchField}
             >
-              {loading ? 'Searching...' : 'Search'}
-            </button>
+              <Input
+                ref={inputRef}
+                type="search"
+                icon="search"
+                size="lg"
+                enterKeyHint="search"
+                value={inputValue}
+                onChange={e => {
+                  setInputValue(e.target.value)
+                  if (inputError && e.target.value.trim().length >= 2) setInputError('')
+                }}
+                placeholder="Search bills..."
+              />
+            </Field>
+            <Button type="submit" variant="primary" size="lg" loading={loading} className={styles.searchBtn}>
+              Search
+            </Button>
           </form>
-          <p className={styles.searchHint}>
-            Try a topic like "climate" or a bill number like "HR 1234" or "S 5678"
-          </p>
-        </div>
+        </Card>
 
         {/* Filter bar */}
         <div className={styles.filterSection}>
-          <div className={styles.tabBar}>
-            <button
-              className={`${styles.tab} ${activeTab === 'federal' ? styles.tabActive : ''}`}
-              onClick={() => handleTabSwitch('federal')}
-            >
-              Federal
-            </button>
-            <button
-              className={`${styles.tab} ${activeTab === 'state' ? styles.tabActive : ''}`}
-              onClick={() => handleTabSwitch('state')}
-            >
-              State
-            </button>
-          </div>
+          <SegmentedControl
+            label="Federal or state bills"
+            value={activeTab}
+            onChange={handleTabSwitch}
+            options={[{ value: 'federal', label: 'Federal' }, { value: 'state', label: 'State' }]}
+            className={styles.tabBar}
+          />
           {activeTab === 'state' && (
             <>
               <select
@@ -415,15 +422,15 @@ export default function Search() {
               </p>
             </>
           )}
-          <div className={styles.filterBar}>
+          <div className={styles.filterBar} role="group" aria-label="Chamber">
             {['All', 'House', 'Senate'].map(chamber => (
-              <button
+              <Chip
                 key={chamber}
-                className={`${styles.filterBtn} ${chamberFilter === chamber ? styles.filterActive : ''}`}
+                selected={chamberFilter === chamber}
                 onClick={() => setChamberFilter(chamber)}
               >
                 {chamber}
-              </button>
+              </Chip>
             ))}
           </div>
         </div>
@@ -441,21 +448,24 @@ export default function Search() {
 
         {/* Loading skeletons */}
         {loading && (
-          <div className={styles.loadingGrid}>
+          <div className={styles.loadingGrid} aria-busy="true">
             {[...Array(4)].map((_, i) => (
-              <div key={i} className={styles.skeleton} style={{ animationDelay: `${i * 0.1}s` }} />
+              <Card key={i} variant="plain" padding="md" aria-hidden="true">
+                <Skeleton width="35%" />
+                <Skeleton width="85%" height="var(--leading-lg)" style={{ margin: 'var(--space-3) 0' }} />
+                <Skeleton lines={4} />
+              </Card>
             ))}
           </div>
         )}
 
         {/* Error */}
         {error && (
-          <div className={styles.error}>
-            <p>{error}</p>
-            <button className={styles.retryBtn} onClick={() => activeQuery && fetchResults(activeQuery, 1, true)}>
-              Try again
-            </button>
-          </div>
+          <ErrorState
+            title="Search didn't load"
+            body={error}
+            onRetry={activeQuery ? () => fetchResults(activeQuery, 1, true) : undefined}
+          />
         )}
 
         {/* Results */}
@@ -485,9 +495,9 @@ export default function Search() {
             </div>
             {hasMore && (
               <div className={styles.loadMoreWrap}>
-                <button className={styles.loadMoreBtn} onClick={handleLoadMore} disabled={loadingMore}>
-                  {loadingMore ? 'Loading...' : 'Load more results'}
-                </button>
+                <Button variant="secondary" onClick={handleLoadMore} loading={loadingMore}>
+                  Load more results
+                </Button>
               </div>
             )}
           </>
@@ -495,50 +505,42 @@ export default function Search() {
 
         {/* Chamber filter empty (bills exist but none match chamber) */}
         {!loading && !error && hasSearched && bills.length > 0 && filteredBills.length === 0 && (
-          <div className={styles.empty}>
-            <p className={styles.emptyHeading}>No {chamberFilter} bills found</p>
-            <p>Try selecting "All" to see all results, or adjust your search.</p>
-          </div>
+          <EmptyState
+            title={`No ${chamberFilter} bills found`}
+            body='Try selecting "All" to see all results, or adjust your search.'
+            action={<Button variant="secondary" onClick={() => setChamberFilter('All')}>Show all chambers</Button>}
+          />
         )}
 
         {/* Empty state */}
         {!loading && !error && hasSearched && bills.length === 0 && (
-          <div className={styles.empty}>
-            <p className={styles.emptyHeading}>No bills found</p>
-            <p>Try a different search term or check your spelling.</p>
-          </div>
+          <EmptyState
+            title="No bills found"
+            body="Try a different search term or check your spelling."
+          />
         )}
 
         {/* Initial prompt before any search */}
         {!hasSearched && !loading && (
-          <div className={styles.prompt}>
-            <svg className={styles.promptIcon} width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="11" cy="11" r="8" />
-              <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
-            {activeTab === 'state' && !(selectedState || profile?.state) ? (
-              <>
-                <p className={styles.promptHeading}>Select a state to search</p>
-                <p className={styles.promptSub}>Choose the legislature you want to search from the menu above.</p>
-              </>
-            ) : (
-              <>
-                <p className={styles.promptHeading}>What legislation are you looking for?</p>
-                <p className={styles.promptSub}>Search by topic, keyword, or bill number.</p>
-                <div className={styles.suggestionChips}>
-                  {SUGGESTION_CHIPS.map(chip => (
-                    <button
-                      key={chip}
-                      className={styles.suggestionChip}
-                      onClick={() => handleChipClick(chip)}
-                    >
-                      {chip}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
+          activeTab === 'state' && !(selectedState || profile?.state) ? (
+            <EmptyState
+              title="Select a state to search"
+              body="Choose the legislature you want to search from the menu above."
+            />
+          ) : (
+            <EmptyState
+              title="What legislation are you looking for?"
+              body="Search by topic, keyword, or bill number."
+            >
+              <div className={styles.suggestionChips}>
+                {SUGGESTION_CHIPS.map(chip => (
+                  <Chip key={chip} onClick={() => handleChipClick(chip)}>
+                    {chip}
+                  </Chip>
+                ))}
+              </div>
+            </EmptyState>
+          )
         )}
 
         <div className={styles.disclaimer}>

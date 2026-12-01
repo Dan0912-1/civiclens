@@ -3,6 +3,7 @@ import { getApiBase } from '../lib/api'
 import { getSessionSafe } from '../lib/supabase'
 import { resolveProfile, isPersonalizable } from '../lib/userProfile'
 import { phCapture } from '../lib/posthog'
+import Button from './ui/Button.jsx'
 import styles from './BillQA.module.css'
 
 const API_BASE = getApiBase()
@@ -100,6 +101,8 @@ function AnswerText({ text }) {
 export default function BillQA({ bill, analysis, user, onOpenFullText }) {
   const [turns, setTurns] = useState([])
   const [input, setInput] = useState('')
+  // The Ask button is never pre-disabled; a too-short question says so here.
+  const [tooShort, setTooShort] = useState(false)
   const [busy, setBusy] = useState(false)
   const sectionRef = useRef(null)
   const textareaRef = useRef(null)
@@ -141,6 +144,18 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
 
   function updateTurn(id, patch) {
     setTurns(prev => prev.map(t => (t.id === id ? { ...t, ...patch } : t)))
+  }
+
+  // Typed questions validate inline; over the limit, the hint below already
+  // says so (and ask() refuses it).
+  function askTyped() {
+    if (input.replace(/\s+/g, ' ').trim().length < 3) {
+      setTooShort(true)
+      textareaRef.current?.focus()
+      return
+    }
+    setTooShort(false)
+    ask(input, 'typed')
   }
 
   async function ask(raw, source = 'typed', { replaceId } = {}) {
@@ -419,7 +434,7 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
 
       <form
         className={styles.form}
-        onSubmit={e => { e.preventDefault(); ask(input, 'typed') }}
+        onSubmit={e => { e.preventDefault(); askTyped() }}
       >
         <label htmlFor={inputId} className={styles.srOnly}>Ask a question about this bill</label>
         <textarea
@@ -428,28 +443,35 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
           className={`${styles.input} ${overLimit ? styles.inputOver : ''}`}
           rows={1}
           value={input}
-          onChange={e => setInput(e.target.value)}
+          onChange={e => {
+            setInput(e.target.value)
+            if (tooShort && e.target.value.trim().length >= 3) setTooShort(false)
+          }}
           onKeyDown={e => {
             // Enter asks, Shift+Enter is a new line. isComposing keeps an IME
             // (Chinese, Japanese, Korean input) from sending mid-word.
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
-              ask(input, 'typed')
+              askTyped()
             }
           }}
           // Short enough to fit beside the Ask button at 390px.
           placeholder={turns.length ? 'Ask a follow-up…' : 'Ask about this bill…'}
           enterKeyHint="send"
           autoComplete="off"
-          aria-invalid={overLimit || undefined}
+          aria-invalid={overLimit || tooShort || undefined}
           aria-describedby={hintId}
         />
-        <button type="submit" className={styles.send} disabled={busy || overLimit || input.trim().length < 3}>
-          {busy ? 'Asking…' : 'Ask'}
-        </button>
+        <Button type="submit" variant="primary" className={styles.send} loading={busy}>
+          Ask
+        </Button>
       </form>
       <div id={hintId} className={styles.hint}>
-        {overLimit ? (
+        {tooShort && !overLimit ? (
+          <span className={styles.overLimit} role="alert">
+            Type a question of at least 3 characters, or tap one of the suggestions above.
+          </span>
+        ) : overLimit ? (
           <span className={styles.overLimit} role="alert">
             Your question is {-remaining} {-remaining === 1 ? 'character' : 'characters'} over the {MAX_CHARS}-character limit. Shorten it to ask.
           </span>

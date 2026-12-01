@@ -7,7 +7,6 @@
 transition-all src/components/AssignBillModal.module.css .chamberPill
 transition-all src/components/AssignBillModal.module.css .chip
 transition-all src/components/AuthModal.module.css .googleBtn
-transition-all src/components/FeaturedBills.module.css .profileHint
 transition-all src/components/GoogleAssignModal.module.css .toggleBtn, .toggleActive
 transition-all src/components/Nav.module.css .bar
 transition-all src/components/Nav.module.css .signIn
@@ -15,19 +14,13 @@ transition-all src/components/SharePostModal.module.css .platformBtn
 transition-all src/components/SharePostModal.module.css .copyBtn, .shareBtn
 transition-all src/pages/Admin.module.css .refreshBtn
 transition-all src/pages/BillDetail.module.css .progressDot
-transition-all src/pages/BillDetail.module.css .footerBtn
 transition-all src/pages/ClassroomDetail.module.css .tab
 transition-all src/pages/ClassroomDetail.module.css .exportBtn
 transition-all src/pages/Contact.module.css .typeBtn
-transition-all src/pages/Home.module.css .searchChip
 transition-all src/pages/Profile.module.css .subInterestChip
 transition-all src/pages/Results.module.css .tab
 transition-all src/pages/Results.module.css .filterBtn
 transition-all src/pages/Results.module.css .loadMoreBtn
-transition-all src/pages/Search.module.css .tab
-transition-all src/pages/Search.module.css .filterBtn
-transition-all src/pages/Search.module.css .loadMoreBtn
-transition-all src/pages/Search.module.css .suggestionChip
 transition-all src/pages/Settings.module.css .deleteBtn
 transition-all src/pages/Settings.module.css .cancelBtn
 transition-all src/pages/TeacherDashboard.module.css .btnSecondary

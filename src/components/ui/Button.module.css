@@ -1,0 +1,229 @@
+/* Button — the one button.
+   Heights 32 / 44 / 52. Hit area ≥44×44 on touch (a 32px button grows an
+   invisible ::after there) and ≥24×24 everywhere. Hover only where hover
+   exists. Press is scale(var(--press-scale)) over --dur-press. Focus ring is
+   a box-shadow so it follows the radius. Transitions name their properties. */
+
+.button {
+  --btn-bg: transparent;
+  --btn-fg: var(--navy);
+  --btn-border: transparent;
+  --btn-bg-hover: var(--navy-a3);
+  --btn-bg-active: var(--navy-a4);
+  --btn-fg-hover: var(--btn-fg);
+  --btn-border-hover: var(--btn-border);
+  --btn-height: var(--control-md);
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--btn-height);
+  min-width: var(--hit-target-min);
+  padding: 0 var(--space-5);
+  margin: 0;
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  border: 1px solid var(--btn-border);
+  border-radius: var(--radius-control);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+/* ── Sizes ─────────────────────────────────────────────────────────── */
+.sm {
+  --btn-height: var(--control-sm);
+  padding: 0 var(--space-3);
+}
+
+.md {
+  --btn-height: var(--control-md);
+}
+
+.lg {
+  --btn-height: var(--control-lg);
+  padding: 0 var(--space-6);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+}
+
+.block {
+  display: flex;
+  width: 100%;
+}
+
+/* A 32px control still gets a 44×44 target on touch screens. */
+@media (pointer: coarse) {
+  .sm::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--hit-target));
+    height: max(100%, var(--hit-target));
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* ── Variants ──────────────────────────────────────────────────────── */
+.primary {
+  --btn-bg: var(--navy);
+  --btn-fg: var(--white);
+  --btn-border: var(--navy);
+  --btn-bg-hover: var(--navy-10);
+  --btn-bg-active: var(--navy-light);
+}
+
+.secondary {
+  --btn-bg: var(--white);
+  --btn-fg: var(--navy);
+  --btn-border: var(--navy);
+  --btn-bg-hover: var(--navy-2);
+  --btn-bg-active: var(--navy-3);
+}
+
+.quiet {
+  --btn-bg: transparent;
+  --btn-fg: var(--navy);
+  --btn-border: transparent;
+  --btn-bg-hover: var(--navy-a3);
+  --btn-bg-active: var(--navy-a4);
+}
+
+/* #B3261E: 6.5:1 with white text. */
+.destructive {
+  --btn-bg: var(--error-9);
+  --btn-fg: var(--white);
+  --btn-border: var(--error-9);
+  --btn-bg-hover: var(--error-10);
+  --btn-bg-active: var(--error-11);
+}
+
+/* Dark surfaces (navy bands): brass primary, white-outline secondary. */
+.inverse.primary {
+  --btn-bg: var(--brass);
+  --btn-fg: var(--navy);       /* 4.75:1 on brass */
+  --btn-border: var(--brass);
+  --btn-bg-hover: var(--brass-8);
+  --btn-bg-active: var(--brass-7);
+}
+
+.inverse.secondary,
+.inverse.quiet {
+  --btn-bg: transparent;
+  --btn-fg: var(--white);
+  --btn-border: var(--white-a8);
+  --btn-bg-hover: var(--white-a3);
+  --btn-bg-active: var(--white-a4);
+}
+
+.inverse.quiet { --btn-border: transparent; }
+
+.inverse {
+  --focus-ring: var(--white);
+  --focus-gap: var(--navy);
+}
+
+/* ── States ────────────────────────────────────────────────────────── */
+@media (hover: hover) {
+  .button:hover:not(:disabled):not([aria-disabled='true']) {
+    background: var(--btn-bg-hover);
+    color: var(--btn-fg-hover);
+    border-color: var(--btn-border-hover);
+  }
+}
+
+.button:active:not(:disabled):not([aria-disabled='true']) {
+  background: var(--btn-bg-active);
+  transform: scale(var(--press-scale));
+}
+
+.button:focus-visible {
+  outline: 2px solid transparent;  /* shows in forced-colors mode */
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--focus-gap), 0 0 0 4px var(--focus-ring);
+}
+
+/* Disabled stays legible: a muted fill, not 50% opacity. Only for
+   genuinely unavailable actions; submit buttons are never pre-disabled. */
+.button:disabled:not(.loading),
+.button[aria-disabled='true']:not(.loading) {
+  --btn-bg: var(--parchment-4);
+  --btn-fg: var(--parchment-11);
+  --btn-border: var(--parchment-6);
+  cursor: not-allowed;
+}
+
+.inverse:disabled:not(.loading) {
+  --btn-bg: var(--white-a3);
+  --btn-fg: var(--white-a11);
+  --btn-border: var(--white-a5);
+}
+
+/* Loading keeps the label and the variant's colors. */
+.loading {
+  cursor: progress;
+}
+
+.spinner {
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: btnSpin 0.7s linear infinite;
+}
+
+@keyframes btnSpin {
+  to { transform: rotate(360deg); }
+}
+
+.label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* ── IconButton ────────────────────────────────────────────────────── */
+.iconOnly {
+  padding: 0;
+  width: var(--btn-height);
+  min-width: var(--btn-height);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button:active:not(:disabled):not([aria-disabled='true']) {
+    transform: none;
+  }
+  /* A slow pulse instead of a spin. */
+  .spinner {
+    animation: btnPulse 1.6s ease-in-out infinite !important;
+    animation-duration: 1.6s !important;
+    animation-iteration-count: infinite !important;
+    border-right-color: currentColor;
+  }
+}
+
+@keyframes btnPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}

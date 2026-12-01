@@ -10,6 +10,7 @@ import { haptic } from '../lib/haptics'
 import { splitActionText } from '../lib/actionLinks'
 import { relevanceTone } from '../lib/relevance'
 import { describeLatestAction } from '../lib/actionDate'
+import { Button, Icon } from './ui'
 import styles from './BillCard.module.css'
 import { formatBillNumber } from '../lib/pageMeta'
 
@@ -202,9 +203,11 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
 
       {/* Analysis — on-demand personalize button (search page) */}
       {isLoading && !personalizationFailed && onPersonalize && !personalizing && (
-        <button className={styles.personalizeBtn} onClick={() => onPersonalize(bill)}>
+        // Secondary: a results grid shows one per card, so it can't be the
+        // page's primary action.
+        <Button variant="secondary" className={styles.personalizeBtn} onClick={() => onPersonalize(bill)}>
           Personalize this bill
-        </button>
+        </Button>
       )}
 
       {/* Analysis — personalizing in progress */}
@@ -252,7 +255,7 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
           {expanded && (
             <div className={styles.detail}>
               <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}>✅ {outcomeLabels(bill.statusStage, versions).passes}</div>
+                <div className={styles.scenarioLabel}>{outcomeLabels(bill.statusStage, versions).passes}</div>
                 <p>{analysis.if_it_passes}</p>
               </div>
               <div className={styles.scenario}>
@@ -344,8 +347,9 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
                     onToggleBookmark(billId, bill, analysis)
                   }}
                   aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark this bill'}
+                  aria-pressed={isBookmarked}
                 >
-                  {isBookmarked ? '\u2605' : '\u2606'}
+                  <Icon name={isBookmarked ? 'bookmarkFilled' : 'bookmark'} size={20} />
                 </button>
               )}
               <button
@@ -370,7 +374,7 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
                 }}
                 aria-label="Share bill"
               >
-                {copied ? '✓' : '↗'}
+                <Icon name={copied ? 'check' : 'share'} size={20} />
               </button>
               <button
                 className={styles.contactRepBtn}

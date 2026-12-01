@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
+import Icon from '../components/ui/Icon.jsx'
 import styles from './About.module.css'
 
 export default function About() {
@@ -41,7 +42,7 @@ export default function About() {
         <div className={styles.section}>
           <h2>Our commitment to neutrality</h2>
           <div className={styles.neutralBox}>
-            <div className={styles.neutralIcon}>⚖</div>
+            <Icon name="civil_rights" size={32} className={styles.neutralIcon} />
             <p>
               CapitolKey is <strong>strictly nonpartisan</strong>. We never tell
               you whether a bill is good or bad. We never advocate a position. We

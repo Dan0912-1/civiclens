@@ -1,0 +1,83 @@
+/* SegmentedControl — one choice from 2–4 mutually exclusive options. */
+
+.group {
+  display: inline-flex;
+  align-items: stretch;
+  padding: 2px;
+  gap: 2px;
+  background: var(--white);
+  border: 1px solid var(--navy);
+  border-radius: var(--radius-control);
+}
+
+.block {
+  display: flex;
+  width: 100%;
+}
+
+.segment {
+  position: relative;
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  /* 44 outside, less the 2px inset and 1px border on each side */
+  min-height: calc(var(--control-md) - 6px);
+  padding: 0 var(--space-5);
+  margin: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  border: none;
+  border-radius: var(--radius-control);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+/* The 2px inset + border would leave each segment 38px; extend the target
+   back out to the group's full 44px height. */
+.segment::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -3px;
+  bottom: -3px;
+}
+
+@media (hover: hover) {
+  .segment:hover:not(.selected) {
+    background: var(--navy-a3);
+    color: var(--navy);
+  }
+}
+
+.segment:active {
+  transform: scale(var(--press-scale));
+}
+
+.segment:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 2px var(--focus-gap), 0 0 0 4px var(--focus-ring);
+  z-index: 1;
+}
+
+.selected {
+  background: var(--navy);
+  color: var(--white);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .segment:active { transform: none; }
+}

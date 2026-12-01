@@ -1,0 +1,67 @@
+import { useEffect, useId, useRef } from 'react'
+import IconButton from './IconButton.jsx'
+import styles from './Dialog.module.css'
+
+// Dialog / Sheet on the native <dialog> element: showModal() gives a real
+// modal (inert page behind, focus moved in, Escape to close, focus returned
+// to the opener on close) with no focus-trap code of our own.
+//
+//   <Dialog open={open} onClose={() => setOpen(false)} title="Assign to class"
+//     description="Pick a class" footer={<Button variant="primary">Assign</Button>}>
+//     ...
+//   </Dialog>
+//
+// variant="sheet" docks to the bottom edge on phones (a centered dialog on
+// wider screens). Motion beyond a short fade is Phase 3.
+export default function Dialog({ open, onClose, title, description, variant = 'dialog', footer, children, className = '' }) {
+  const ref = useRef(null)
+  const titleId = useId()
+  const descId = useId()
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (open && !el.open) {
+      try { el.showModal() } catch { el.setAttribute('open', '') }
+    } else if (!open && el.open) {
+      el.close()
+    }
+  }, [open])
+
+  // Escape fires "cancel"; route it through onClose so state stays the
+  // source of truth.
+  function handleCancel(e) {
+    e.preventDefault()
+    onClose?.()
+  }
+
+  // A click on the backdrop lands on the <dialog> itself.
+  function handleClick(e) {
+    if (e.target === e.currentTarget) onClose?.()
+  }
+
+  return (
+    <dialog
+      ref={ref}
+      className={[styles.dialog, variant === 'sheet' && styles.sheet, className].filter(Boolean).join(' ')}
+      aria-labelledby={titleId}
+      aria-describedby={description ? descId : undefined}
+      onCancel={handleCancel}
+      onClick={handleClick}
+    >
+      {open && (
+        <div className={styles.panel}>
+          <header className={styles.header}>
+            <div className={styles.titles}>
+              <h2 id={titleId} className={styles.title}>{title}</h2>
+              {description && <p id={descId} className={styles.description}>{description}</p>}
+            </div>
+            <IconButton icon="close" label="Close" onClick={onClose} className={styles.close} />
+          </header>
+          <div className={styles.body}>{children}</div>
+          {footer && <footer className={styles.footer}>{footer}</footer>}
+        </div>
+      )}
+    </dialog>
+  )
+}

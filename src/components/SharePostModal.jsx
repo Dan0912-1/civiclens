@@ -5,6 +5,7 @@ import { getApiBase } from '../lib/api'
 import { resolveProfile } from '../lib/userProfile'
 import { stripBillForPersonalize } from '../lib/billId'
 import { haptic } from '../lib/haptics'
+import Icon from './ui/Icon.jsx'
 import styles from './SharePostModal.module.css'
 
 const PLATFORMS = [
@@ -210,7 +211,9 @@ export default function SharePostModal({ isOpen, onClose, bill, analysis }) {
                     onClick={() => copyDraft(d.text, i)}
                     type="button"
                   >
-                    {copiedIdx === i ? 'Copied ✓' : 'Copy'}
+                    {copiedIdx === i
+                      ? <><Icon name="check" size={16} /> Copied</>
+                      : 'Copy'}
                   </button>
                   <button
                     className={styles.shareBtn}
