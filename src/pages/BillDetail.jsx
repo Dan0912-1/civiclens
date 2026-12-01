@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { billPageTitle, billPageDescription, setPageMeta, formatBillNumber } from '../lib/pageMeta'
 import { useAuth } from '../context/AuthContext'
@@ -17,10 +17,12 @@ import { makeBillId, makeCongressBillId, sameBillId } from '../lib/billId'
 import { billHref, congressGovUrl, congressGovTextUrl, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from '../components/RepsPanel'
 import BillQA from '../components/BillQA'
+import OfficialSummary from '../components/OfficialSummary'
 import { stageToDot, stageLabels, outcomeLabels, billWithDetailStage } from '../lib/billStage'
 import { isReadBillAction, splitActionText } from '../lib/actionLinks'
 import { describeLatestAction } from '../lib/actionDate'
 import { formatBillText } from '../lib/billText'
+import { officialSummaryExcerpt } from '../lib/billSummary'
 import styles from './BillDetail.module.css'
 
 const API_BASE = getApiBase()
@@ -844,6 +846,16 @@ export default function BillDetail() {
     ? { textVersion: detail.textVersion, latestAction: detail.latestAction?.text ?? detail.latestAction }
     : null
 
+  // "What this bill does" for every visitor, profile or not: a few sentences
+  // of the official summary the detail API already sends. Personalization
+  // needs a profile, so before this a signed-out visitor saw no plain-language
+  // text about the bill at all.
+  const summaryTitle = detail?.title || bill?.title || ''
+  const officialSummary = useMemo(
+    () => (detail ? officialSummaryExcerpt(detail.description, { title: summaryTitle }) : null),
+    [detail, summaryTitle],
+  )
+
   if (loading && !bill) {
     return (
       <main className={styles.page}>
@@ -1018,6 +1030,24 @@ export default function BillDetail() {
             </button>
           )}
         </div>
+
+        {/* What this bill does: the official summary, no profile needed.
+            Space is held while the detail request loads so nothing jumps. */}
+        {loading && !detail ? (
+          <div className={styles.skeletonAnalysis} aria-hidden="true">
+            <div className={styles.skeletonLine} style={{ width: '35%' }} />
+            <div className={styles.skeletonLine} />
+            <div className={styles.skeletonLine} />
+            <div className={styles.skeletonLine} style={{ width: '90%' }} />
+            <div className={styles.skeletonLine} style={{ width: '60%' }} />
+          </div>
+        ) : detail ? (
+          <OfficialSummary
+            summary={officialSummary}
+            isStateBill={isStateBillPage}
+            onReadMore={() => openInAppBrowser(billUrl)}
+          />
+        ) : null}
 
         {/* Bill progress timeline. LegiScan event IDs → 1..5 dot position.
             Event IDs are not ordinal (6 is Failed, not "after 5"), so the
@@ -1214,7 +1244,7 @@ export default function BillDetail() {
           </div>
         ) : noProfile ? (
           <div className={styles.loadingAnalysis}>
-            <span>Tell us about yourself so we can personalize this bill for you.</span>
+            <span>Want this explained for you? Add your state and interests.</span>
             <button
               className={styles.retryBtn}
               onClick={() => navigate('/profile', {
