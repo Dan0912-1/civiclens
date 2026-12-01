@@ -114,7 +114,7 @@ export default function Privacy() {
             </a>.
           </p>
 
-          <h3 style={{ marginTop: '1.5rem', marginBottom: '0.75rem', fontSize: '1.1rem', color: 'var(--navy)' }}>Parental Notice</h3>
+          <h3 style={{ marginTop: 'var(--space-5)', marginBottom: 'var(--space-3)', fontSize: 'var(--text-md)', color: 'var(--navy)' }}>Parental Notice</h3>
           <div className={styles.neutralBox}>
             <div className={styles.neutralIcon}>&#9432;</div>
             <p>

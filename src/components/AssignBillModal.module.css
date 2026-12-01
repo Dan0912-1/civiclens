@@ -1,19 +1,19 @@
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(10, 25, 41, 0.5);
+  background: var(--navy-a10);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 1000;
-  padding: var(--space-lg);
+  padding: var(--space-5);
 }
 
 .modal {
   background: var(--white);
   border: 1px solid var(--border);
-  border-radius: 1px;
-  padding: 32px;
+  border-radius: var(--radius-card);
+  padding: var(--space-6);
   max-width: 600px;
   width: 100%;
   max-height: 80vh;
@@ -22,36 +22,36 @@
 
 @media (max-width: 480px) {
   .overlay {
-    padding: var(--space-sm);
+    padding: var(--space-2);
   }
   .modal {
-    padding: 20px;
+    padding: var(--space-5);
     max-height: 90vh;
   }
 }
 
 .modal h2 {
   font-family: var(--font-display);
-  font-size: 1.25rem;
+  font-size: var(--text-lg);
   color: var(--navy);
-  margin-bottom: var(--space-lg);
+  margin-bottom: var(--space-5);
 }
 
 /* ─── Search bar ──────────────────────────────────────────────────────────── */
 
 .searchRow {
   display: flex;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-sm);
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
 }
 
 .searchInput {
   flex: 1;
-  padding: 10px 14px;
+  padding: var(--space-2) var(--space-4);
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   font-family: var(--font-body);
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
   color: var(--navy);
 }
 
@@ -66,11 +66,11 @@
   color: var(--white);
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: 0.74rem;
+  font-size: var(--text-xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  padding: 10px 16px;
-  border-radius: 1px;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-control);
 }
 
 .searchBtn:hover:not(:disabled) { background: var(--navy-light); }
@@ -81,28 +81,28 @@
 .filterSection {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-bottom: var(--space-md);
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
 }
 
 .filterRow {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 .tabGroup {
   display: flex;
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-card);
   overflow: hidden;
 }
 
 .tab {
-  padding: 6px 14px;
+  padding: var(--space-2) var(--space-4);
   font-family: var(--font-body);
-  font-size: 0.74rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -117,7 +117,7 @@
   border-right: 1px solid var(--border);
 }
 
-.tab:hover { background: var(--cream); }
+.tab:hover { background: var(--parchment); }
 
 .tabActive {
   background: var(--navy);
@@ -127,11 +127,11 @@
 .tabActive:hover { background: var(--navy-light); }
 
 .stateSelect {
-  padding: 6px 10px;
+  padding: var(--space-2) var(--space-2);
   font-family: var(--font-body);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   color: var(--navy);
   background: var(--white);
   max-width: 180px;
@@ -144,20 +144,20 @@
 
 .chamberRow {
   display: flex;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .chamberPill {
-  padding: 4px 12px;
+  padding: var(--space-1) var(--space-3);
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   background: var(--white);
   color: var(--text-muted);
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   cursor: pointer;
   transition: all 0.15s;
 }
@@ -173,35 +173,35 @@
 /* ─── Topic chips ─────────────────────────────────────────────────────────── */
 
 .chipSection {
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
 }
 
 .chipLabel {
   display: block;
   font-family: var(--font-mono);
-  font-size: 0.64rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  margin-bottom: 6px;
+  margin-bottom: var(--space-2);
 }
 
 .chipRow {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .chip {
-  padding: 5px 12px;
+  padding: var(--space-1) var(--space-3);
   font-family: var(--font-body);
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   font-weight: 500;
-  background: var(--cream);
+  background: var(--parchment);
   color: var(--navy);
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   cursor: pointer;
   transition: all 0.15s;
 }
@@ -220,7 +220,7 @@
   gap: 1px;
   background: var(--border-light);
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-card);
   overflow: hidden;
   max-height: 340px;
   overflow-y: auto;
@@ -229,75 +229,75 @@
 .resultItem {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
   background: var(--white);
   text-align: left;
   cursor: pointer;
   transition: background 0.1s;
 }
 
-.resultItem:hover { background: var(--cream); }
+.resultItem:hover { background: var(--parchment); }
 
 .resultHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-sm);
+  gap: var(--space-2);
 }
 
 .resultBillNum {
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   font-weight: 600;
-  color: var(--amber);
+  color: var(--brass-11);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
 .resultMeta {
   display: flex;
-  gap: 4px;
+  gap: var(--space-1);
   align-items: center;
 }
 
 .badge {
   font-family: var(--font-mono);
-  font-size: 0.6rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  padding: 2px 6px;
-  border-radius: 1px;
-  background: var(--cream);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--parchment);
   color: var(--text-muted);
   border: 1px solid var(--border-light);
 }
 
 .badgeChamber {
   font-family: var(--font-mono);
-  font-size: 0.6rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  padding: 2px 6px;
-  border-radius: 1px;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-muted);
   border: 1px solid var(--border);
 }
 
 .resultTitle {
-  font-size: 0.88rem;
+  font-size: var(--text-sm);
   color: var(--text-primary);
   line-height: 1.4;
 }
 
 .noResults {
   color: var(--text-muted);
-  font-size: 0.88rem;
+  font-size: var(--text-sm);
   text-align: center;
-  padding: var(--space-lg);
+  padding: var(--space-5);
   font-style: italic;
 }
 
@@ -306,51 +306,51 @@
 .assignForm {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
+  gap: var(--space-4);
 }
 
 .selectedBill {
-  background: var(--cream);
-  padding: 14px;
-  border-radius: 1px;
+  background: var(--parchment);
+  padding: var(--space-4);
+  border-radius: var(--radius-card);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .selectedBillHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-sm);
+  gap: var(--space-2);
 }
 
 .selectedBillIdGroup {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .changeBtn {
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--navy);
   background: var(--white);
   border: 1px solid var(--border);
-  border-radius: 1px;
-  padding: 5px 10px;
+  border-radius: var(--radius-control);
+  padding: var(--space-1) var(--space-2);
   cursor: pointer;
   transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
 
 .changeBtn:hover {
   border-color: var(--amber);
-  color: var(--amber);
+  color: var(--brass-11);
 }
 
 .changeBtn:focus-visible {
@@ -361,9 +361,9 @@
 .label {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-muted);
   text-transform: uppercase;
@@ -372,10 +372,10 @@
 
 .textarea {
   font-family: var(--font-body);
-  font-size: 0.9rem;
-  padding: 10px 12px;
+  font-size: var(--text-sm);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   resize: vertical;
   color: var(--navy);
 }
@@ -384,10 +384,10 @@
 
 .dateInput {
   font-family: var(--font-mono);
-  font-size: 0.85rem;
-  padding: 8px 12px;
+  font-size: var(--text-sm);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   color: var(--navy);
   max-width: 200px;
 }
@@ -396,34 +396,36 @@
 
 .actions {
   display: flex;
-  gap: var(--space-sm);
+  gap: var(--space-2);
   justify-content: flex-end;
-  margin-top: var(--space-sm);
+  margin-top: var(--space-2);
 }
 
 .btnCancel {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   background: var(--white);
   color: var(--text-secondary);
   font-family: var(--font-body);
   font-weight: 600;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  padding: 10px 18px;
+  padding: var(--space-2) var(--space-4);
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
 }
 
 .btnAssign {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   background: var(--navy);
   color: var(--white);
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  padding: 10px 20px;
-  border-radius: 1px;
+  padding: var(--space-2) var(--space-5);
+  border-radius: var(--radius-control);
 }
 
 .btnAssign:hover:not(:disabled) { background: var(--navy-light); }
@@ -431,6 +433,6 @@
 
 .error {
   color: var(--status-failed);
-  font-size: 0.82rem;
-  margin-top: var(--space-sm);
+  font-size: var(--text-sm);
+  margin-top: var(--space-2);
 }

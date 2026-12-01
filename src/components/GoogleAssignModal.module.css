@@ -1,11 +1,11 @@
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(10, 25, 41, 0.55);
+  background: var(--navy-a10);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-md);
+  padding: var(--space-4);
   z-index: 1000;
   animation: fadeIn var(--dur-fast) var(--ease-out);
 }
@@ -13,12 +13,12 @@
 .modal {
   background: var(--white);
   border: 1px solid var(--border);
-  border-radius: 2px;
+  border-radius: var(--radius-card);
   width: 100%;
   max-width: 460px;
   max-height: 90vh;
   overflow-y: auto;
-  padding: var(--space-lg) var(--space-xl) var(--space-xl);
+  padding: var(--space-5) var(--space-6) var(--space-6);
   box-shadow: var(--shadow-lg);
 }
 
@@ -26,51 +26,51 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: var(--space-sm);
+  margin-bottom: var(--space-2);
 }
 
 .title {
   font-family: var(--font-display);
-  font-size: 1.25rem;
+  font-size: var(--text-lg);
   color: var(--navy);
 }
 
 .close {
-  font-size: 1.5rem;
+  font-size: var(--text-lg);
   line-height: 1;
   color: var(--text-muted);
-  padding: 2px 8px;
+  padding: 2px var(--space-2);
 }
 
 .close:hover { color: var(--navy); }
 
 .billTitle {
   font-family: var(--font-serif);
-  font-size: 0.95rem;
+  font-size: var(--text-base);
   color: var(--text-secondary);
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
   line-height: 1.4;
 }
 
 .label {
   display: block;
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--text-muted);
-  margin: var(--space-md) 0 6px;
+  margin: var(--space-4) 0 var(--space-2);
 }
 
 .select,
 .input,
 .textarea {
   width: 100%;
-  padding: 10px 12px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
-  border-radius: 1px;
-  font-size: 0.9rem;
+  border-radius: var(--radius-control);
+  font-size: var(--text-sm);
   background: var(--white);
   color: var(--text-primary);
 }
@@ -81,23 +81,23 @@
   font-family: var(--font-body);
 }
 
-.row { display: flex; gap: var(--space-md); }
+.row { display: flex; gap: var(--space-4); }
 .col { flex: 1; min-width: 0; }
 
 .toggle {
   display: flex;
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   overflow: hidden;
 }
 
 .toggleBtn,
 .toggleActive {
   flex: 1;
-  padding: 10px;
+  padding: var(--space-2);
   font-family: var(--font-body);
   font-weight: 600;
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
   background: var(--white);
   color: var(--text-secondary);
   transition: all 0.15s;
@@ -107,37 +107,37 @@
 .toggleActive { background: var(--navy); color: var(--white); }
 
 .hint {
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   color: var(--text-muted);
-  margin-top: 6px;
+  margin-top: var(--space-2);
 }
 
 .error {
-  margin-top: var(--space-md);
-  padding: 10px 12px;
+  margin-top: var(--space-4);
+  padding: var(--space-2) var(--space-3);
   background: var(--house-bg);
   color: var(--house-text);
   border: 1px solid var(--house);
-  border-radius: 1px;
-  font-size: 0.85rem;
+  border-radius: var(--radius-card);
+  font-size: var(--text-sm);
 }
 
 .actions {
   display: flex;
-  gap: var(--space-sm);
+  gap: var(--space-2);
   justify-content: flex-end;
-  margin-top: var(--space-lg);
+  margin-top: var(--space-5);
 }
 
 .cancel,
 .assign {
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  padding: 10px 18px;
-  border-radius: 1px;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-control);
 }
 
 .cancel { background: var(--white); border: 1px solid var(--border); color: var(--navy); }
@@ -148,19 +148,19 @@
 
 .loading,
 .empty {
-  padding: 12px;
-  font-size: 0.85rem;
+  padding: var(--space-3);
+  font-size: var(--text-sm);
   color: var(--text-muted);
   border: 1px dashed var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-card);
 }
 
-.success { text-align: center; padding: var(--space-md) 0; }
+.success { text-align: center; padding: var(--space-4) 0; }
 
 .successMsg {
-  font-size: 0.95rem;
+  font-size: var(--text-base);
   color: var(--text-primary);
-  margin-bottom: var(--space-lg);
+  margin-bottom: var(--space-5);
   line-height: 1.5;
 }
 
@@ -169,11 +169,11 @@
   background: var(--amber);
   color: var(--navy);
   font-weight: 700;
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   letter-spacing: 0.04em;
-  padding: 10px 18px;
-  border-radius: 1px;
-  margin-right: var(--space-sm);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-control);
+  margin-right: var(--space-2);
 }
 
 .openBtn:hover { background: var(--amber-dark); }
@@ -184,13 +184,13 @@
   border: 1px solid var(--border);
   color: var(--navy);
   font-weight: 700;
-  font-size: 0.82rem;
-  padding: 10px 18px;
-  border-radius: 1px;
+  font-size: var(--text-sm);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-control);
 }
 
 @media (max-width: 480px) {
-  .modal { padding: var(--space-md); }
+  .modal { padding: var(--space-4); }
   .row { flex-direction: column; gap: 0; }
 }
 
@@ -198,33 +198,33 @@
    link expired). Reads as an explanation, not an error — nothing has gone
    wrong, there's just one step left before they can post. */
 .connectPanel {
-  padding: var(--space-sm) 0 0;
+  padding: var(--space-2) 0 0;
 }
 
 .connectMsg {
-  font-size: 0.92rem;
+  font-size: var(--text-base);
   line-height: 1.5;
   color: var(--navy);
-  margin: 0 0 var(--space-sm);
+  margin: 0 0 var(--space-2);
 }
 
 .connectDetail {
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
   line-height: 1.5;
   color: var(--text-muted);
-  margin: 0 0 var(--space-md);
-  padding-left: 10px;
+  margin: 0 0 var(--space-4);
+  padding-left: var(--space-2);
   border-left: 2px solid var(--border);
 }
 
 /* Standing caveat under the credit toggle — true for both options, so it sits
    apart from the per-option hint rather than being repeated in each. */
 .note {
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   line-height: 1.5;
   color: var(--text-muted);
-  margin-top: 8px;
-  padding: 8px 10px;
-  background: var(--cream, #f8f4ed);
-  border-radius: 1px;
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-2);
+  background: var(--parchment);
+  border-radius: var(--radius-card);
 }

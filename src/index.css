@@ -1,5 +1,7 @@
 /* CapitolKey — Global Styles */
 /* Design: Institutional — Oxford Blue + Brass on Parchment, Playfair Display + Source Sans 3 + IBM Plex Mono */
+/* Tokens below are the single source of truth for color, type, space, radius
+   and motion. `npm run lint:css` (part of `npm run verify`) enforces them. */
 
 *, *::before, *::after {
   box-sizing: border-box;
@@ -8,46 +10,186 @@
 }
 
 :root {
-  /* Colors — Institutional "High-Trust" palette
-     Variable names retained for backwards compat; values reassigned. */
-  --navy:       #0A1929;  /* Oxford Blue — primary ink */
-  --navy-light: #1E2A38;  /* Federal Slate */
-  --slate:      #3A4654;  /* Graphite — secondary UI */
-  --amber:      #A47E3B;  /* Brass — restrained accent (was amber) */
-  --amber-dark: #8A6830;
-  --cream:      #F5F2EC;  /* Parchment — page background */
-  --cream-dark: #ECE8DE;
+  /* ────────────────────────────────────────────────────────────────────
+     COLOR RAMPS — 12 steps each, used by Radix role:
+       1–2  app / subtle backgrounds      3 component rest   4 hover   5 pressed
+       6–8  borders (subtle → strong)     9–10 solid fills (rest, hover)
+       11   low-contrast text (AA on 1–3) 12 high-contrast text
+     Steps pin the brand values the app already shipped, so swapping a literal
+     for its token is visually a no-op. Navy's solid (9) and ink (12) are the
+     same Oxford Blue by design: the brand ink is the solid.
+     ──────────────────────────────────────────────────────────────────── */
+  --navy-1:  #FCFDFE;
+  --navy-2:  #F5F7FA;
+  --navy-3:  #EBEFF4;
+  --navy-4:  #DFE3EB;
+  --navy-5:  #D8DFE7;
+  --navy-6:  #CED5DF;
+  --navy-7:  #BCC5D0;
+  --navy-8:  #A4AFBD;
+  --navy-9:  #0A1929;  /* Oxford Blue — primary ink + solid */
+  --navy-10: #15263A;  /* solid hover */
+  --navy-11: #3A4654;  /* Graphite — 8.6:1 on parchment */
+  --navy-12: #0A1929;
+
+  --brass-1:  #FFFCF7;
+  --brass-2:  #FCF6EC;
+  --brass-3:  #F7EDDD;
+  --brass-4:  #F2E4CF;
+  --brass-5:  #EDDCC0;
+  --brass-6:  #E6D1B1;
+  --brass-7:  #D8C09A;
+  --brass-8:  #C7A979;
+  --brass-9:  #A47E3B;  /* Brass — fills, rules, icons. 3.34:1 on parchment: not for small text */
+  --brass-10: #8A6830;  /* 4.58:1 on parchment */
+  --brass-11: #7A5C27;  /* dark brass — small text on light surfaces, 5.55:1 on parchment */
+  --brass-12: #3F2F12;
+
+  --parchment-1:  #FDFCFA;
+  --parchment-2:  #F5F2EC;  /* Parchment — page background */
+  --parchment-3:  #EEEBE4;
+  --parchment-4:  #ECE8DE;
+  --parchment-5:  #E5E1D6;
+  --parchment-6:  #D8D4CA;  /* hairline */
+  --parchment-7:  #C9C3B6;
+  --parchment-8:  #B0A99A;
+  --parchment-9:  #8F887A;
+  --parchment-10: #7D7668;
+  --parchment-11: #5E5748;  /* 6.4:1 on parchment */
+  --parchment-12: #2D291F;
+
+  --success-1:  #FAFEFC;
+  --success-2:  #F2F9F5;
+  --success-3:  #E7F1EB;
+  --success-4:  #DCEAE2;
+  --success-5:  #D1E3D9;
+  --success-6:  #C5DACE;
+  --success-7:  #B2CBBD;
+  --success-8:  #98B7A6;
+  --success-9:  #2E6B4F;
+  --success-10: #285F46;
+  --success-11: #245A41;  /* 7.2:1 on parchment */
+  --success-12: #1F4D3A;  /* Forest */
+
+  --warning-1:  #FFFCF7;
+  --warning-2:  #FDF6EB;
+  --warning-3:  #F9EDDB;
+  --warning-4:  #F3E4CD;
+  --warning-5:  #EFDBBD;
+  --warning-6:  #E8D1AE;
+  --warning-7:  #DBC096;
+  --warning-8:  #CAA873;
+  --warning-9:  #C28A1A;
+  --warning-10: #A87714;
+  --warning-11: #8B6914;  /* Ochre — 4.55:1 on parchment */
+  --warning-12: #6B4A1A;
+
+  --error-1:  #FFFBFB;
+  --error-2:  #FAF0F0;
+  --error-3:  #F5ECEC;
+  --error-4:  #F6E1DD;
+  --error-5:  #F1D7D3;
+  --error-6:  #EBCCC7;
+  --error-7:  #DFBAB5;
+  --error-8:  #CEA29B;
+  --error-9:  #B3261E;
+  --error-10: #991B1B;
+  --error-11: #6B1F1F;  /* Oxblood — 10.2:1 on parchment */
+  --error-12: #4F1515;
+
+  /* Alpha helpers — translucent ink for overlays, shadows and tints on
+     surfaces whose color varies. */
+  --navy-a1:  rgba(10, 25, 41, 0.02);
+  --navy-a2:  rgba(10, 25, 41, 0.04);
+  --navy-a3:  rgba(10, 25, 41, 0.06);
+  --navy-a4:  rgba(10, 25, 41, 0.08);
+  --navy-a5:  rgba(10, 25, 41, 0.12);
+  --navy-a6:  rgba(10, 25, 41, 0.16);
+  --navy-a7:  rgba(10, 25, 41, 0.20);
+  --navy-a8:  rgba(10, 25, 41, 0.30);
+  --navy-a9:  rgba(10, 25, 41, 0.40);
+  --navy-a10: rgba(10, 25, 41, 0.50);
+  --navy-a11: rgba(10, 25, 41, 0.75);
+  --navy-a12: rgba(10, 25, 41, 0.96);
+
+  --white-a1:  rgba(255, 255, 255, 0.02);
+  --white-a2:  rgba(255, 255, 255, 0.06);
+  --white-a3:  rgba(255, 255, 255, 0.10);
+  --white-a4:  rgba(255, 255, 255, 0.15);
+  --white-a5:  rgba(255, 255, 255, 0.20);
+  --white-a6:  rgba(255, 255, 255, 0.25);
+  --white-a7:  rgba(255, 255, 255, 0.35);
+  --white-a8:  rgba(255, 255, 255, 0.40);
+  --white-a9:  rgba(255, 255, 255, 0.50);
+  --white-a10: rgba(255, 255, 255, 0.60);
+  --white-a11: rgba(255, 255, 255, 0.75);
+  --white-a12: rgba(255, 255, 255, 0.85);
+
+  --brass-a1: rgba(164, 126, 59, 0.04);
+  --brass-a2: rgba(164, 126, 59, 0.06);
+  --brass-a3: rgba(164, 126, 59, 0.10);
+  --brass-a4: rgba(164, 126, 59, 0.12);
+  --brass-a5: rgba(164, 126, 59, 0.18);
+  --brass-a6: rgba(164, 126, 59, 0.30);
+
+  /* Brand names. --amber/--cream are the old names, kept as aliases. */
+  --brass:      var(--brass-9);
+  --brass-dark: var(--brass-10);
+  --parchment:  var(--parchment-2);
+  --amber:      var(--brass);
+  --amber-dark: var(--brass-dark);
+  --cream:      var(--parchment);
+  --cream-dark: var(--parchment-4);
+
+  /* Semantic colors */
+  --navy:       var(--navy-9);   /* Oxford Blue — primary ink */
+  --navy-light: #1E2A38;         /* Federal Slate */
+  --slate:      var(--navy-11);  /* Graphite — secondary UI */
   --white:      #FFFFFF;
-  --text-primary:   #0A1929;
-  --text-secondary: #3A4654;
+  --text-primary:   var(--navy-12);
+  --text-secondary: var(--navy-11);
   --text-muted:     #535D6B;  /* 6.7:1 on white, 6.0:1 cream, 5.5:1 cream-dark, 5.1:1 border-light (WCAG AA on every surface it sits on); #5F6A78 was 4.49:1 on cream-dark, where the small mono labels ("~5 MINUTES") live */
-  --border:     #D8D4CA;  /* Hairline */
-  --border-light: #E5E1D6;
+  --border:       var(--parchment-6);  /* Hairline */
+  --border-light: var(--parchment-5);
+
+  /* Third-party brand marks (Sign in with Apple requires black) */
+  --apple-black:       #000000;
+  --apple-black-hover: #1A1A1A;
 
   /* Civic chamber colors — desaturated, institutional */
-  --house:       #6B1F1F;
+  --house:       #6B1F1F;  /* own chamber value, not an alias of --error-11 */
   --house-bg:    #EDE0DE;
-  --house-text:  #6B1F1F;
+  --house-text:  var(--house);
   --senate:      #1A3557;
-  --senate-bg:   #DFE3EB;
+  --senate-bg:   var(--navy-4);
   --senate-text: #1A3557;
 
   /* Topic tag colors — muted, gov-publication style */
   --tag-education:   #1A3557;  /* oxford */
-  --tag-healthcare:  #1F4D3A;  /* forest */
-  --tag-economy:     #6B4A1A;  /* ochre */
-  --tag-environment: #1F4D3A;  /* forest */
-  --tag-technology:  #3A4654;  /* graphite */
-  --tag-housing:     #6B4A1A;  /* ochre */
+  --tag-healthcare:  var(--success-12);  /* forest */
+  --tag-economy:     var(--warning-12);  /* ochre */
+  --tag-environment: var(--success-12);  /* forest */
+  --tag-technology:  var(--navy-11);     /* graphite */
+  --tag-housing:     var(--warning-12);  /* ochre */
   --tag-civil_rights: #1A3557; /* oxford */
-  --tag-immigration: #8B6914;  /* amber */
-  --tag-community:   #3A4654;  /* graphite */
-  --tag-other:       #3A4654;
+  --tag-immigration: #8B6914;  /* amber — own value; matches --status-pending today but tunes independently */
+  --tag-community:   var(--navy-11);     /* graphite */
+  --tag-other:       var(--navy-11);
 
   /* Status progression */
-  --status-active:   #1F4D3A;
-  --status-pending:  #8B6914;
-  --status-failed:   #6B1F1F;
+  --status-active:   var(--success-12);
+  --status-pending:  var(--warning-11);
+  --status-failed:   var(--error-11);
+
+  /* Relevance meter (bill cards + bill detail) */
+  --relevance-high:      var(--success-9);
+  --relevance-high-text: var(--success-11);
+  /* Fills need 3:1 against the track (--border, #D8D4CA):
+     high 4.26:1, mid 3.46:1, low 3.04:1. */
+  --relevance-mid:       var(--brass-10);
+  --relevance-mid-text:  var(--brass-11);
+  --relevance-low:       var(--parchment-10);
+  --relevance-low-text:  var(--parchment-11);
 
   /* Typography */
   --font-display: 'Playfair Display', Georgia, serif;
@@ -55,26 +197,63 @@
   --font-serif:   'Source Serif 4', Georgia, serif;
   --font-mono:    'IBM Plex Mono', ui-monospace, Menlo, monospace;
 
-  /* Spacing */
-  --space-xs:  0.25rem;
-  --space-sm:  0.5rem;
-  --space-md:  1rem;
-  --space-lg:  1.5rem;
-  --space-xl:  2rem;
-  --space-2xl: 3rem;
-  --space-3xl: 4rem;
+  /* Type scale — 8 steps. 12px is the floor for any UI label; body copy is
+     16px or more. Line heights sit on a 4px grid. The top three steps flex
+     between phone and desktop. */
+  --text-xs:   0.75rem;    /* 12 — labels, meta */
+  --text-sm:   0.875rem;   /* 14 — secondary UI text, buttons */
+  --text-base: 1rem;       /* 16 — body */
+  --text-md:   1.125rem;   /* 18 — lead, card titles */
+  --text-lg:   1.375rem;   /* 22 — section headings */
+  --text-xl:   clamp(1.5rem, 1.2rem + 1.2vw, 1.75rem);   /* 24 → 28 */
+  --text-2xl:  clamp(1.75rem, 1.25rem + 2vw, 2.25rem);   /* 28 → 36 */
+  --text-3xl:  clamp(2.25rem, 1.5rem + 3vw, 3rem);       /* 36 → 48 */
+  --leading-xs:   1rem;     /* 16 */
+  --leading-sm:   1.25rem;  /* 20 */
+  --leading-base: 1.5rem;   /* 24 */
+  --leading-md:   1.75rem;  /* 28 */
+  --leading-lg:   1.75rem;  /* 28 */
+  --leading-xl:   2.25rem;  /* 36 */
+  --leading-2xl:  2.75rem;  /* 44 */
+  --leading-3xl:  3.5rem;   /* 56 */
 
-  /* Radius — modern, approachable feel */
+  /* Spacing — 4px base */
+  --space-1: 0.25rem;  /* 4 */
+  --space-2: 0.5rem;   /* 8 */
+  --space-3: 0.75rem;  /* 12 */
+  --space-4: 1rem;     /* 16 */
+  --space-5: 1.5rem;   /* 24 */
+  --space-6: 2rem;     /* 32 */
+  --space-7: 3rem;     /* 48 */
+  --space-8: 4rem;     /* 64 */
+  /* Old names, kept as aliases */
+  --space-xs:  var(--space-1);
+  --space-sm:  var(--space-2);
+  --space-md:  var(--space-4);
+  --space-lg:  var(--space-5);
+  --space-xl:  var(--space-6);
+  --space-2xl: var(--space-7);
+  --space-3xl: var(--space-8);
+
+  /* Minimum touch target (WCAG 2.5.5 / Apple HIG). Controls that look
+     smaller extend an invisible ::after hit area to this size. */
+  --hit-target: 2.75rem;  /* 44 */
+
+  /* Radius roles — square, institutional */
+  --radius-control: 1px;    /* buttons, inputs, chips, tags, badges */
+  --radius-card:    1px;    /* cards, panels, modals, banners */
+  --radius-pill:    999px;  /* the few true pills */
+  /* Legacy rounded radii, still used by a handful of components */
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-xl: 20px;
 
-  /* Shadows — subtle elevation for depth */
-  --shadow-sm: 0 1px 3px rgba(10,25,41,0.06);
-  --shadow-md: 0 2px 8px rgba(10,25,41,0.08), 0 0 0 1px rgba(10,25,41,0.04);
-  --shadow-lg: 0 4px 16px rgba(10,25,41,0.10), 0 0 0 1px rgba(10,25,41,0.06);
-  --shadow-amber: 0 0 0 1px rgba(164,126,59,0.30);
+  /* Shadows */
+  --shadow-sm: 0 1px 3px var(--navy-a3);
+  --shadow-md: 0 2px 8px var(--navy-a4), 0 0 0 1px var(--navy-a2);
+  --shadow-lg: 0 4px 16px rgba(10, 25, 41, 0.10), 0 0 0 1px var(--navy-a3);
+  --shadow-amber: 0 0 0 1px var(--brass-a6);
 
   /* Easing — premium "iOS-style" curves */
   --ease-out:        cubic-bezier(0.22, 1, 0.36, 1);   /* gentle decel */
@@ -111,7 +290,7 @@ h2 {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  font-size: 0.95rem;
+  font-size: var(--text-base);
   color: var(--text-secondary);
 }
 
@@ -182,7 +361,7 @@ input, select, textarea {
    !important overrides CSS-module class selectors that set smaller sizes. */
 @media screen and (max-width: 768px) {
   input, select, textarea {
-    font-size: 16px !important;
+    font-size: var(--text-base) !important;
   }
 }
 

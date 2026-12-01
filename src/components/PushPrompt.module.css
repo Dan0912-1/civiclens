@@ -6,9 +6,9 @@
   right: 0;
   background: var(--navy);
   color: var(--white);
-  padding: var(--space-lg);
+  padding: var(--space-5);
   z-index: 1000;
-  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 -4px 20px var(--navy-a6);
   animation: slideUp 0.3s ease;
 }
 
@@ -22,35 +22,35 @@
   margin: 0 auto;
   display: flex;
   align-items: center;
-  gap: var(--space-lg);
+  gap: var(--space-5);
 }
 
 .text strong {
   display: block;
-  font-size: 0.95rem;
+  font-size: var(--text-base);
   margin-bottom: 2px;
 }
 
 .text p {
   margin: 0;
-  font-size: 0.85rem;
-  color: #9ca3af;
+  font-size: var(--text-sm);
+  color: var(--navy-8);
   line-height: 1.4;
 }
 
 .actions {
   display: flex;
-  gap: var(--space-sm);
+  gap: var(--space-2);
   flex-shrink: 0;
 }
 
 .acceptBtn {
   background: var(--amber);
   color: var(--navy);
-  padding: 0.5rem 1rem;
+  padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-md);
   font-weight: 600;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   white-space: nowrap;
   transition: background 0.15s;
 }
@@ -60,14 +60,14 @@
 }
 
 .dismissBtn {
-  color: #9ca3af;
-  font-size: 0.85rem;
+  color: var(--navy-8);
+  font-size: var(--text-sm);
   white-space: nowrap;
   transition: color 0.15s;
 }
 
 .dismissBtn:hover {
-  color: #fff;
+  color: var(--white);
 }
 
 @media (max-width: 480px) {

@@ -1,9 +1,9 @@
 .card {
   background: var(--white);
-  border-radius: 1px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--border);
   box-shadow: none;
-  padding: var(--space-lg);
+  padding: var(--space-5);
   position: relative;
   overflow: hidden;
   transition:
@@ -17,9 +17,9 @@
 
 .card:hover {
   border-color: var(--navy);
-  background: var(--cream);
+  background: var(--parchment);
   transform: translateY(-2px);
-  box-shadow: 0 10px 24px -16px rgba(10,25,41,0.35);
+  box-shadow: 0 10px 24px -16px var(--navy-a9);
 }
 
 .card:active {
@@ -51,24 +51,24 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-md);
-  margin-top: var(--space-xs);
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  margin-top: var(--space-1);
 }
 
 .headerLeft {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 .tag {
   display: inline-block;
-  padding: 2px 8px;
-  border-radius: 1px;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-control);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.1em;
@@ -90,7 +90,7 @@
 
 .recommendReason {
   font-family: var(--font-body);
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   font-style: italic;
   letter-spacing: 0.02em;
@@ -98,7 +98,7 @@
 
 .billNum {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   font-weight: 500;
   letter-spacing: 0.04em;
@@ -106,15 +106,15 @@
 
 .chamber {
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--text-muted);
   white-space: nowrap;
   background: transparent;
-  padding: 2px 8px;
-  border-radius: 1px;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-control);
   border: 1px solid var(--border);
 }
 
@@ -132,8 +132,8 @@
 .miniProgress {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-bottom: var(--space-sm);
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
 }
 
 .miniDot {
@@ -152,22 +152,22 @@
   /* One line at 390px: "FLOOR VOTE" used to wrap under the dots. */
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 0.62rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-muted);
-  margin-left: 4px;
+  margin-left: var(--space-1);
 }
 
 /* Title */
 .title {
   font-family: var(--font-display);
-  font-size: 1.25rem;
+  font-size: var(--text-lg);
   font-weight: 700;
   color: var(--navy);
   line-height: 1.2;
-  margin-bottom: var(--space-sm);
+  margin-bottom: var(--space-2);
   letter-spacing: -0.015em;
 }
 
@@ -187,11 +187,11 @@
 
 /* Latest action */
 .action {
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   line-height: 1.4;
-  margin-bottom: var(--space-md);
-  padding-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-4);
   border-bottom: 1px solid var(--border-light);
 }
 
@@ -208,14 +208,14 @@
 .personalizeBtn {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-xs);
-  margin: var(--space-md) 0;
-  padding: 0.5rem 1.25rem;
+  gap: var(--space-1);
+  margin: var(--space-4) 0;
+  padding: var(--space-2) var(--space-5);
   background: var(--navy);
   color: var(--white);
   border: none;
   border-radius: var(--radius-md);
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   font-family: var(--font-body);
   cursor: pointer;
@@ -227,7 +227,7 @@
 .personalizeBtn:hover {
   background: var(--navy-light);
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px -10px rgba(10,25,41,0.4);
+  box-shadow: 0 6px 18px -10px var(--navy-a9);
 }
 
 .personalizeBtn:active {
@@ -239,10 +239,10 @@
 .analyzing {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-2);
   color: var(--text-muted);
-  font-size: 0.85rem;
-  padding: var(--space-md) 0;
+  font-size: var(--text-sm);
+  padding: var(--space-4) 0;
 }
 
 .analyzeSpinner {
@@ -255,12 +255,12 @@
   animation: spin 0.8s linear infinite;
 }
 
-@supports (background: conic-gradient(red, blue)) and ((mask: radial-gradient(#000, transparent)) or (-webkit-mask: radial-gradient(#000, transparent))) {
+@supports (background: conic-gradient(red, blue)) and ((mask: radial-gradient(black, transparent)) or (-webkit-mask: radial-gradient(black, transparent))) {
   .analyzeSpinner {
     border: none;
     background: conic-gradient(var(--navy) 0deg 90deg, var(--border) 90deg 360deg);
-    -webkit-mask: radial-gradient(circle, transparent calc(50% - 2px), #000 calc(50% - 1px));
-            mask: radial-gradient(circle, transparent calc(50% - 2px), #000 calc(50% - 1px));
+    -webkit-mask: radial-gradient(circle, transparent calc(50% - 2px), black calc(50% - 1px));
+            mask: radial-gradient(circle, transparent calc(50% - 2px), black calc(50% - 1px));
     animation: spin 0.8s linear infinite;
   }
 }
@@ -272,8 +272,8 @@
 /* Analyze failed */
 .analyzeFailed {
   color: var(--text-muted);
-  font-size: 0.85rem;
-  padding: var(--space-md) 0;
+  font-size: var(--text-sm);
+  padding: var(--space-4) 0;
 }
 
 .analyzeFailed span {
@@ -282,20 +282,21 @@
 }
 
 .failedSubtext {
-  font-size: 0.8rem;
-  margin-top: var(--space-xs);
+  font-size: var(--text-xs);
+  margin-top: var(--space-1);
 }
 
 .retryBtn {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   background: var(--amber);
   color: var(--navy);
   border: none;
-  padding: 0.3rem 0.8rem;
+  padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-md);
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;
-  margin-left: var(--space-sm);
+  margin-left: var(--space-2);
 }
 .retryBtn:hover {
   opacity: 0.85;
@@ -304,12 +305,12 @@
 /* Headline */
 .headline {
   font-family: var(--font-serif);
-  font-size: 1rem;
+  font-size: var(--text-base);
   font-weight: 600;
   color: var(--navy);
   line-height: 1.45;
-  margin-bottom: var(--space-md);
-  padding: var(--space-sm) 0 var(--space-sm) var(--space-md);
+  margin-bottom: var(--space-4);
+  padding: var(--space-2) 0 var(--space-2) var(--space-4);
   background: transparent;
   border-left: 2px solid var(--amber);
   border-radius: 0;
@@ -320,8 +321,8 @@
 .relevance {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-md);
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
 }
 
 .relevanceBar {
@@ -340,7 +341,7 @@
 
 .relevanceLabel {
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   white-space: nowrap;
   letter-spacing: 0.08em;
@@ -350,53 +351,54 @@
 /* Summary */
 .summary {
   font-family: var(--font-serif);
-  font-size: 0.95rem;
+  font-size: var(--text-base);
   color: var(--text-secondary);
   line-height: 1.6;
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
 }
 
 /* Expanded detail */
 .detail {
   border-top: 1px solid var(--border-light);
-  padding-top: var(--space-md);
-  margin-bottom: var(--space-md);
+  padding-top: var(--space-4);
+  margin-bottom: var(--space-4);
   animation: fadeUp var(--dur-base) var(--ease-out) forwards;
 }
 
 .scenario {
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
 }
 
 .scenarioLabel {
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-secondary);
-  margin-bottom: var(--space-xs);
+  margin-bottom: var(--space-1);
 }
 
 .scenario p {
-  font-size: 0.88rem;
+  font-size: var(--text-base);
   color: var(--text-secondary);
   line-height: 1.6;
 }
 
 /* Actions */
 .askLink {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   width: 100%;
-  margin-top: var(--space-md);
-  padding: 10px 12px;
-  background: var(--cream);
+  margin-top: var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  background: var(--parchment);
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   color: var(--text-secondary);
   font-family: var(--font-body);
-  font-size: 0.88rem;
+  font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
   transition: border-color var(--dur-fast) var(--ease-out);
@@ -421,31 +423,31 @@
   background: var(--navy);
   color: var(--white);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   font-weight: 600;
 }
 
 .actions {
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--white-a10);
   backdrop-filter: blur(4px);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-md);
-  padding: var(--space-md);
-  margin-top: var(--space-md);
+  padding: var(--space-4);
+  margin-top: var(--space-4);
 }
 
 .actionsHeading {
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--navy);
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
 }
 
 .actionItem {
-  margin-bottom: var(--space-md);
-  padding-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-4);
   border-bottom: 1px solid var(--border-light);
 }
 
@@ -457,20 +459,20 @@
 
 .actionTitle {
   font-weight: 600;
-  font-size: 0.88rem;
+  font-size: var(--text-sm);
   color: var(--navy);
-  margin-bottom: var(--space-xs);
+  margin-bottom: var(--space-1);
 }
 
 .actionHow {
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
   line-height: 1.5;
-  margin-bottom: var(--space-xs);
+  margin-bottom: var(--space-1);
 }
 
 .actionTime {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   font-weight: 500;
 }
@@ -480,16 +482,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-md);
+  gap: var(--space-4);
   border-top: 1px solid var(--border-light);
-  padding-top: var(--space-md);
+  padding-top: var(--space-4);
   min-height: 44px;
 }
 
 .footerActions {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-2);
   flex-shrink: 0;
 }
 
@@ -497,7 +499,7 @@
   height: 32px;
   display: inline-flex;
   align-items: center;
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--navy);
   letter-spacing: 0.01em;
@@ -518,11 +520,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.05rem;
+  font-size: var(--text-base);
   font-weight: 500;
   color: var(--text-muted);
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   background: var(--white);
   transition:
     color        var(--dur-base) var(--ease-out),
@@ -550,17 +552,18 @@
 }
 
 .contactRepBtn {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   display: inline-flex;
   align-items: center;
   height: 32px;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.04em;
   color: var(--white);
   background: var(--navy);
-  padding: 0 14px;
+  padding: 0 var(--space-4);
   border: 1px solid var(--navy);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   transition:
     background   var(--dur-base) var(--ease-out),
     transform    var(--dur-base) var(--ease-out),
@@ -573,7 +576,7 @@
 .contactRepBtn:hover {
   background: var(--navy-light);
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px -10px rgba(10,25,41,0.4);
+  box-shadow: 0 6px 18px -10px var(--navy-a9);
 }
 
 .contactRepBtn:active {
@@ -582,7 +585,7 @@
 }
 
 .sourceLink {
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   font-weight: 500;
   transition: color var(--dur-base) var(--ease-out);
@@ -600,10 +603,10 @@
   bottom: 0;
   display: flex;
   align-items: center;
-  padding-right: var(--space-lg);
-  font-size: 0.8rem;
+  padding-right: var(--space-5);
+  font-size: var(--text-xs);
   font-weight: 700;
-  color: var(--amber);
+  color: var(--brass-11);
   pointer-events: none;
   z-index: -1;
 }
@@ -613,19 +616,19 @@
    state and can name the member from a ZIP. */
 .actionRepBtn {
   display: inline-block;
-  margin-top: 6px;
-  padding: 7px 12px;
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   background: var(--navy);
   color: var(--white);
   border: 1px solid var(--navy);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: 0.68rem;
+  font-size: var(--text-xs);
   letter-spacing: 0.09em;
   text-transform: uppercase;
   cursor: pointer;
   transition: background 0.15s ease;
 }
 
-.actionRepBtn:hover { background: #0a1520; }
+.actionRepBtn:hover { background: var(--navy-10); }

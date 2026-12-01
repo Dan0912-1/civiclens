@@ -9,12 +9,12 @@
   left: 50%;
   transform: translateX(-50%) translateY(100%);
   background: var(--navy);
-  color: var(--cream);
-  padding: 12px 20px;
+  color: var(--parchment);
+  padding: var(--space-3) var(--space-5);
   border-radius: 8px;
-  font-family: 'DM Sans', 'Source Sans 3', sans-serif;
-  font-size: 0.9rem;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  box-shadow: 0 4px 16px var(--navy-a8);
   z-index: 9999;
   opacity: 0;
   animation: slideUp 0.3s ease forwards;
@@ -23,7 +23,7 @@
 }
 
 .toast.error {
-  border-left: 3px solid #c0392b;
+  border-left: 3px solid var(--error-9);
 }
 
 .toast.success {

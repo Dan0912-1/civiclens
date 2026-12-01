@@ -2,7 +2,7 @@
 .pullIndicator {
   display: flex;
   justify-content: center;
-  padding: var(--space-md) 0 0;
+  padding: var(--space-4) 0 0;
   transition: opacity 0.15s;
 }
 
@@ -25,12 +25,12 @@
   animation: spin 0.8s linear infinite;
 }
 
-@supports (background: conic-gradient(red, blue)) and ((mask: radial-gradient(#000, transparent)) or (-webkit-mask: radial-gradient(#000, transparent))) {
+@supports (background: conic-gradient(red, blue)) and ((mask: radial-gradient(black, transparent)) or (-webkit-mask: radial-gradient(black, transparent))) {
   .pullSpinnerActive {
     border: none;
     background: conic-gradient(var(--navy) 0deg 90deg, var(--border) 90deg 360deg);
-    -webkit-mask: radial-gradient(circle, transparent calc(50% - 3px), #000 calc(50% - 2px));
-            mask: radial-gradient(circle, transparent calc(50% - 3px), #000 calc(50% - 2px));
+    -webkit-mask: radial-gradient(circle, transparent calc(50% - 3px), black calc(50% - 2px));
+            mask: radial-gradient(circle, transparent calc(50% - 3px), black calc(50% - 2px));
     animation: spin 0.8s linear infinite;
   }
 }
@@ -41,8 +41,8 @@
 
 .page {
   min-height: calc(100vh - 64px);
-  background: var(--cream);
-  padding: var(--space-2xl) var(--space-lg);
+  background: var(--parchment);
+  padding: var(--space-7) var(--space-5);
 }
 
 .container {
@@ -51,34 +51,34 @@
 }
 
 .header {
-  margin-bottom: var(--space-2xl);
+  margin-bottom: var(--space-7);
   animation: fadeUp 0.5s ease forwards;
 }
 
 .heading {
   font-family: var(--font-display);
-  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  font-size: var(--text-2xl);
   font-weight: 700;
   color: var(--navy);
   letter-spacing: -0.02em;
-  margin-bottom: var(--space-sm);
+  margin-bottom: var(--space-2);
 }
 
 .subhead {
   font-family: var(--font-serif);
   color: var(--text-secondary);
-  font-size: 1rem;
+  font-size: var(--text-base);
 }
 
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: var(--space-lg);
+  gap: var(--space-5);
 }
 
 .empty {
   text-align: center;
-  padding: var(--space-3xl) var(--space-xl);
+  padding: var(--space-8) var(--space-6);
   color: var(--text-muted);
   animation: fadeUp 0.5s ease forwards;
   max-width: 440px;
@@ -87,11 +87,11 @@
 
 .empty h2 {
   color: var(--navy);
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
 }
 
 .empty p {
-  margin-bottom: var(--space-lg);
+  margin-bottom: var(--space-5);
 }
 
 .emptyIcon {
@@ -100,9 +100,9 @@
   justify-content: center;
   width: 64px;
   height: 64px;
-  margin: 0 auto var(--space-lg);
+  margin: 0 auto var(--space-5);
   border-radius: 50%;
-  background: var(--cream-dark);
+  background: var(--parchment-4);
   color: var(--amber);
 }
 
@@ -113,43 +113,43 @@
 
 .emptyTitle {
   font-family: var(--font-display);
-  font-size: 1.5rem;
+  font-size: var(--text-lg);
   font-weight: 700;
   color: var(--navy);
-  margin-bottom: var(--space-sm);
+  margin-bottom: var(--space-2);
   letter-spacing: -0.01em;
   text-transform: none;
 }
 
 .emptyBody {
   color: var(--text-secondary);
-  font-size: 0.98rem;
+  font-size: var(--text-base);
   line-height: 1.55;
-  margin-bottom: var(--space-xl);
+  margin-bottom: var(--space-6);
 }
 
 .ctaBtn {
   background: var(--navy);
   color: var(--white);
-  padding: 12px 24px;
+  padding: var(--space-3) var(--space-5);
   border: 1px solid var(--navy);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   transition: background 0.15s ease;
 }
 
 .ctaBtn:hover {
-  background: #15263a;
+  background: var(--navy-10);
 }
 
 .loadingGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: var(--space-lg);
+  gap: var(--space-5);
 }
 
 .notifBar {
@@ -159,16 +159,16 @@
   background: var(--white);
   border: 1px solid var(--border);
   border-left: 2px solid var(--amber);
-  border-radius: 1px;
-  padding: 14px 20px;
-  margin-bottom: var(--space-xl);
+  border-radius: var(--radius-card);
+  padding: var(--space-4) var(--space-5);
+  margin-bottom: var(--space-6);
   animation: fadeUp 0.4s ease forwards;
 }
 
 .notifLabel {
   font-family: var(--font-body);
   color: var(--navy);
-  font-size: 0.88rem;
+  font-size: var(--text-sm);
   font-weight: 700;
   letter-spacing: 0.04em;
 }
@@ -176,7 +176,7 @@
 .notifDesc {
   font-family: var(--font-serif);
   color: var(--text-muted);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   margin-top: 2px;
 }
 
@@ -184,7 +184,7 @@
   position: relative;
   width: 44px;
   height: 22px;
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   background: var(--border);
   border: 1px solid var(--border);
   cursor: pointer;
@@ -204,9 +204,9 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--white);
   transition: transform 0.2s ease;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.15);
+  box-shadow: 0 1px 3px var(--navy-a6);
 }
 
 .toggle[data-on="true"] .toggleKnob {
@@ -218,9 +218,9 @@
   border-radius: var(--radius-lg);
   background: linear-gradient(
     90deg,
-    var(--cream-dark) 25%,
+    var(--parchment-4) 25%,
     var(--white) 50%,
-    var(--cream-dark) 75%
+    var(--parchment-4) 75%
   );
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite;

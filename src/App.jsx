@@ -79,10 +79,10 @@ function NotFound() {
   return (
     <main style={{
       display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-      minHeight: 'calc(100vh - 64px)', background: 'var(--cream)', textAlign: 'center', padding: '2rem',
+      minHeight: 'calc(100vh - 64px)', background: 'var(--parchment)', textAlign: 'center', padding: 'var(--space-6)',
     }}>
-      <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '2rem', color: 'var(--navy)', marginBottom: '0.5rem' }}>Page not found</h1>
-      <p style={{ color: 'var(--text-secondary)', marginBottom: '1.5rem' }}>The page you're looking for doesn't exist.</p>
+      <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-2xl)', color: 'var(--navy)', marginBottom: 'var(--space-2)' }}>Page not found</h1>
+      <p style={{ color: 'var(--text-secondary)', marginBottom: 'var(--space-5)' }}>The page you're looking for doesn't exist.</p>
       <Link to="/" style={{ color: 'var(--navy)', fontWeight: 600, textDecoration: 'underline' }}>Go home</Link>
     </main>
   )
@@ -211,6 +211,7 @@ export default function App() {
         if (!Capacitor.isNativePlatform()) return
         return import('@capacitor/status-bar').then(({ StatusBar, Style }) => {
           StatusBar.setStyle({ style: Style.Light })
+          // Native API takes a hex string, not a CSS variable: this is --navy-9.
           StatusBar.setBackgroundColor({ color: '#0A1929' }).catch(() => {})
         })
       })
@@ -278,10 +279,10 @@ export default function App() {
           const overlay = document.createElement('div')
           Object.assign(overlay.style, { position: 'fixed', inset: '0', zIndex: '99999', background: 'var(--navy)', color: 'white', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '2rem' })
           const h2 = document.createElement('h2')
-          Object.assign(h2.style, { fontFamily: 'var(--font-display)', fontSize: '1.5rem', marginBottom: '1rem' })
+          Object.assign(h2.style, { fontFamily: 'var(--font-display)', fontSize: 'var(--text-lg)', marginBottom: 'var(--space-4)' })
           h2.textContent = 'Update Required'
           const p = document.createElement('p')
-          Object.assign(p.style, { color: 'rgba(255,255,255,0.7)', marginBottom: '1.5rem', maxWidth: '300px' })
+          Object.assign(p.style, { color: 'var(--white-a11)', marginBottom: 'var(--space-5)', maxWidth: '300px' })
           p.textContent = 'A new version of CapitolKey is available. Please update to continue.'
           const a = document.createElement('a')
           a.href = 'https://apps.apple.com/app/capitolkey/id6743539498'

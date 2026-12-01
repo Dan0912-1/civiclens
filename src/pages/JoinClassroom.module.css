@@ -1,10 +1,10 @@
 .page {
   min-height: calc(100vh - 64px);
-  background: var(--cream);
+  background: var(--parchment);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-xl) var(--space-lg);
+  padding: var(--space-6) var(--space-5);
 }
 
 .container {
@@ -14,34 +14,34 @@
 
 .container h1 {
   font-family: var(--font-display);
-  font-size: 1.75rem;
+  font-size: var(--text-xl);
   font-weight: 700;
   color: var(--navy);
-  margin-bottom: var(--space-sm);
+  margin-bottom: var(--space-2);
 }
 
 .container p {
   color: var(--text-secondary);
-  font-size: 0.95rem;
-  margin-bottom: var(--space-xl);
+  font-size: var(--text-base);
+  margin-bottom: var(--space-6);
 }
 
 .form {
   display: flex;
-  gap: var(--space-sm);
+  gap: var(--space-2);
   justify-content: center;
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
 }
 
 .codeInput {
   font-family: var(--font-mono);
-  font-size: 1.5rem;
+  font-size: var(--text-lg);
   font-weight: 700;
   letter-spacing: 0.3em;
   text-align: center;
-  padding: 14px 20px;
+  padding: var(--space-4) var(--space-5);
   border: 2px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   background: var(--white);
   color: var(--navy);
   width: 220px;
@@ -65,11 +65,11 @@
   color: var(--white);
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  padding: 14px 24px;
-  border-radius: 1px;
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-control);
   transition: background 0.15s;
 }
 
@@ -78,14 +78,14 @@
 
 .error {
   color: var(--status-failed);
-  font-size: 0.85rem;
-  margin-top: var(--space-sm);
+  font-size: var(--text-sm);
+  margin-top: var(--space-2);
 }
 
 .back {
-  margin-top: var(--space-xl);
+  margin-top: var(--space-6);
   color: var(--text-muted);
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   text-decoration: underline;
   background: none;
   border: none;
@@ -97,9 +97,9 @@
 .nameForm {
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
+  gap: var(--space-2);
   align-items: center;
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
   max-width: 300px;
   margin-left: auto;
   margin-right: auto;
@@ -107,11 +107,11 @@
 
 .nameInput {
   width: 100%;
-  padding: 12px 14px;
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   font-family: var(--font-body);
-  font-size: 0.95rem;
+  font-size: var(--text-base);
   color: var(--navy);
   background: var(--white);
 }

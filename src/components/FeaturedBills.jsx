@@ -23,14 +23,14 @@ import styles from './FeaturedBills.module.css'
  */
 
 const TOPIC_STYLES = {
-  Education:    { bg: 'transparent', fg: '#1A3557' },
-  Healthcare:   { bg: 'transparent', fg: '#1F4D3A' },
-  Environment:  { bg: 'transparent', fg: '#1F4D3A' },
-  Economy:      { bg: 'transparent', fg: '#6B4A1A' },
-  Housing:      { bg: 'transparent', fg: '#6B4A1A' },
-  'Civil Rights': { bg: 'transparent', fg: '#1A3557' },
-  Immigration:  { bg: 'transparent', fg: '#1A3557' },
-  Other:        { bg: 'transparent', fg: '#3A4654' },
+  Education:    { bg: 'transparent', fg: 'var(--tag-education)' },
+  Healthcare:   { bg: 'transparent', fg: 'var(--tag-healthcare)' },
+  Environment:  { bg: 'transparent', fg: 'var(--tag-environment)' },
+  Economy:      { bg: 'transparent', fg: 'var(--tag-economy)' },
+  Housing:      { bg: 'transparent', fg: 'var(--tag-housing)' },
+  'Civil Rights': { bg: 'transparent', fg: 'var(--tag-civil_rights)' },
+  Immigration:  { bg: 'transparent', fg: 'var(--tag-immigration)' },
+  Other:        { bg: 'transparent', fg: 'var(--tag-other)' },
 }
 
 function StatusBadge({ label, kind }) {

@@ -12,6 +12,7 @@
     "cap:sync": "vite build && cap sync",
     "check:backend": "find api -type f -name '*.js' -not -path 'api/node_modules/*' -exec node --check {} +",
     "check:dupes": "node scripts/ci-duplicate-scan.mjs",
+    "lint:css": "node scripts/lint-css.mjs",
     "smoke:backend": "node scripts/ci-boot-smoke.mjs",
     "test:links": "node scripts/test-civic-links.mjs",
     "test:search": "node scripts/test-bill-search.mjs",
@@ -26,7 +27,7 @@
     "test:bill-summary": "node scripts/test-bill-summary.mjs",
     "refresh:legislators": "node scripts/refresh-legislators.mjs",
     "check:sessions": "node scripts/check-session-freshness.mjs",
-    "verify": "npm run check:backend && npm run check:dupes && npm run test:links && npm run test:search && npm run test:personalization && npm run test:google && npm run test:auth && npm run test:sentry && npm run test:action-date && npm run test:freshness && npm run test:questions && npm run test:ask-latency && npm run test:bill-summary && npm run check:sessions && npm run smoke:backend && npm run build",
+    "verify": "npm run lint:css && npm run check:backend && npm run check:dupes && npm run test:links && npm run test:search && npm run test:personalization && npm run test:google && npm run test:auth && npm run test:sentry && npm run test:action-date && npm run test:freshness && npm run test:questions && npm run test:ask-latency && npm run test:bill-summary && npm run check:sessions && npm run smoke:backend && npm run build",
     "postinstall": "bash scripts/patch-apple-signin.sh"
   },
   "dependencies": {

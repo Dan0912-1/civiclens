@@ -4,9 +4,9 @@
   inset: 0;
   z-index: 9999;
   background:
-    linear-gradient(180deg, rgba(10,25,41,0.96) 0%, rgba(10,25,41,0.98) 100%),
-    radial-gradient(ellipse at top, rgba(164,126,59,0.06) 0%, transparent 60%);
-  background-color: #0A1929;
+    linear-gradient(180deg, var(--navy-a12) 0%, var(--navy-a12) 100%),
+    radial-gradient(ellipse at top, var(--brass-a2) 0%, transparent 60%);
+  background-color: var(--navy);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -21,7 +21,7 @@
 .container {
   width: 100%;
   max-width: 480px;
-  padding: var(--space-2xl) var(--space-xl);
+  padding: var(--space-7) var(--space-6);
   text-align: left;
   color: var(--white);
   position: relative;
@@ -29,39 +29,39 @@
 
 .skip {
   position: absolute;
-  top: var(--space-md);
-  right: var(--space-md);
+  top: var(--space-4);
+  right: var(--space-4);
   background: none;
-  border: 1px solid rgba(255,255,255,0.15);
-  color: rgba(255,255,255,0.55);
+  border: 1px solid var(--white-a4);
+  color: var(--white-a10);
   font-family: var(--font-body);
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: 0.12em;
   font-weight: 600;
   cursor: pointer;
-  padding: 6px 14px;
-  border-radius: 1px;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-control);
 }
 
 .skip:hover {
-  color: rgba(255,255,255,0.85);
-  border-color: rgba(255,255,255,0.35);
+  color: var(--white-a12);
+  border-color: var(--white-a7);
 }
 
 .brandMark {
   font-family: var(--font-body);
   font-weight: 700;
   letter-spacing: 0.18em;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   color: var(--amber);
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
 }
 
 .rule {
   height: 1px;
-  background: rgba(255,255,255,0.14);
-  margin-bottom: var(--space-xl);
+  background: var(--white-a4);
+  margin-bottom: var(--space-6);
 }
 
 .slideArea {
@@ -76,29 +76,29 @@
 
 .eyebrow {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--amber);
-  margin-bottom: var(--space-md);
+  margin-bottom: var(--space-4);
 }
 
 .title {
   font-family: var(--font-display);
-  font-size: 2rem;
+  font-size: var(--text-2xl);
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.015em;
   color: var(--white);
-  margin-bottom: var(--space-lg);
+  margin-bottom: var(--space-5);
   text-transform: none;
 }
 
 .body {
   font-family: var(--font-serif);
-  font-size: 1.0625rem;
-  color: rgba(255,255,255,0.72);
+  font-size: var(--text-md);
+  color: var(--white-a11);
   line-height: 1.65;
   max-width: 440px;
 }
@@ -106,27 +106,27 @@
 .progressRow {
   display: flex;
   align-items: center;
-  gap: var(--space-md);
-  margin: var(--space-2xl) 0 var(--space-xl);
+  gap: var(--space-4);
+  margin: var(--space-7) 0 var(--space-6);
 }
 
 .progressLabel {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
-  color: rgba(255,255,255,0.5);
+  font-size: var(--text-xs);
+  color: var(--white-a9);
   letter-spacing: 0.08em;
 }
 
 .progressBar {
   display: flex;
-  gap: 4px;
+  gap: var(--space-1);
   flex: 1;
 }
 
 .progressSegment {
   flex: 1;
   height: 2px;
-  background: rgba(255,255,255,0.15);
+  background: var(--white-a4);
   transition: background 0.2s;
 }
 
@@ -137,16 +137,16 @@
 .nextBtn {
   display: block;
   width: 100%;
-  padding: 14px var(--space-xl);
+  padding: var(--space-4) var(--space-6);
   background: var(--amber);
   color: var(--navy);
   font-family: var(--font-body);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   border: none;
-  border-radius: 1px;
+  border-radius: var(--radius-control);
   cursor: pointer;
   transition: background 0.15s;
 }
@@ -156,12 +156,12 @@
 }
 
 .footer {
-  margin-top: var(--space-xl);
-  padding-top: var(--space-md);
-  border-top: 1px solid rgba(255,255,255,0.1);
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--white-a3);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
-  color: rgba(255,255,255,0.4);
+  font-size: var(--text-xs);
+  color: var(--white-a8);
   letter-spacing: 0.06em;
   text-align: center;
 }
