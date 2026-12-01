@@ -109,6 +109,10 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
   // `busy` is state, so two taps before the next render would both see it
   // false. The ref closes that gap.
   const inFlightRef = useRef(false)
+  // A failed Ask plays the error haptic only while the answer area is still
+  // on screen; after the student has left the page there's nothing to feel.
+  const mountedRef = useRef(true)
+  useEffect(() => () => { mountedRef.current = false }, [])
   const headingId = useId()
   const inputId = useId()
   const hintId = useId()
@@ -214,7 +218,7 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
         has_tradeoffs: !!data.tradeoffs,
       })
     } catch (err) {
-      haptic.error()
+      if (mountedRef.current) haptic.error()
       updateTurn(id, { status: 'error', error: friendlyError(err) })
     } finally {
       inFlightRef.current = false

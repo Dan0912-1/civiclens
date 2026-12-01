@@ -4,6 +4,7 @@ import { getApiBase } from '../lib/api'
 import { createAssignment } from '../lib/classroom'
 import { makeBillId } from '../lib/billId'
 import styles from './AssignBillModal.module.css'
+import { haptic } from '../lib/haptics'
 import { formatBillNumber } from '../lib/pageMeta'
 
 const API = getApiBase()
@@ -113,6 +114,7 @@ export default function AssignBillModal({ classroomId, onClose, onAssigned }) {
   }
 
   function handleTabSwitch(newTab) {
+    if (newTab !== tab) haptic.selection()
     setTab(newTab)
     setChamberFilter('All')
     if (query.trim()) doSearch(query, newTab, selectedState)
@@ -231,7 +233,7 @@ export default function AssignBillModal({ classroomId, onClose, onAssigned }) {
                   <button
                     key={chamber}
                     className={`${styles.chamberPill} ${chamberFilter === chamber ? styles.chamberActive : ''}`}
-                    onClick={() => setChamberFilter(chamber)}
+                    onClick={() => { if (chamberFilter !== chamber) haptic.selection(); setChamberFilter(chamber) }}
                     type="button"
                   >
                     {chamber}

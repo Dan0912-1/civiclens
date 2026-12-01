@@ -26,6 +26,12 @@ export default function SharePostModal({ isOpen, onClose, bill, analysis }) {
   // Reset state whenever the modal closes so the next open is clean
   useEffect(() => {
     if (!isOpen) {
+      // Drop any in-flight generate(): clearing the ref makes its catch and
+      // finally stand down, so a late timeout can't play an error haptic
+      // (or set an error) for a modal that is no longer on screen.
+      abortRef.current?.abort()
+      abortRef.current = null
+      setLoading(false)
       setDrafts([])
       setError('')
       setPerspective('')

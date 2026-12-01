@@ -8,8 +8,10 @@ import styles from './Settings.module.css'
 
 const API_BASE = getApiBase()
 
-// Safari 18 (and the iOS 18 WebView) draws <input type="checkbox" switch> as a
-// system switch and plays its own haptic on a real tap. Elsewhere we draw one.
+// Safari 17.4+ draws <input type="checkbox" switch> as a system switch, and
+// from iOS 18 the system plays its own haptic on a real tap (iOS controls that
+// one, so it plays even with this toggle off). Where the attribute isn't
+// supported we draw the switch in CSS. No JS haptic either way.
 const NATIVE_SWITCH = typeof HTMLInputElement !== 'undefined' && 'switch' in HTMLInputElement.prototype
 
 // Per-device setting, so it lives outside the account sections and shows to
@@ -31,16 +33,18 @@ function DeviceSettings() {
       <h2>This device</h2>
       <label className={styles.toggleRow}>
         <span className={styles.toggleText}>
-          <span className={styles.toggleLabel}>Haptics</span>
-          <span className={styles.toggleHint}>
+          <span id="haptics-label" className={styles.toggleLabel}>Haptics</span>
+          <span id="haptics-hint" className={styles.toggleHint}>
             A tap you can feel when you save a bill, copy a link, switch tabs, or when something fails.
           </span>
         </span>
-        {/* No JS haptic here: the system switch already gives one. */}
+        {/* No JS haptic on the switch itself (see NATIVE_SWITCH above). */}
         <input
           type="checkbox"
           switch=""
           role="switch"
+          aria-labelledby="haptics-label"
+          aria-describedby="haptics-hint"
           className={NATIVE_SWITCH ? styles.switch : `${styles.switch} ${styles.switchDrawn}`}
           checked={on}
           onChange={e => {
@@ -125,15 +129,16 @@ export default function Settings() {
       } else {
         const data = await resp.json().catch(() => ({}))
         console.error('[delete-account] server error:', resp.status, data)
+        haptic.error()
         setError(data.error || `Failed to delete account (${resp.status}). Please try again.`)
         setDeleting(false)
       }
     } catch (err) {
       console.error('[delete-account] error:', err)
+      haptic.error()
       if (err?.name === 'AbortError') {
         setError('The request timed out. Please try again.')
       } else {
-        haptic.error()
         setError('Network error. Please check your connection and try again.')
       }
       setDeleting(false)

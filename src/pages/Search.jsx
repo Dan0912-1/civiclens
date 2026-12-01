@@ -318,12 +318,18 @@ export default function Search() {
   // for the outcome (src/lib/haptics.js).
   const toggleBookmark = useCallback(async (billId, bill, analysis) => {
     if (!user) return
+    // Optimistic, rolled back on failure (as in Results.jsx) so the star
+    // matches the error haptic BillCard plays.
     if (bookmarkedIdsRef.current.has(billId)) {
       setBookmarkedIds(prev => { const next = new Set(prev); next.delete(billId); return next })
-      return (await removeBookmark(user.id, billId)) ? 'removed' : 'failed'
+      const ok = await removeBookmark(user.id, billId)
+      if (!ok) setBookmarkedIds(prev => new Set(prev).add(billId))
+      return ok ? 'removed' : 'failed'
     } else {
       setBookmarkedIds(prev => new Set(prev).add(billId))
-      return (await addBookmark(user.id, billId, { bill, analysis })) ? 'added' : 'failed'
+      const ok = await addBookmark(user.id, billId, { bill, analysis })
+      if (!ok) setBookmarkedIds(prev => { const next = new Set(prev); next.delete(billId); return next })
+      return ok ? 'added' : 'failed'
     }
   }, [user])
 
