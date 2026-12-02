@@ -8,14 +8,14 @@ import styles from './Nav.module.css'
 
 const DESKTOP_LINKS = [
   { to: '/search', label: 'Search' },
-  { to: '/search?ask=1', label: 'Ask' },
+  { to: '/ask', label: 'Ask' },
   { to: '/topics', label: 'Topics' },
   { to: '/classroom', label: 'Classrooms' },
   { to: '/about', label: 'About' },
 ]
 
 export default function Nav() {
-  const { pathname, search } = useLocation()
+  const { pathname } = useLocation()
   const { user, signOut } = useAuth()
   const [showAuth, setShowAuth] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -77,7 +77,7 @@ export default function Nav() {
               <div className={styles.dropdown}>
                 <Link className={styles.dropItem} to="/" onClick={close}>Home</Link>
                 <Link className={styles.dropItem} to="/search" onClick={close}>Search Bills</Link>
-                <Link className={styles.dropItem} to="/search?ask=1" onClick={close}>
+                <Link className={styles.dropItem} to="/ask" onClick={close}>
                   Ask About a Bill <span className={styles.newBadge}>New</span>
                 </Link>
                 {user && (
@@ -122,7 +122,7 @@ export default function Nav() {
               everything here is also in it. */}
           <div className={styles.desktopLinks}>
             {DESKTOP_LINKS.map(({ to, label }) => {
-              const current = isCurrentLink(to, pathname, search)
+              const current = isCurrentLink(to, pathname)
               return (
                 <Link
                   key={to}

@@ -84,6 +84,31 @@
   }
 }
 
+/* No other bills: the loading grid's space, unseen, with one line over it. */
+.emptyGrid {
+  display: grid;
+}
+
+.emptyGrid > * {
+  grid-area: 1 / 1;
+}
+
+.emptyFrame {
+  visibility: hidden;
+}
+
+/* Unseen, so no shimmer running under the line. */
+.emptyFrame * {
+  animation: none;
+}
+
+.emptyText {
+  position: relative;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  color: var(--text-secondary);
+}
+
 /* Skeleton space held, unseen, for its first 150ms (Phase 3 timing). */
 .waiting {
   visibility: hidden;

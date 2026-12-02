@@ -21,6 +21,16 @@ export const BROWSE_STAGES = [
   { value: 'stopped', label: 'Stopped', stateOnly: true },
 ]
 
+// Topic words offered as search suggestions (Search and /ask).
+export const SEARCH_SUGGESTIONS = [
+  'Student loans',
+  'Climate',
+  'Healthcare',
+  'Gun policy',
+  'Immigration',
+  'Education',
+]
+
 export function isBrowseSort(v) {
   return BROWSE_SORTS.some((s) => s.value === v)
 }

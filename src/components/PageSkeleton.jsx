@@ -9,7 +9,7 @@ import styles from './PageSkeleton.module.css'
 // SKELETON_MIN_VISIBLE_MS (src/lib/routeLoader.js).
 function layoutFor(pathname) {
   if (/^\/(bill|states)\//.test(pathname)) return 'bill'
-  if (/^\/(search|results|bookmarks|topics)(\/|$)/.test(pathname)) return 'list'
+  if (/^\/(search|results|bookmarks|topics|ask)(\/|$)/.test(pathname)) return 'list'
   return 'article'
 }
 

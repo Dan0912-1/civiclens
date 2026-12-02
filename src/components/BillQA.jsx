@@ -4,8 +4,12 @@ import { getSessionSafe } from '../lib/supabase'
 import { resolveProfile, isPersonalizable } from '../lib/userProfile'
 import { phCapture } from '../lib/posthog'
 import { haptic } from '../lib/haptics'
+import { ASK_LEDE, ASK_RULES, ASK_RULES_HEADING, ASK_CAUTION } from '../lib/askCopy'
 import Button from './ui/Button.jsx'
 import Icon from './ui/Icon.jsx'
+import Skeleton from './ui/Skeleton.jsx'
+import NonpartisanTag from './NonpartisanTag.jsx'
+import { openInAppBrowser } from './OfficialLink.jsx'
 import styles from './BillQA.module.css'
 
 const API_BASE = getApiBase()
@@ -42,6 +46,63 @@ const FLAG_REASONS = [
   { code: 'inaccurate', label: 'Wrong or made up' },
   { code: 'other', label: 'Something else' },
 ]
+
+// The server's own words for a 429 (api/server.js askLimiter) when the body
+// carries none.
+const RATE_LIMITED = 'Lots of questions at once. Please wait a moment and try again.'
+// How long a 429 holds the Try again button back when the response names no
+// wait: Retry-After and RateLimit-Reset are only readable same-origin (the
+// native app's cross-origin responses don't expose them).
+const DEFAULT_WAIT_MS = 60 * 1000
+
+// Milliseconds until the rate limit resets, from Retry-After (seconds or an
+// HTTP date) or RateLimit-Reset (seconds, express-rate-limit's draft-6).
+function retryWaitMs(resp) {
+  for (const name of ['Retry-After', 'RateLimit-Reset']) {
+    const raw = resp.headers.get(name)
+    if (!raw) continue
+    const secs = Number(raw)
+    if (Number.isFinite(secs) && secs >= 0) return secs * 1000
+    const at = Date.parse(raw)
+    if (!Number.isNaN(at)) return Math.max(0, at - Date.now())
+  }
+  return DEFAULT_WAIT_MS
+}
+
+// Under reduced motion a jump, not a glide.
+function scrollBehavior() {
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+  } catch {
+    return 'auto'
+  }
+}
+
+function isNative() {
+  try { return Boolean(window.Capacitor?.isNativePlatform?.()) } catch { return false }
+}
+
+// A link out to an official page, as a text link with a 44px hit area. In the
+// native app it opens the in-app browser (as OfficialLink does).
+function SourceLink({ href, children }) {
+  return (
+    <a
+      className={styles.sourceLink}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={event => {
+        if (!isNative()) return
+        event.preventDefault()
+        openInAppBrowser(href)
+      }}
+    >
+      {children}
+      <Icon name="external" size={16} />
+      {!isNative() && <span className={styles.srOnly}> (opens in a new tab)</span>}
+    </a>
+  )
+}
 
 function friendlyError(err) {
   // AbortSignal.timeout rejects with a TimeoutError, not an AbortError.
@@ -97,15 +158,24 @@ function AnswerText({ text }) {
  * before it gets here. The thread lives in component state only; BillDetail
  * keys this component by bill, so moving to another bill starts fresh.
  *
- * The section carries id="ask", so /bill/...#ask (bill cards, the jump
- * button on the bill page) lands here.
+ * The section carries id="ask", so /bill/...#ask (bill cards, the /ask page,
+ * the jump button on the bill page) lands here.
+ *
+ * sourceUrl / sourceName: the bill's official text (Congress.gov or the state
+ * legislature), where a quote's "Read on …" link goes. Without one the link
+ * opens the in-app reader (onOpenFullText).
  */
-export default function BillQA({ bill, analysis, user, onOpenFullText }) {
+export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl, sourceName }) {
   const [turns, setTurns] = useState([])
   const [input, setInput] = useState('')
   // The Ask button is never pre-disabled; a too-short question says so here.
   const [tooShort, setTooShort] = useState(false)
   const [busy, setBusy] = useState(false)
+  // After a 429: when asking is allowed again (ms since epoch), else 0.
+  const [limitedUntil, setLimitedUntil] = useState(0)
+  // A question typed while rate-limited: the hint says why nothing happened.
+  const [heldByLimit, setHeldByLimit] = useState(false)
+  const [rulesOpen, setRulesOpen] = useState(false)
   const sectionRef = useRef(null)
   const textareaRef = useRef(null)
   const lastTurnRef = useRef(null)
@@ -124,7 +194,7 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
   // Arriving from a bill card's "Ask CapitolKey" link (or any #ask URL).
   useEffect(() => {
     if (window.location.hash !== '#ask') return
-    const id = setTimeout(() => sectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 150)
+    const id = setTimeout(() => sectionRef.current?.scrollIntoView({ block: 'start', behavior: scrollBehavior() }), 150)
     return () => clearTimeout(id)
   }, [])
 
@@ -133,8 +203,17 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
   useEffect(() => {
     if (turns.length === turnCountRef.current) return
     turnCountRef.current = turns.length
-    lastTurnRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    lastTurnRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() })
   }, [turns.length])
+
+  // The rate limit lifts on its own: Try again comes back then. Nothing is
+  // re-sent automatically.
+  useEffect(() => {
+    if (!limitedUntil) return
+    const id = setTimeout(() => { setLimitedUntil(0); setHeldByLimit(false) }, Math.max(0, limitedUntil - Date.now()))
+    return () => clearTimeout(id)
+  }, [limitedUntil])
+  const limited = limitedUntil > 0
 
   // Grow the box with the question so a long one stays readable while it's
   // being written. Capped by max-height in CSS, then it scrolls.
@@ -155,6 +234,10 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
   // Typed questions validate inline; over the limit, the hint below already
   // says so (and ask() refuses it).
   function askTyped() {
+    if (limited) {
+      setHeldByLimit(true)
+      return
+    }
     if (input.replace(/\s+/g, ' ').trim().length < 3) {
       setTooShort(true)
       textareaRef.current?.focus()
@@ -168,7 +251,7 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
     const q = String(raw || '').replace(/\s+/g, ' ').trim()
     // Over the limit is refused, never trimmed: a cut question gets an
     // answer to something the student didn't ask.
-    if (q.length < 3 || q.length > MAX_CHARS || inFlightRef.current) return
+    if (q.length < 3 || q.length > MAX_CHARS || inFlightRef.current || limited) return
     inFlightRef.current = true
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const history = turns
@@ -216,6 +299,13 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
         signal: AbortSignal.timeout(40000),
       })
       const data = await resp.json().catch(() => ({}))
+      if (resp.status === 429) {
+        // No Try again until the limit resets, and no automatic retry.
+        const until = Date.now() + retryWaitMs(resp)
+        setLimitedUntil(until)
+        updateTurn(id, { status: 'limited', error: data.error || RATE_LIMITED })
+        return
+      }
       if (!resp.ok) throw new Error(data.error || 'Could not answer that right now. Please try again.')
       updateTurn(id, {
         status: 'done',
@@ -240,6 +330,17 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
       inFlightRef.current = false
       setBusy(false)
     }
+  }
+
+  // A suggestion chip goes away once it's used (the starters when the thread
+  // starts, follow-ups when the next question is added), which would drop
+  // focus to <body>. Keyboard users land in the question box instead. A tap
+  // on a touch screen doesn't move focus there: it would pop the keyboard
+  // over the answer being read.
+  function askChip(e, text, source) {
+    const tapped = e.detail > 0 && window.matchMedia?.('(pointer: coarse)').matches
+    if (!tapped) textareaRef.current?.focus({ preventScroll: true })
+    ask(text, source)
   }
 
   async function sendFlag(turn, reason) {
@@ -282,31 +383,29 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
   const last = turns[turns.length - 1]
   const remaining = MAX_CHARS - input.length
   const overLimit = remaining < 0
+  const limitMessage = turns.find(t => t.status === 'limited')?.error || RATE_LIMITED
+  const starterLabelId = `${headingId}-starters`
 
   return (
     <section id="ask" ref={sectionRef} className={styles.qa} aria-labelledby={headingId}>
       <header className={styles.header}>
         <div className={styles.headerText}>
           <h2 id={headingId} className={styles.heading}>Questions about this bill?</h2>
-          <p className={styles.lede}>
-            Answers are drawn from the bill&apos;s own text, in plain language. CapitolKey doesn&apos;t take sides.
-          </p>
+          <p className={styles.lede}>{ASK_LEDE}</p>
         </div>
-        <span className={styles.neutralBadge}>
-          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-            <path d="M12 3v18M5 7h14M5 7l-3 7h6zM19 7l-3 7h6zM8 21h8" />
-          </svg>
-          Nonpartisan
-        </span>
+        <NonpartisanTag />
       </header>
 
       {turns.length === 0 && (
-        <div className={styles.chips} role="group" aria-label="Suggested questions">
-          {STARTERS.map(s => (
-            <button key={s} type="button" className={styles.chip} onClick={() => ask(s, 'starter')} disabled={busy}>
-              {s}
-            </button>
-          ))}
+        <div className={styles.starters}>
+          <p id={starterLabelId} className={styles.chipsLabel}>Suggested questions</p>
+          <div className={styles.chips} role="group" aria-labelledby={starterLabelId}>
+            {STARTERS.map(s => (
+              <button key={s} type="button" className={styles.chip} onClick={e => askChip(e, s, 'starter')} disabled={busy || limited}>
+                {s}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -317,121 +416,143 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
         <ol className={`${styles.thread} ph-no-capture`} aria-live="polite">
           {turns.map(t => (
             <li key={t.id} ref={t === last ? lastTurnRef : null} className={styles.turn}>
-              <div className={styles.questionRow}>
-                <span className={styles.marker} aria-hidden="true">Q</span>
-                <p className={styles.question}><span className={styles.srOnly}>You asked: </span>{t.q}</p>
-              </div>
+              <p className={styles.question}><span className={styles.srOnly}>You asked: </span>{t.q}</p>
 
-              <div className={styles.answerRow}>
-                <span className={`${styles.marker} ${styles.markerAnswer}`} aria-hidden="true">A</span>
-                <div className={styles.answerBody}>
-                  {t.status === 'pending' && (
-                    <div className={styles.thinking} role="status">
-                      <span className={styles.dots} aria-hidden="true"><i /><i /><i /></span>
-                      Reading the bill…
-                    </div>
-                  )}
+              <div className={`${styles.answerBody} ${t.status === 'pending' ? styles.answerPending : ''}`}>
+                {/* Holds about the space a typical answer takes, so the page
+                    below doesn't jump when it lands. Still: no shimmer. */}
+                {t.status === 'pending' && (
+                  <div className={styles.pending} role="status">
+                    <p className={styles.pendingText}>Reading the bill…</p>
+                    <Skeleton lines={4} className={styles.pendingLines} />
+                  </div>
+                )}
 
-                  {t.status === 'error' && (
-                    <div className={styles.errorBox}>
+                {t.status === 'error' && (
+                  <div className={styles.errorBox}>
+                    <p className={styles.errorText}>
+                      <Icon name="alert" size={20} className={styles.errorIcon} />
                       <span>{t.error}</span>
-                      <button type="button" className={styles.linkBtn} onClick={() => ask(t.q, 'retry', { replaceId: t.id })} disabled={busy}>
+                    </p>
+                    <Button variant="secondary" iconStart="refresh" onClick={() => ask(t.q, 'retry', { replaceId: t.id })} disabled={busy || limited}>
+                      Try again
+                    </Button>
+                  </div>
+                )}
+
+                {/* 429: the server's message, and Try again only once the
+                    limit has reset. Never retried on its own. */}
+                {t.status === 'limited' && (
+                  <div className={styles.errorBox}>
+                    <p className={`${styles.errorText} ${styles.limitText}`}>
+                      <Icon name="clock" size={20} className={styles.errorIcon} />
+                      <span>{t.error}</span>
+                    </p>
+                    {!limited && (
+                      <Button variant="secondary" iconStart="refresh" onClick={() => ask(t.q, 'retry', { replaceId: t.id })} disabled={busy}>
                         Try again
-                      </button>
-                    </div>
-                  )}
+                      </Button>
+                    )}
+                  </div>
+                )}
 
-                  {t.status === 'done' && (
-                    <>
-                      {KIND_LABELS[t.kind] && (
-                        <span className={`${styles.kindLabel} ${MUTED_KINDS.has(t.kind) ? styles.kindMuted : ''}`}>
-                          {KIND_LABELS[t.kind]}
-                        </span>
-                      )}
-                      <AnswerText text={t.answer} />
+                {t.status === 'done' && (
+                  <>
+                    {KIND_LABELS[t.kind] && (
+                      <span className={`${styles.kindLabel} ${MUTED_KINDS.has(t.kind) ? styles.kindMuted : ''}`}>
+                        {KIND_LABELS[t.kind]}
+                      </span>
+                    )}
+                    <AnswerText text={t.answer} />
 
-                      {t.tradeoffs && (
-                        <div className={styles.tradeoffs}>
-                          <div className={styles.tradeoffCol}>
-                            <div className={styles.tradeoffHeading}>Possible benefits</div>
-                            <ul>{t.tradeoffs.benefits.map((b, i) => <li key={i}>{b}</li>)}</ul>
-                          </div>
-                          <div className={styles.tradeoffCol}>
-                            <div className={styles.tradeoffHeading}>Possible costs</div>
-                            <ul>{t.tradeoffs.costs.map((c, i) => <li key={i}>{c}</li>)}</ul>
-                          </div>
-                          <p className={styles.tradeoffNote}>
-                            Both lists come from what the bill requires. Which matters more is your call.
-                          </p>
+                    {t.tradeoffs && (
+                      <div className={styles.tradeoffs}>
+                        <div className={styles.tradeoffCol}>
+                          <h3 className={styles.tradeoffHeading}>Possible benefits</h3>
+                          <ul>{t.tradeoffs.benefits.map((b, i) => <li key={i}>{b}</li>)}</ul>
                         </div>
-                      )}
-
-                      {t.quote && (
-                        <figure className={styles.quote}>
-                          <figcaption className={styles.quoteLabel}>From the bill text</figcaption>
-                          <blockquote className={styles.quoteText}>&ldquo;{t.quote}&rdquo;</blockquote>
-                        </figure>
-                      )}
-
-                      {t.link && (
-                        <p className={styles.learnMore}>
-                          Learn more:{' '}
-                          <a href={t.link.url} target="_blank" rel="noopener noreferrer">{t.link.label}<Icon name="external" size={14} className={styles.inlineIcon} /></a>
+                        <div className={styles.tradeoffCol}>
+                          <h3 className={styles.tradeoffHeading}>Possible costs</h3>
+                          <ul>{t.tradeoffs.costs.map((c, i) => <li key={i}>{c}</li>)}</ul>
+                        </div>
+                        <p className={styles.tradeoffNote}>
+                          Both lists come from what the bill requires. Which matters more is your call.
                         </p>
-                      )}
+                      </div>
+                    )}
 
-                      {t.kind === 'not_in_bill' && onOpenFullText && (
-                        <button type="button" className={styles.linkBtn} onClick={onOpenFullText}>
-                          Search the full text yourself<Icon name="arrowRight" size={14} className={styles.inlineIcon} />
+                    {t.quote && (
+                      <figure className={styles.quote}>
+                        <figcaption className={styles.quoteLabel}>From the bill text</figcaption>
+                        <blockquote className={styles.quoteText}>&ldquo;{t.quote}&rdquo;</blockquote>
+                        {sourceUrl ? (
+                          <SourceLink href={sourceUrl}>Read on {sourceName}</SourceLink>
+                        ) : onOpenFullText ? (
+                          <button type="button" className={styles.linkBtn} onClick={onOpenFullText}>
+                            Read the full text<Icon name="arrowRight" size={16} />
+                          </button>
+                        ) : null}
+                      </figure>
+                    )}
+
+                    {t.link && (
+                      <p className={styles.learnMore}>
+                        <span>Learn more:</span>
+                        <SourceLink href={t.link.url}>{t.link.label}</SourceLink>
+                      </p>
+                    )}
+
+                    {t.kind === 'not_in_bill' && onOpenFullText && (
+                      <button type="button" className={styles.linkBtn} onClick={onOpenFullText}>
+                        Search the full text yourself<Icon name="arrowRight" size={16} />
+                      </button>
+                    )}
+
+                    <div className={styles.meta}>
+                      {t.personalized && <span className={styles.metaNote}>Based on your profile</span>}
+                      {!t.flag && (
+                        <button type="button" className={styles.flagBtn} onClick={() => updateTurn(t.id, { flag: 'choosing' })}>
+                          Flag this answer
                         </button>
                       )}
+                      {t.flag === 'sending' && <span className={styles.metaNote} role="status">Sending…</span>}
+                      {t.flag === 'sent' && <span className={styles.metaNote} role="status">Thanks. We review every flagged answer.</span>}
+                      {t.flag === 'error' && (
+                        <button type="button" className={styles.flagBtn} onClick={() => updateTurn(t.id, { flag: 'choosing' })}>
+                          Couldn&apos;t send. Try again
+                        </button>
+                      )}
+                    </div>
 
-                      <div className={styles.meta}>
-                        {t.personalized && <span className={styles.metaNote}>Based on your profile</span>}
-                        {!t.flag && (
-                          <button type="button" className={styles.flagBtn} onClick={() => updateTurn(t.id, { flag: 'choosing' })}>
-                            Flag this answer
+                    {t.flag === 'choosing' && (
+                      <div className={styles.flagChoices} role="group" aria-label="What's wrong with this answer?">
+                        <span className={styles.flagPrompt}>What&apos;s wrong with it?</span>
+                        {FLAG_REASONS.map(reason => (
+                          <button key={reason.code} type="button" className={styles.flagChoice} onClick={() => sendFlag(t, reason)}>
+                            {reason.label}
                           </button>
-                        )}
-                        {t.flag === 'sending' && <span className={styles.metaNote}>Sending…</span>}
-                        {t.flag === 'sent' && <span className={styles.metaNote}>Thanks. We review every flagged answer.</span>}
-                        {t.flag === 'error' && (
-                          <button type="button" className={styles.flagBtn} onClick={() => updateTurn(t.id, { flag: 'choosing' })}>
-                            Couldn&apos;t send. Try again
-                          </button>
-                        )}
+                        ))}
+                        <button type="button" className={styles.linkBtn} onClick={() => updateTurn(t.id, { flag: undefined })}>
+                          Cancel
+                        </button>
                       </div>
+                    )}
 
-                      {t.flag === 'choosing' && (
-                        <div className={styles.flagChoices} role="group" aria-label="What's wrong with this answer?">
-                          <span className={styles.flagPrompt}>What&apos;s wrong with it?</span>
-                          {FLAG_REASONS.map(reason => (
-                            <button key={reason.code} type="button" className={styles.flagChoice} onClick={() => sendFlag(t, reason)}>
-                              {reason.label}
-                            </button>
-                          ))}
-                          <button type="button" className={styles.linkBtn} onClick={() => updateTurn(t.id, { flag: undefined })}>
-                            Cancel
+                    {t === last && t.followUps?.length > 0 && (
+                      <div
+                        className={`${styles.chips} ${styles.followUps}`}
+                        role="group"
+                        aria-label={t.kind === 'clarify' ? 'Pick the part you mean' : 'Suggested follow-up questions'}
+                      >
+                        {t.followUps.map(f => (
+                          <button key={f} type="button" className={styles.chip} onClick={e => askChip(e, f, 'follow_up')} disabled={busy || limited}>
+                            {f}
                           </button>
-                        </div>
-                      )}
-
-                      {t === last && t.followUps?.length > 0 && (
-                        <div
-                          className={`${styles.chips} ${styles.followUps}`}
-                          role="group"
-                          aria-label={t.kind === 'clarify' ? 'Pick the part you mean' : 'Suggested follow-up questions'}
-                        >
-                          {t.followUps.map(f => (
-                            <button key={f} type="button" className={styles.chip} onClick={() => ask(f, 'follow_up')} disabled={busy}>
-                              {f}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             </li>
           ))}
@@ -468,22 +589,25 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
           aria-invalid={overLimit || tooShort || undefined}
           aria-describedby={hintId}
         />
-        {/* Secondary: the bill page's primary is the profile or assignment action. */}
-        <Button type="submit" variant="secondary" className={styles.send} loading={busy}>
+        {/* Secondary: the bill page's primary is the profile or assignment
+            action. No spinner while an answer loads: the thread shows it. */}
+        <Button type="submit" variant="secondary" className={styles.send} aria-disabled={busy || undefined}>
           Ask
         </Button>
       </form>
       <div id={hintId} className={styles.hint}>
-        {tooShort && !overLimit ? (
+        {heldByLimit && limited ? (
+          <span role="status">{limitMessage}</span>
+        ) : tooShort && !overLimit ? (
           <span className={styles.overLimit} role="alert">
             Type a question of at least 3 characters, or tap one of the suggestions above.
           </span>
         ) : overLimit ? (
           <span className={styles.overLimit} role="alert">
-            Your question is {-remaining} {-remaining === 1 ? 'character' : 'characters'} over the {MAX_CHARS}-character limit. Shorten it to ask.
+            Your question is <span className={styles.figure}>{-remaining}</span> {-remaining === 1 ? 'character' : 'characters'} over the <span className={styles.figure}>{MAX_CHARS}</span>-character limit. Shorten it to ask.
           </span>
         ) : (
-          <span>AI can make mistakes. Check the full text for anything important, and leave out personal details like your name or school.</span>
+          <span>{ASK_CAUTION}</span>
         )}
         {remaining <= COUNT_FROM && (
           <span className={`${styles.counter} ${overLimit ? styles.counterOver : ''}`}>
@@ -492,15 +616,13 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
         )}
       </div>
 
-      <details className={styles.rules}>
-        <summary className={styles.rulesSummary}>How CapitolKey keeps answers neutral</summary>
+      <details className={styles.rules} onToggle={e => setRulesOpen(e.currentTarget.open)}>
+        <summary className={styles.rulesSummary}>
+          <span>{ASK_RULES_HEADING}</span>
+          <Icon name={rulesOpen ? 'chevronUp' : 'chevronDown'} size={20} />
+        </summary>
         <ul className={styles.rulesList}>
-          <li>Answers about this bill come only from its text and official summary. General civics questions get a short textbook answer and a link to an official source.</li>
-          <li>No opinions on whether the bill is good or bad, and no advice on what to support.</li>
-          <li>Pros and cons come in equal numbers, all from what the bill requires.</li>
-          <li>No predictions about whether it will pass.</li>
-          <li>Nothing about which party or politician is right. Questions about elections and candidates get the same fixed reply every time.</li>
-          <li>Every answer is checked for one-sided wording before you see it, and quotes are only shown if they match the bill word for word.</li>
+          {ASK_RULES.map(rule => <li key={rule}>{rule}</li>)}
         </ul>
       </details>
     </section>

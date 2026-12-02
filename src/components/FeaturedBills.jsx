@@ -173,9 +173,6 @@ export default function FeaturedBills({ featured, showProfileHint }) {
     }
   }, [status])
 
-  // Nothing beyond the hero's bill: no section.
-  if (status === 'ok' && rest.length === 0) return null
-
   const updated = status === 'ok' ? relativeTime(rankedAt) : null
 
   return (
@@ -203,6 +200,17 @@ export default function FeaturedBills({ featured, showProfileHint }) {
             {/* Holds the profile hint's line so it doesn't push Search down. */}
             {showProfileHint && <div className={styles.profileHintSpace} />}
           </div>
+        </div>
+      ) : rest.length === 0 ? (
+        // Nothing beyond the hero's bill: the heading stays, and the
+        // skeleton grid's space is held (unseen) under one line, so the page
+        // below doesn't jump up when the response is empty.
+        <div className={styles.emptyGrid}>
+          <div className={`${styles.billGrid} ${styles.emptyFrame}`} aria-hidden="true">
+            {[0, 1].map(i => <BrowseBillCardSkeleton key={i} footer={FOOTER_SPACE} />)}
+            {showProfileHint && <div className={styles.profileHintSpace} />}
+          </div>
+          <p className={styles.emptyText}>No other bills to show right now.</p>
         </div>
       ) : (
         <>

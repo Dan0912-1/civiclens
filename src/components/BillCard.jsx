@@ -12,6 +12,7 @@ import { nameBillTitle } from '../lib/viewTransition'
 import { splitActionText } from '../lib/actionLinks'
 import { relevanceTone } from '../lib/relevance'
 import { describeLatestAction } from '../lib/actionDate'
+import BillDate from './BillDate'
 import { Button, Icon, Skeleton } from './ui'
 import styles from './BillCard.module.css'
 import { formatBillNumber } from '../lib/pageMeta'
@@ -214,7 +215,7 @@ export default memo(function BillCard({ bill, analysis, isBookmarked = false, on
             <span className={styles.actionLabel}>{action.label}:</span>{' '}
             {action.text}
             {action.date && (
-              <span className={styles.actionDate}> · {action.date}</span>
+              <span className={styles.actionDate}> · <BillDate value={action.date} /></span>
             )}
           </p>
         )
