@@ -1,6 +1,6 @@
 # Phase 4d screenshots
 
-Before → after for every Ask state, 390×844 then 1280×900 ([PR #174](https://github.com/Dan0912-1/civiclens/pull/174)). Local production build, GET /api/* from capitolkey.org; answers are real HR 11117 answers replayed. Pending is the 16-line (390) and 13-line (1280) reserve from a14b33e.
+Before → after for every Ask state, 390×844 then 1280×900 ([PR #174](https://github.com/Dan0912-1/civiclens/pull/174)). Local production build, GET /api/* from capitolkey.org; answers are real HR 11117 answers replayed. The newest answer keeps the 16-line (390) or 13-line (1280) reserve; element shots draw the pinned question bar in place.
 
 **/ask (before: /search?ask=1)**
 
@@ -125,3 +125,9 @@ Before → after for every Ask state, 390×844 then 1280×900 ([PR #174](https:/
 ![Home, loaded before 390](home-loaded-before-390.jpg) ![Home, loaded after 390](home-loaded-after-390.jpg)
 
 ![Home, loaded before 1280](home-loaded-before-1280.jpg) ![Home, loaded after 1280](home-loaded-after-1280.jpg)
+
+**Pinned question bar (round 2), viewport as a student sees it: pending, short answer landed, long answer landed**
+
+![pinned bar pending 390](pinned-pending-after-390.jpg) ![pinned bar short answer 390](pinned-short-after-390.jpg) ![pinned bar long answer 390](pinned-long-after-390.jpg)
+
+![pinned bar pending 1280](pinned-pending-after-1280.jpg) ![pinned bar short answer 1280](pinned-short-after-1280.jpg) ![pinned bar long answer 1280](pinned-long-after-1280.jpg)

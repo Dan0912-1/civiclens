@@ -18,6 +18,9 @@ const MAX_CHARS = 500
 // Show the character count once this close to the limit.
 const COUNT_FROM = 80
 const HISTORY_TURNS = 3
+// The sticky nav's height plus a little air: a turn taller than the screen
+// less this goes to the top when it's added, not above the question bar.
+const NAV_CLEARANCE = 96
 
 const STARTERS = [
   'How could this affect me?',
@@ -179,6 +182,7 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
   const sectionRef = useRef(null)
   const textareaRef = useRef(null)
   const lastTurnRef = useRef(null)
+  const composerRef = useRef(null)
   const turnCountRef = useRef(0)
   // `busy` is state, so two taps before the next render would both see it
   // false. The ref closes that gap.
@@ -198,13 +202,40 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
     return () => clearTimeout(id)
   }, [])
 
-  // Bring the newest question into view when it's added, without yanking the
-  // page around while the answer streams in below it.
+  // A new question lands just above the question box, which is pinned to
+  // the bottom of the screen once there's a thread (.composerSticky). The
+  // answer's space then sits fully in view, and anything that follows it in
+  // the page (the box's natural place, the rules, the rest of the bill page)
+  // is below the screen, so a long answer growing moves nothing the student
+  // can see.
   useEffect(() => {
     if (turns.length === turnCountRef.current) return
     turnCountRef.current = turns.length
-    lastTurnRef.current?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() })
+    const turn = lastTurnRef.current
+    if (!turn) return
+    // A short screen (iPhone SE with Safari's bars) can't fit the turn above
+    // the bar under the nav: then the question goes to the top instead
+    // (scroll-margin-top clears the nav).
+    const bar = composerRef.current?.offsetHeight || 0
+    const fits = turn.offsetHeight + bar <= window.innerHeight - NAV_CLEARANCE
+    turn.scrollIntoView({ block: fits ? 'end' : 'start', behavior: scrollBehavior() })
   }, [turns.length])
+
+  // While the bar is pinned, the page keeps its height clear at the bottom
+  // whenever it scrolls something into view (tabbing through a long answer,
+  // scrollIntoView above), so nothing focused ends up under it. Follows the
+  // bar's height as the question box grows or a note appears.
+  const pinned = turns.length > 0
+  useEffect(() => {
+    const bar = composerRef.current
+    const root = document.documentElement
+    if (!pinned || !bar) return
+    const apply = () => { root.style.scrollPaddingBottom = `${bar.offsetHeight}px` }
+    apply()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(apply) : null
+    observer?.observe(bar)
+    return () => { observer?.disconnect(); root.style.scrollPaddingBottom = '' }
+  }, [pinned])
 
   // The rate limit lifts on its own: Try again comes back then. Nothing is
   // re-sent automatically.
@@ -445,10 +476,13 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
             <li key={t.id} ref={t === last ? lastTurnRef : null} className={styles.turn}>
               <p className={styles.question} data-question={t.id} tabIndex={-1}><span className={styles.srOnly}>You asked: </span>{t.q}</p>
 
-              <div className={`${styles.answerBody} ${t.status === 'pending' ? styles.answerPending : ''}`}>
-                {/* Holds about the space a short answer takes, so a short
-                    reply or refusal lands without pulling the page up; a
-                    longer answer grows down from it. Still: no shimmer. */}
+              {/* The newest answer (and any answer loading, a retry
+                  included) holds about a short answer's space while it loads
+                  and after it lands, so a short reply never pulls the page
+                  up; a longer one grows down from it, under the pinned
+                  question box. Earlier answers let go of it when the next
+                  question is asked. Pending: still lines, no shimmer. */}
+              <div className={`${styles.answerBody} ${t === last || t.status === 'pending' ? styles.answerReserve : ''}`}>
                 {t.status === 'pending' && (
                   <div className={styles.pending} role="status">
                     <p className={styles.pendingText}>Reading the bill…</p>
@@ -587,61 +621,65 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
         </ol>
       )}
 
-      <form
-        className={styles.form}
-        onSubmit={e => { e.preventDefault(); askTyped() }}
-      >
-        <label htmlFor={inputId} className={styles.srOnly}>Ask a question about this bill</label>
-        <textarea
-          id={inputId}
-          ref={textareaRef}
-          className={`${styles.input} ${overLimit ? styles.inputOver : ''}`}
-          rows={1}
-          value={input}
-          onChange={e => {
-            setInput(e.target.value)
-            if (tooShort && e.target.value.trim().length >= 3) setTooShort(false)
-          }}
-          onKeyDown={e => {
-            // Enter asks, Shift+Enter is a new line. isComposing keeps an IME
-            // (Chinese, Japanese, Korean input) from sending mid-word.
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              askTyped()
-            }
-          }}
-          // Short enough to fit beside the Ask button at 390px.
-          placeholder={turns.length ? 'Ask a follow-up…' : 'Ask about this bill…'}
-          enterKeyHint="send"
-          autoComplete="off"
-          aria-invalid={overLimit || tooShort || undefined}
-          aria-describedby={hintId}
-        />
-        {/* Secondary: the bill page's primary is the profile or assignment
-            action. No spinner while an answer loads: the thread shows it. */}
-        <Button type="submit" variant="secondary" className={styles.send} aria-disabled={busy || undefined}>
-          Ask
-        </Button>
-      </form>
-      <div id={hintId} className={styles.hint}>
-        {heldByLimit && limited ? (
-          <span role="status">{limitMessage}</span>
-        ) : tooShort && !overLimit ? (
-          <span className={styles.overLimit} role="alert">
-            Type a question of at least 3 characters, or tap one of the suggestions above.
-          </span>
-        ) : overLimit ? (
-          <span className={styles.overLimit} role="alert">
-            Your question is <span className={styles.figure}>{-remaining}</span> {-remaining === 1 ? 'character' : 'characters'} over the <span className={styles.figure}>{MAX_CHARS}</span>-character limit. Shorten it to ask.
-          </span>
-        ) : (
-          <span>{ASK_CAUTION}</span>
-        )}
-        {remaining <= COUNT_FROM && (
-          <span className={`${styles.counter} ${overLimit ? styles.counterOver : ''}`}>
-            {input.length}/{MAX_CHARS}
-          </span>
-        )}
+      {/* Pinned to the bottom of the screen once a thread exists, so the
+          question box and its note stay put while an answer grows above. */}
+      <div ref={composerRef} className={pinned ? styles.composerSticky : undefined}>
+        <form
+          className={styles.form}
+          onSubmit={e => { e.preventDefault(); askTyped() }}
+        >
+          <label htmlFor={inputId} className={styles.srOnly}>Ask a question about this bill</label>
+          <textarea
+            id={inputId}
+            ref={textareaRef}
+            className={`${styles.input} ${overLimit ? styles.inputOver : ''}`}
+            rows={1}
+            value={input}
+            onChange={e => {
+              setInput(e.target.value)
+              if (tooShort && e.target.value.trim().length >= 3) setTooShort(false)
+            }}
+            onKeyDown={e => {
+              // Enter asks, Shift+Enter is a new line. isComposing keeps an IME
+              // (Chinese, Japanese, Korean input) from sending mid-word.
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                askTyped()
+              }
+            }}
+            // Short enough to fit beside the Ask button at 390px.
+            placeholder={turns.length ? 'Ask a follow-up…' : 'Ask about this bill…'}
+            enterKeyHint="send"
+            autoComplete="off"
+            aria-invalid={overLimit || tooShort || undefined}
+            aria-describedby={hintId}
+          />
+          {/* Secondary: the bill page's primary is the profile or assignment
+              action. No spinner while an answer loads: the thread shows it. */}
+          <Button type="submit" variant="secondary" className={styles.send} aria-disabled={busy || undefined}>
+            Ask
+          </Button>
+        </form>
+        <div id={hintId} className={styles.hint}>
+          {heldByLimit && limited ? (
+            <span role="status">{limitMessage}</span>
+          ) : tooShort && !overLimit ? (
+            <span className={styles.overLimit} role="alert">
+              Type a question of at least 3 characters, or tap one of the suggestions above.
+            </span>
+          ) : overLimit ? (
+            <span className={styles.overLimit} role="alert">
+              Your question is <span className={styles.figure}>{-remaining}</span> {-remaining === 1 ? 'character' : 'characters'} over the <span className={styles.figure}>{MAX_CHARS}</span>-character limit. Shorten it to ask.
+            </span>
+          ) : (
+            <span>{ASK_CAUTION}</span>
+          )}
+          {remaining <= COUNT_FROM && (
+            <span className={`${styles.counter} ${overLimit ? styles.counterOver : ''}`}>
+              {input.length}/{MAX_CHARS}
+            </span>
+          )}
+        </div>
       </div>
 
       <details className={styles.rules} onToggle={e => setRulesOpen(e.currentTarget.open)}>
