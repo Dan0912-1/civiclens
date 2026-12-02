@@ -1,4 +1,7 @@
 .page {
+  /* Below 768px the Back / Next row is a bar pinned to the bottom of the
+     screen; the page keeps that much room free so nothing ends under it. */
+  --bar-height: calc(var(--control-md) + 2 * var(--space-3) + 1px);
   min-height: calc(100vh - 64px);
   background: var(--parchment);
   padding: var(--space-7) var(--space-5);
@@ -13,67 +16,66 @@
   }
 }
 
+@media (max-width: 767px) {
+  .page {
+    padding-bottom: calc(var(--bar-height) + env(safe-area-inset-bottom, 0px) + var(--space-6));
+  }
+}
+
 .container {
   max-width: 640px;
   margin: 0 auto;
 }
 
-/* Progress */
-.progress {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: var(--space-7);
-  gap: var(--space-4);
+/* Header: the page's h1, then where you are in the three steps. */
+.header {
+  margin-bottom: var(--space-6);
 }
 
-.progressStep {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 1;
-  max-width: 160px;
-}
-
-.dot {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: var(--white);
-  border: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono);
-  font-weight: 600;
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  color: var(--text-muted);
-  transition: background var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out);
-}
-
-.dotActive {
-  background: var(--navy);
-  border-color: var(--navy);
-  color: var(--white);
-}
-
-.dotDone {
-  background: var(--amber);
-  border-color: var(--amber);
+.title {
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  line-height: var(--leading-2xl);
+  font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--navy);
 }
 
-.progressLabel {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
+.stepCount {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+/* Three labels on a rule: navy up to the current step, hairline after. */
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.stepItem {
+  padding-top: var(--space-2);
+  border-top: 2px solid var(--border);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--text-muted);
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  text-align: center;
+  transition: border-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out);
+}
+
+.stepDone {
+  border-top-color: var(--navy);
+  color: var(--text-secondary);
+}
+
+.stepCurrent {
+  border-top-color: var(--navy);
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 /* Card */
@@ -96,6 +98,8 @@
   margin-bottom: var(--space-6);
 }
 
+/* An h2 in sentence case (the global h2 is an all-caps label). It takes
+   focus on each step change; the ring is for controls only. */
 .stepHeading {
   font-family: var(--font-display);
   font-size: var(--text-xl);
@@ -103,23 +107,21 @@
   font-weight: 700;
   color: var(--navy);
   letter-spacing: -0.02em;
+  text-transform: none;
   margin-bottom: var(--space-1);
+}
+
+.stepHeading:focus {
+  outline: none;
 }
 
 .stepSub {
   font-family: var(--font-serif);
   color: var(--text-secondary);
   margin-bottom: var(--space-6);
+  padding: 0;
   font-size: var(--text-base);
   line-height: var(--leading-base);
-}
-
-.stateNote {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  margin-top: var(--space-1);
-  line-height: var(--leading-sm);
-  font-style: italic;
 }
 
 /* Fields */
@@ -127,66 +129,45 @@
   margin-bottom: var(--space-6);
 }
 
-.label {
+/* Held at the real control's height while a signed-in profile loads. */
+.fieldSkeleton {
   display: block;
-  font-family: var(--font-mono);
-  font-weight: 500;
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  color: var(--text-secondary);
-  margin-bottom: var(--space-2);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
 }
 
-.req {
-  color: var(--brass-11);
+/* A fieldset of choices: no box, a label-style legend. */
+.group {
+  min-width: 0;
+  margin: 0 0 var(--space-6);
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .optional {
   font-weight: 400;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
 }
 
+/* The same select as the filter bar's, full width. */
 .select {
+  composes: select from '../components/FilterBar.module.css';
   width: 100%;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  font-family: var(--font-body);
-  font-size: var(--text-base);
-  line-height: var(--leading-base);
-  background: var(--white);
-  color: var(--text-primary);
-  transition: border-color var(--dur-base) var(--ease-out);
-  appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%234a5568' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 1rem center;
-  padding-right: var(--space-7);
 }
 
-.select:focus {
-  outline: 2px solid transparent;
-  border-color: var(--navy);
-  box-shadow: 0 0 0 1px var(--navy);
+.select[aria-invalid='true'] {
+  border-color: var(--error-9);
 }
 
 .ageInput {
-  width: 100%;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  font-family: var(--font-body);
-  font-size: var(--text-base);
-  line-height: var(--leading-base);
-  background: var(--white);
-  color: var(--text-primary);
-  transition: border-color var(--dur-base) var(--ease-out);
   -moz-appearance: textfield;
 }
 
@@ -196,22 +177,28 @@
   margin: 0;
 }
 
-.ageInput:focus {
-  outline: 2px solid transparent;
-  border-color: var(--navy);
-  box-shadow: 0 0 0 1px var(--navy);
-}
-
+/* COPPA notice. */
 .ageWarning {
-  margin-top: var(--space-4);
+  display: flex;
+  gap: var(--space-3);
+  margin-bottom: var(--space-6);
   padding: var(--space-5);
   background: var(--warning-2);
   border: 1px solid var(--warning-6);
-  border-left: 3px solid var(--warning-9);
   border-radius: var(--radius-card);
 }
 
-.ageWarning p {
+.ageWarning:focus {
+  outline: none;
+}
+
+.ageWarningIcon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--warning-11);
+}
+
+.ageWarningText p {
   font-family: var(--font-serif);
   font-size: var(--text-base);
   color: var(--text-secondary);
@@ -219,187 +206,65 @@
   margin-bottom: var(--space-2);
 }
 
-.ageWarning p:last-child { margin-bottom: 0; }
+.ageWarningText p:last-child { margin-bottom: 0; }
 
-.ageWarning a {
-  color: var(--brass-11);
-  text-decoration: underline;
-}
-
-/* Toggle */
-/* The employment row carries five options (it used to be three), and five
-   doesn't divide evenly into any row that fits "SELF-EMPLOYED" at this type
-   size — auto-fit leaves the last option stranded alone in a box the width of
-   its neighbours. So the tracks are set explicitly on a 6-column grid: three
-   across, then two half-and-half, which reads as a deliberate block instead of
-   an orphan. Update the spans below if the option count changes. */
-.toggleRow {
+/* Employment: one choice of five. The segmented control wraps onto a
+   6-column grid (three across, then two halves; two, two, one on a phone)
+   and every segment is a full 44px tall. */
+.employment.employment {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
-  gap: var(--space-2);
+  width: 100%;
 }
 
-.toggleBtn {
+.employment.employment > * {
   grid-column: span 2;
-  padding: var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  font-family: var(--font-body);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
-  background: var(--white);
-  cursor: pointer;
-  transition: background var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out);
+  min-height: var(--control-md);
+  padding: 0 var(--space-3);
 }
 
-.toggleBtn:nth-child(4),
-.toggleBtn:nth-child(5) {
+.employment > :nth-child(4),
+.employment > :nth-child(5) {
   grid-column: span 3;
 }
 
-/* Two across on a phone, where three would clip the longer labels. The fifth
-   option takes the whole row rather than sitting alone in a half-width box. */
 @media (max-width: 600px) {
-  .toggleBtn {
+  .employment.employment > * {
     grid-column: span 3;
   }
-  .toggleBtn:nth-child(4) {
-    grid-column: span 3;
-  }
-  .toggleBtn:nth-child(5) {
+  .employment > :nth-child(5) {
     grid-column: 1 / -1;
   }
 }
 
-.toggleActive {
-  background: var(--navy);
-  border-color: var(--navy);
-  color: var(--white);
-}
-
-/* Family */
-.familyGrid {
+/* Choice chips: the ui Chip, at 44px and in the body face so the longer
+   household and career labels can wrap. */
+.chipList {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: var(--space-2);
 }
 
-.familyBtn {
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+.chipList .choice {
+  min-height: var(--control-md);
+  padding: var(--space-2) var(--space-4);
   font-family: var(--font-body);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
+  /* 400, not the chip's 500: step 1 has already loaded this weight, so
+     the chips don't rewrap when a new font file lands on step 2. */
   font-weight: 400;
-  color: var(--text-secondary);
-  background: var(--white);
+  white-space: normal;
   text-align: left;
-  cursor: pointer;
-  transition: background var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out);
 }
 
-@media (hover: hover) {
-  .familyBtn:hover {
-    border-color: var(--navy);
-    color: var(--navy);
-  }
-}
-
-.familyBtnActive {
-  background: var(--navy);
-  border-color: var(--navy);
-  color: var(--white);
-}
-
-/* Interests */
-/* One per row on phones, 3 across from 600px up. Nine interests never
-   divide into 2 columns, so the old phone grid always stranded a single
-   tile alone in the last row. */
-.interestGrid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--space-1);
-}
-
-@media (min-width: 600px) {
-  .interestGrid {
-    grid-template-columns: repeat(3, 1fr);
-    gap: var(--space-2);
-  }
-}
-
-.interestBtn {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-start;
+.chipList .interest {
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--border);
-  border-top: 2px solid var(--border);
-  border-radius: var(--radius-control);
-  font-family: var(--font-body);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
-  background: var(--white);
-  cursor: pointer;
-  transition: background var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out);
-  min-height: 52px;
-  text-align: left;
-  word-break: break-word;
 }
 
-@media (min-width: 600px) {
-  .interestBtn {
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: flex-end;
-    gap: var(--space-1);
-    padding: var(--space-4);
-    min-height: 68px;
-  }
-}
-
-@media (hover: hover) {
-  .interestBtn:hover {
-    border-color: var(--navy);
-    border-top-color: var(--amber);
-    color: var(--navy);
-  }
-}
-
-.interestActive {
-  background: var(--navy);
-  border-color: var(--navy);
-  border-top-color: var(--amber);
-  color: var(--white);
-}
-@media (hover: hover) {
-  .interestActive:hover {
-    background: var(--navy);
-    border-color: var(--navy);
-    border-top-color: var(--amber);
-    color: var(--white);
-  }
-}
-
-.interestIcon {
-  flex-shrink: 0;
-}
-
-@media (min-width: 600px) {
-  .interestIcon {
-    margin-bottom: var(--space-1);
-  }
+.groupError {
+  composes: error from '../components/ui/Field.module.css';
+  margin-top: var(--space-2);
 }
 
 /* Sub-interests */
@@ -408,78 +273,43 @@
   padding-top: var(--space-4);
   border-top: 1px solid var(--border);
 }
+
 .subInterestsLabel {
   font-family: var(--font-body);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
-  color: var(--text-secondary);
-  margin-bottom: var(--space-2);
-}
-.subInterestGroup {
-  margin-bottom: var(--space-4);
-}
-.subInterestCategory {
-  font-family: var(--font-body);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
   font-weight: 600;
   color: var(--text-primary);
+  margin-bottom: var(--space-3);
+}
+
+.subInterestGroup {
+  min-width: 0;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  border: 0;
+}
+
+.subInterestCategory {
   display: flex;
   align-items: center;
   gap: var(--space-1);
+  padding: 0;
   margin-bottom: var(--space-2);
-}
-.subInterestChips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.subInterestChip {
   font-family: var(--font-body);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--white);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--text-secondary);
-  cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
-}
-@media (hover: hover) {
-  .subInterestChip:hover {
-    border-color: var(--navy);
-    color: var(--navy);
-  }
-}
-.subInterestChipActive {
-  background: var(--navy);
-  border-color: var(--navy);
-  color: var(--white);
 }
 
-/* Textarea */
+/* Textarea: the shared input style. */
 .textarea {
-  width: 100%;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  font-family: var(--font-serif);
-  font-size: var(--text-base);
-  line-height: var(--leading-base);
-  color: var(--text-primary);
-  background: var(--white);
+  composes: input from '../components/ui/Field.module.css';
+  display: block;
   resize: vertical;
-  transition: border-color var(--dur-base) var(--ease-out);
 }
 
-.textarea:focus {
-  outline: 2px solid transparent;
-  border-color: var(--navy);
-  box-shadow: 0 0 0 1px var(--navy);
-}
-
-/* Nav row */
+/* Nav row: inline at the bottom of the card from 768px up. */
 .navRow {
   display: flex;
   justify-content: flex-end;
@@ -489,52 +319,56 @@
   border-top: 1px solid var(--border);
 }
 
-/* Sign in prompt */
-.signInPrompt {
-  text-align: center;
-  margin-bottom: var(--space-5);
-  padding: var(--space-5);
-  background: var(--white);
-  border: 1px solid var(--border);
-  border-left: 2px solid var(--amber);
-  border-radius: var(--radius-card);
-}
+/* Below 768px: a bar pinned to the bottom of the screen, so Next sits in
+   the same place on every step. Solid surface, hairline on top, clear of
+   the home indicator. */
+@media (max-width: 767px) {
+  .navRow {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 10;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+    background: var(--white);
+    border-top: 1px solid var(--border);
+  }
 
-.signInPrompt p {
-  font-family: var(--font-serif);
-  font-size: var(--text-base);
-  line-height: var(--leading-base);
-  color: var(--text-secondary);
-  margin-bottom: var(--space-4);
-}
+  .next {
+    flex: 1 1 auto;
+  }
 
-.signInBtn {
-  composes: hitTarget from '../styles/hitTarget.module.css';
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  background: var(--navy);
-  border: 1px solid var(--navy);
-  border-radius: var(--radius-control);
-  padding: var(--space-2) var(--space-4);
-  font-family: var(--font-body);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--white);
-  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
-  cursor: pointer;
-}
+  /* A field Tab or a tap scrolls into view stops above the bar. */
+  .card :is(input, select, textarea) {
+    scroll-margin-bottom: calc(var(--bar-height) + env(safe-area-inset-bottom, 0px) + var(--space-4));
+  }
 
-@media (hover: hover) {
-  .signInBtn:hover {
-    background: var(--navy-10);
+  /* While the on-screen keyboard is up (Profile.jsx watches the visual
+     viewport) the bar steps aside, so it can't sit over the field. It's
+     out of the flow, so nothing moves. */
+  .navRow.keyboardOpen {
+    display: none;
   }
 }
 
+/* Sign in prompt (signed out, step 1), under the card. */
+.signInPrompt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}
+
+.signInPrompt p {
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  color: var(--text-secondary);
+}
+
 .signInLink {
+  composes: hitTarget from '../styles/hitTarget.module.css';
   background: none;
   border: none;
   padding: 0;
@@ -548,13 +382,4 @@
   .signInLink:hover {
     color: var(--brass-11);
   }
-}
-
-.error {
-  color: var(--error-9);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  letter-spacing: 0.04em;
-  margin-bottom: var(--space-4);
 }

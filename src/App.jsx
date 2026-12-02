@@ -97,17 +97,22 @@ export default function App() {
   // route crossfade (src/lib/viewTransition.js).
   const routeLocation = useViewTransitionLocation()
   const navigate = useNavigate()
-  // The intro carousel is for the native app's first launch only. On the web
+  // The welcome screen is for the native app's first launch only. On the web
   // it covered the homepage on a first visit (full screen on phones) with
   // different messaging from the hero right behind it (QA); the hero
   // introduces the site on its own.
   const [showOnboarding, setShowOnboarding] = useState(false)
+  // Mounted once it has been shown, and kept mounted after it closes, so the
+  // dialog can play its exit and hand focus back before it goes.
+  const [onboardingMounted, setOnboardingMounted] = useState(false)
   useEffect(() => {
     let seen = true
     try { seen = !!localStorage.getItem('ck_onboarded_v2') } catch { /* storage blocked */ }
     if (seen) return
     let cancelled = false
-    isNativePlatform().then(native => { if (native && !cancelled) setShowOnboarding(true) }).catch(() => {})
+    isNativePlatform().then(native => {
+      if (native && !cancelled) { setShowOnboarding(true); setOnboardingMounted(true) }
+    }).catch(() => {})
     return () => { cancelled = true }
   }, [])
 
@@ -314,8 +319,8 @@ export default function App() {
 
   return (
     <>
-      {showOnboarding && pathname === '/' && (
-        <Onboarding onComplete={completeOnboarding} />
+      {onboardingMounted && (
+        <Onboarding open={showOnboarding && pathname === '/'} onClose={completeOnboarding} />
       )}
       <OfflineScreen />
       <Nav />

@@ -2,6 +2,7 @@ import { supabase } from './supabase'
 import { getApiBase } from './api'
 import { enqueue } from './offlineQueue'
 import { normalizeStage, stagesEqual } from './billStage'
+import { haptic } from './haptics'
 
 // Hard cap how long we'll wait for Supabase reads. supabase-js internally
 // calls auth.getSession() to attach the JWT, and that call goes through a
@@ -85,6 +86,32 @@ export async function saveProfile(userId, profile) {
     console.warn('[profile] save threw:', err?.message)
     return false
   }
+}
+
+/**
+ * Save the finished questionnaire: this tab's copy (sessionStorage, which
+ * Results reads) at once, then the account copy for a signed-in student,
+ * with one retry. Don't await it before navigating: the Supabase write can
+ * wedge behind a navigator.locks auth lock (see commit 59c74b1).
+ *
+ * The success haptic plays when the save has landed: at once without an
+ * account, once Supabase confirms with one. Resolves { cloud }: true when the
+ * account copy landed, false when it didn't (the profile lives in this tab
+ * only), null without an account.
+ */
+export function commitProfile(profile, userId) {
+  sessionStorage.setItem('civicProfile', JSON.stringify(profile))
+  if (!userId) {
+    haptic.success()
+    return Promise.resolve({ cloud: null })
+  }
+  return saveProfile(userId, profile)
+    .then(ok => ok || saveProfile(userId, profile))
+    .then(ok => {
+      if (ok) haptic.success()
+      else console.warn('[profile] could not persist to Supabase; kept in session only')
+      return { cloud: ok }
+    })
 }
 
 /**
