@@ -7,6 +7,7 @@
   justify-content: center;
   z-index: 1000;
   padding: var(--space-5);
+  animation: overlayIn var(--dur-fast) var(--ease-out) both;
 }
 
 .modal {
@@ -18,6 +19,7 @@
   width: 100%;
   max-height: 80vh;
   overflow-y: auto;
+  animation: modalIn var(--dur-dialog-in) var(--ease-out) both;
 }
 
 @media (max-width: 480px) {
@@ -73,7 +75,9 @@
   border-radius: var(--radius-control);
 }
 
-.searchBtn:hover:not(:disabled) { background: var(--navy-light); }
+@media (hover: hover) {
+  .searchBtn:hover:not(:disabled) { background: var(--navy-light); }
+}
 .searchBtn:disabled { opacity: 0.5; }
 
 /* ─── Filter section ──────────────────────────────────────────────────────── */
@@ -110,21 +114,25 @@
   color: var(--text-muted);
   border: none;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
 .tab:not(:last-child) {
   border-right: 1px solid var(--border);
 }
 
-.tab:hover { background: var(--parchment); }
+@media (hover: hover) {
+  .tab:hover { background: var(--parchment); }
+}
 
 .tabActive {
   background: var(--navy);
   color: var(--white);
 }
 
-.tabActive:hover { background: var(--navy-light); }
+@media (hover: hover) {
+  .tabActive:hover { background: var(--navy-light); }
+}
 
 .stateSelect {
   padding: var(--space-2) var(--space-2);
@@ -159,10 +167,12 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.chamberPill:hover { border-color: var(--amber); color: var(--navy); }
+@media (hover: hover) {
+  .chamberPill:hover { border-color: var(--amber); color: var(--navy); }
+}
 
 .chamberActive {
   background: var(--amber);
@@ -203,13 +213,15 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.chip:hover {
-  background: var(--amber);
-  border-color: var(--amber);
-  color: var(--navy);
+@media (hover: hover) {
+  .chip:hover {
+    background: var(--amber);
+    border-color: var(--amber);
+    color: var(--navy);
+  }
 }
 
 /* ─── Results list ────────────────────────────────────────────────────────── */
@@ -234,10 +246,12 @@
   background: var(--white);
   text-align: left;
   cursor: pointer;
-  transition: background 0.1s;
+  transition: background var(--dur-instant) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.resultItem:hover { background: var(--parchment); }
+@media (hover: hover) {
+  .resultItem:hover { background: var(--parchment); }
+}
 
 .resultHeader {
   display: flex;
@@ -345,12 +359,14 @@
   border-radius: var(--radius-control);
   padding: var(--space-1) var(--space-2);
   cursor: pointer;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
+  transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.changeBtn:hover {
-  border-color: var(--amber);
-  color: var(--brass-11);
+@media (hover: hover) {
+  .changeBtn:hover {
+    border-color: var(--amber);
+    color: var(--brass-11);
+  }
 }
 
 .changeBtn:focus-visible {
@@ -428,11 +444,34 @@
   border-radius: var(--radius-control);
 }
 
-.btnAssign:hover:not(:disabled) { background: var(--navy-light); }
+@media (hover: hover) {
+  .btnAssign:hover:not(:disabled) { background: var(--navy-light); }
+}
 .btnAssign:disabled { opacity: 0.5; }
 
 .error {
   color: var(--status-failed);
   font-size: var(--text-sm);
   margin-top: var(--space-2);
+}
+
+/* Dialog motion: the backdrop fades, the panel fades up from 0.97. Both
+   enter on ease-out within --dur-dialog-in; closing is instant (faster
+   than the enter). */
+@keyframes overlayIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes modalIn {
+  from { opacity: 0; transform: scale(0.97); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* Reduced motion: enters fade without moving (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  @keyframes modalIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
 }

@@ -28,11 +28,13 @@
 .breadcrumb a {
   color: var(--text-muted);
   text-decoration: none;
-  transition: color 0.2s;
+  transition: color var(--dur-base) var(--ease-out);
 }
 
-.breadcrumb a:hover {
-  color: var(--amber-dark);
+@media (hover: hover) {
+  .breadcrumb a:hover {
+    color: var(--amber-dark);
+  }
 }
 
 .breadcrumbSep {
@@ -49,7 +51,6 @@
   padding-bottom: var(--space-6);
   border-bottom: 1px solid var(--border);
   margin-bottom: var(--space-6);
-  animation: fadeUp 0.5s ease forwards;
 }
 
 .hero h1 {
@@ -94,14 +95,14 @@
   padding: var(--space-5);
   text-decoration: none;
   color: inherit;
-  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
-  animation: fadeUp 0.4s ease forwards;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.billCard:hover {
-  border-left-color: var(--navy);
-  box-shadow: var(--shadow-sm);
-  transform: translateY(-1px);
+@media (hover: hover) {
+  .billCard:hover {
+    border-left-color: var(--navy);
+    box-shadow: var(--shadow-sm);
+  }
 }
 
 .billMeta {
@@ -225,13 +226,14 @@
   padding: var(--space-5);
   text-decoration: none;
   color: inherit;
-  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.topicCard:hover {
-  border-top-color: var(--amber);
-  box-shadow: var(--shadow-sm);
-  transform: translateY(-1px);
+@media (hover: hover) {
+  .topicCard:hover {
+    border-top-color: var(--amber);
+    box-shadow: var(--shadow-sm);
+  }
 }
 
 .topicCard h2 {
@@ -249,4 +251,13 @@
   line-height: 1.55;
   color: var(--text-muted);
   margin: 0;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Reduced motion: loops hold still (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
 }

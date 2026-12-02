@@ -13,7 +13,6 @@
   padding: var(--space-7) 0;
   border-bottom: 1px solid var(--border);
   margin-bottom: var(--space-7);
-  animation: fadeUp 0.5s ease forwards;
 }
 
 .hero h1 {
@@ -35,7 +34,6 @@
 
 .section {
   margin-bottom: var(--space-7);
-  animation: fadeUp 0.5s ease forwards;
 }
 
 .faqList {
@@ -204,11 +202,13 @@
   line-height: var(--leading-xs);
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  transition: background 0.15s ease;
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.ctaBtn:hover {
-  background: var(--amber-dark);
+@media (hover: hover) {
+  .ctaBtn:hover {
+    background: var(--amber-dark);
+  }
 }
 
 /* Legal links */
@@ -232,12 +232,14 @@
   line-height: var(--leading-sm);
   padding: 0;
   text-decoration: none;
-  transition: color 0.2s;
+  transition: color var(--dur-base) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.legal button:hover,
-.legal a:hover {
-  color: var(--amber-dark);
+@media (hover: hover) {
+  .legal button:hover,
+  .legal a:hover {
+    color: var(--amber-dark);
+  }
 }
 
 .legalDot {

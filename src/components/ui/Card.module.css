@@ -33,7 +33,20 @@
 .interactive {
   transition:
     border-color var(--dur-fast) var(--ease-out),
-    background-color var(--dur-fast) var(--ease-out);
+    background-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+/* An interactive card is a container of links, not one big link: pressing
+   one of its links presses the card. Buttons inside press on their own. */
+@media (prefers-reduced-motion: no-preference) {
+  .interactive:has(a[href]:active) {
+    transform: scale(var(--press-scale));
+  }
+  /* Only the card presses, never the card and the link (0.97 × 0.97). */
+  .interactive a[href]:active {
+    transform: none;
+  }
 }
 
 @media (hover: hover) {

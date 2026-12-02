@@ -1,4 +1,5 @@
 import { Component } from 'react'
+import Icon from './ui/Icon.jsx'
 
 export default class ErrorBoundary extends Component {
   state = { hasError: false }
@@ -40,7 +41,7 @@ export default class ErrorBoundary extends Component {
           padding: 'var(--space-6)',
         }}>
           <div role="alert" aria-live="assertive" style={{ textAlign: 'center', maxWidth: 360 }}>
-            <div aria-hidden="true" style={{ fontSize: 'var(--text-3xl)', marginBottom: 'var(--space-4)', opacity: 0.5 }}>&#9888;</div>
+            <Icon name="alert" size={40} style={{ display: 'block', margin: '0 auto var(--space-4)', opacity: 0.5 }} />
             <h2 style={{
               fontFamily: 'var(--font-display)',
               fontSize: 'var(--text-xl)',

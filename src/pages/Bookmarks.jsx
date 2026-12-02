@@ -226,8 +226,8 @@ export default function Bookmarks() {
           </div>
         ) : (
           <div className={styles.grid}>
-            {bookmarks.map((bm, i) => (
-              <div key={bm.bill_id} style={{ animationDelay: `${i * 0.08}s` }}>
+            {bookmarks.map(bm => (
+              <div key={bm.bill_id}>
                 {bm.is_stale && (
                   <div
                     role="status"

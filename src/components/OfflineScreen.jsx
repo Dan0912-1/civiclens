@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { flush } from '../lib/offlineQueue'
 import { getApiBase } from '../lib/api'
 import styles from './OfflineScreen.module.css'
+import Icon from './ui/Icon.jsx'
 
 // navigator.onLine lies on captive portals, corp Wi-Fi that strips your
 // traffic, and some mobile networks — it returns true whenever the link
@@ -120,14 +121,15 @@ export default function OfflineScreen() {
   return (
     <div className={styles.banner}>
       <span className={styles.text}>
-        &#9888; You're offline. Showing cached content.
+        <Icon name="alert" size={18} className={styles.icon} />
+        You're offline. Showing cached content.
       </span>
       <button
         className={styles.dismiss}
         onClick={() => setDismissed(true)}
         aria-label="Dismiss offline notice"
       >
-        &#10005;
+        <Icon name="close" size={18} />
       </button>
     </div>
   )

@@ -268,20 +268,31 @@
   --shadow-lg: 0 4px 16px rgba(10, 25, 41, 0.10), 0 0 0 1px var(--navy-a3);
   --shadow-amber: 0 0 0 1px var(--brass-a6);
 
-  /* Easing — premium "iOS-style" curves */
-  --ease-out:        cubic-bezier(0.22, 1, 0.36, 1);   /* gentle decel */
-  --ease-emphasized: cubic-bezier(0.32, 0.72, 0, 1);   /* spring-y, content-aware */
-  --ease-standard:   cubic-bezier(0.4, 0.0, 0.2, 1);   /* material standard */
-  --dur-fast:   180ms;
-  --dur-base:   320ms;
-  --dur-slow:   520ms;
-  --dur-xslow:  720ms;
-  /* Press feedback (Button, Chip, SegmentedControl) and Toast. The toast
-     leaves faster than it arrives. */
-  --dur-press:     150ms;
+  /* Motion (phase 3). Fast, consistent, purposeful.
+     Durations: UI motion stays at or under --dur-slow (300ms). Only ambient
+     or full-screen motion (skeleton shimmer, spinners) runs longer.
+     Curves: enters and most state changes use --ease-out. Sheets slide on
+     --ease-sheet. Nothing uses ease-in: it feels sluggish at the start. */
+  --ease-out:      cubic-bezier(0.22, 1, 0.36, 1);   /* decelerate: enters, state changes */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);       /* on-screen moves and exits */
+  --ease-sheet:    cubic-bezier(0.32, 0.72, 0, 1);   /* bottom sheets, drawers */
+  --ease-emphasized: var(--ease-sheet);              /* legacy alias */
+  --dur-instant: 100ms;   /* color/opacity flips, tooltips */
+  --dur-fast:    150ms;   /* hover, press, small toggles */
+  --dur-base:    200ms;   /* most transitions, route crossfade */
+  --dur-slow:    300ms;   /* larger surfaces: sheets, dialogs, one page entrance */
+  /* --dur-xslow (720ms) is retired: no UI motion runs that long. */
+  /* Press feedback on every tappable surface, and Toast. Exits are faster
+     than enters. */
+  --dur-press:     var(--dur-fast);
   --press-scale:   0.97;   /* never below 0.96 */
   --dur-toast-in:  240ms;
   --dur-toast-out: 160ms;
+  /* Dialog and sheet: enter, then a faster exit. */
+  --dur-dialog-in:  var(--dur-base);
+  --dur-dialog-out: var(--dur-fast);
+  --dur-sheet-in:   280ms;
+  --dur-sheet-out:  var(--dur-base);
 }
 
 html {
@@ -389,39 +400,53 @@ html {
   touch-action: manipulation;
 }
 
-/* Animations */
-@keyframes fadeUp {
-  from { opacity: 0; transform: translateY(20px); }
-  to   { opacity: 1; transform: translateY(0); }
+/* ─── Motion (phase 3) ──────────────────────────────────────────────────
+   Tokens are in :root above. Rules of thumb:
+   - Enters fade in (opacity 0, scale 0.95 or more, or a few px of travel)
+     on --ease-out and finish within --dur-slow. Exits are faster.
+   - Never animate width, height, top or left; never ease-in.
+   - Hover styles live inside @media (hover: hover) (lint-enforced).
+   - Feed cards and page sections don't fade up: the route crossfade
+     (view transitions, src/lib/viewTransition.js) is the one entrance. */
+
+/* Press: every tappable surface scales to --press-scale over --dur-press.
+   :where() keeps this at zero specificity, so a component that sets its own
+   transform (centering, a rotated chevron) keeps it and simply isn't
+   pressed. Components list `transform var(--dur-press) var(--ease-out)` in
+   their own transition; the default below covers the ones that don't. */
+@media (prefers-reduced-motion: no-preference) {
+  :where(button, a[href], summary, [role="button"], [role="tab"], [role="radio"], [role="switch"], [role="checkbox"]) {
+    transition: transform var(--dur-press) var(--ease-out);
+  }
+  :where(button, a[href], summary, [role="button"], [role="tab"], [role="radio"], [role="switch"], [role="checkbox"]):where(:active:not(:disabled, [aria-disabled="true"])) {
+    transform: scale(var(--press-scale));
+  }
 }
 
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to   { opacity: 1; }
+/* Route changes crossfade over --dur-base where the browser has view
+   transitions (Safari 18+, Chrome 111+); elsewhere the page just swaps.
+   The bill title is shared between a feed card and the bill page
+   (view-transition-name: bill-title, set on the clicked card only). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--dur-base);
+  animation-timing-function: var(--ease-out);
+}
+::view-transition-group(bill-title) {
+  animation-duration: var(--dur-base);
+  animation-timing-function: var(--ease-out);
 }
 
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50%       { opacity: 0.4; }
-}
-
-@keyframes shimmer {
-  0%   { background-position: -200% 0; }
-  100% { background-position:  200% 0; }
-}
-
-.animate-fade-up {
-  animation: fadeUp var(--dur-slow) var(--ease-out) forwards;
-}
-
-.animate-fade-in {
-  animation: fadeIn var(--dur-base) var(--ease-out) forwards;
-}
-
+/* Reduced motion: nothing moves, but nothing snaps either. Transitions keep
+   only opacity and colour, briefly; movement (transform, translate, scale)
+   applies at once. Enter animations swap their keyframes for an opacity
+   fade in their own module (see "Reduced motion" blocks next to each
+   @keyframes), and ambient loops (spinners, shimmer) hold still. The route
+   crossfade is skipped in JS (src/lib/viewTransition.js). */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-property: opacity, visibility, color, background-color, border-color, outline-color, text-decoration-color, box-shadow, fill, stroke !important;
+    transition-duration: var(--dur-fast) !important;
+    transition-delay: 0s !important;
   }
 }

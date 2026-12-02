@@ -15,11 +15,21 @@
 }
 
 .dialog[open] {
-  animation: dialogIn var(--dur-fast) var(--ease-out);
+  animation: dialogIn var(--dur-dialog-in) var(--ease-out) both;
 }
 
 .dialog::backdrop {
   background: var(--navy-a9);
+  animation: backdropIn var(--dur-dialog-in) var(--ease-out) both;
+}
+
+/* Closing: the exit is faster than the enter, then Dialog.jsx calls close(). */
+.dialog.closing {
+  animation: dialogOut var(--dur-dialog-out) var(--ease-standard) both;
+}
+
+.dialog.closing::backdrop {
+  animation: backdropOut var(--dur-dialog-out) var(--ease-standard) both;
 }
 
 .panel {
@@ -80,8 +90,33 @@
 }
 
 @keyframes dialogIn {
+  from { opacity: 0; transform: scale(0.97); }
+  to   { opacity: 1; transform: none; }
+}
+
+@keyframes dialogOut {
+  from { opacity: 1; transform: none; }
+  to   { opacity: 0; transform: scale(0.97); }
+}
+
+@keyframes backdropIn {
   from { opacity: 0; }
   to   { opacity: 1; }
+}
+
+@keyframes backdropOut {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}
+
+@keyframes sheetIn {
+  from { transform: translateY(100%); }
+  to   { transform: none; }
+}
+
+@keyframes sheetOut {
+  from { transform: none; }
+  to   { transform: translateY(100%); }
 }
 
 /* Sheet: docked to the bottom on phones, with room for the home indicator. */
@@ -100,5 +135,36 @@
   }
   .sheet .footer > * {
     flex: 1 1 auto;
+  }
+  /* A sheet slides up from the bottom edge on the sheet curve and leaves
+     the same way, faster. */
+  .sheet[open] {
+    animation: sheetIn var(--dur-sheet-in) var(--ease-sheet) both;
+  }
+  .sheet.closing {
+    animation: sheetOut var(--dur-sheet-out) var(--ease-standard) both;
+  }
+  .sheet.closing::backdrop {
+    animation-duration: var(--dur-sheet-out);
+  }
+}
+
+/* Reduced motion: dialog and sheet only fade (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  @keyframes dialogIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
+  @keyframes dialogOut {
+    from { opacity: 1; }
+    to   { opacity: 0; }
+  }
+  @keyframes sheetIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
+  @keyframes sheetOut {
+    from { opacity: 1; }
+    to   { opacity: 0; }
   }
 }

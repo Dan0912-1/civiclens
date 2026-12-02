@@ -9,7 +9,7 @@
   padding: var(--space-5);
   z-index: 1000;
   box-shadow: 0 -4px 20px var(--navy-a6);
-  animation: slideUp 0.3s ease;
+  animation: slideUp var(--dur-slow) var(--ease-sheet);
 }
 
 @keyframes slideUp {
@@ -54,11 +54,13 @@
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   white-space: nowrap;
-  transition: background 0.15s;
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.acceptBtn:hover {
-  background: var(--amber-dark);
+@media (hover: hover) {
+  .acceptBtn:hover {
+    background: var(--amber-dark);
+  }
 }
 
 .dismissBtn {
@@ -66,11 +68,13 @@
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   white-space: nowrap;
-  transition: color 0.15s;
+  transition: color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.dismissBtn:hover {
-  color: var(--white);
+@media (hover: hover) {
+  .dismissBtn:hover {
+    color: var(--white);
+  }
 }
 
 @media (max-width: 480px) {
@@ -81,5 +85,13 @@
   .actions {
     width: 100%;
     justify-content: center;
+  }
+}
+
+/* Reduced motion: enters fade without moving (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  @keyframes slideUp {
+    from { opacity: 0; }
+    to   { opacity: 1; }
   }
 }

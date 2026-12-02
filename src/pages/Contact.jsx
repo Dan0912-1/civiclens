@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import { getApiBase } from '../lib/api'
 import { haptic } from '../lib/haptics'
 import styles from './Contact.module.css'
+import Icon from '../components/ui/Icon.jsx'
 
 const API_BASE = getApiBase()
 
@@ -56,7 +57,7 @@ export default function Contact() {
 
         {submitted ? (
           <div className={styles.successCard}>
-            <div className={styles.successIcon}>&#10003;</div>
+            <div className={styles.successIcon}><Icon name="check" size={24} /></div>
             <h2>Thank you!</h2>
             <p>Your message has been sent. We'll get back to you if needed.</p>
             <button className={styles.backBtn} onClick={() => navigate('/results')}>

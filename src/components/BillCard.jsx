@@ -7,6 +7,7 @@ import { billHref, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from './RepsPanel'
 import { stageToDot, stageLabels, outcomeLabels } from '../lib/billStage'
 import { haptic } from '../lib/haptics'
+import { nameBillTitle } from '../lib/viewTransition'
 import { splitActionText } from '../lib/actionLinks'
 import { relevanceTone } from '../lib/relevance'
 import { describeLatestAction } from '../lib/actionDate'
@@ -72,11 +73,10 @@ function shareBill(bill, analysis) {
 }
 
 
-// Memoized — parents pass stable callback references and a plain
-// animationDelay string (NOT an inline style object) so cards don't
+// Memoized — parents pass stable callback references so cards don't
 // re-render on every personalization-wave state update. Callbacks receive
 // (billId, bill, analysis) / (bill) so parents don't need per-card closures.
-export default memo(function BillCard({ bill, analysis, animationDelay, isBookmarked = false, onToggleBookmark, onTrackInteraction, personalizationFailed = false, onPersonalize, personalizing = false }) {
+export default memo(function BillCard({ bill, analysis, isBookmarked = false, onToggleBookmark, onTrackInteraction, personalizationFailed = false, onPersonalize, personalizing = false }) {
   const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
@@ -136,10 +136,17 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
   const detailHref = billHref(bill)
   const detailState = { bill, analysis, returnTo: `${location.pathname}${location.search}` }
 
+  // The title morphs into the bill page's heading on the route crossfade.
+  // A modified click opens a new tab, so there is no transition to name.
+  function onTitleClick(e) {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    nameBillTitle(e.currentTarget.closest('h3'))
+  }
+
   return (
     <div
       className={`${styles.card} ${styles[`tag_${tagColor}`]}`}
-      style={{ animationDelay, transform: swipeOffset ? `translateX(${swipeOffset}px)` : undefined }}
+      style={swipeOffset ? { transform: `translateX(${swipeOffset}px)` } : undefined}
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
@@ -192,7 +199,7 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
 
       {/* Title — clickable to detail page */}
       <h3 className={styles.title}>
-        <Link className={styles.titleLink} to={detailHref} state={detailState}>
+        <Link className={styles.titleLink} to={detailHref} state={detailState} onClick={onTitleClick}>
           {bill.title}
         </Link>
       </h3>
@@ -270,7 +277,7 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
                 <p>{analysis.if_it_passes}</p>
               </div>
               <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}>⏸ {outcomeLabels(bill.statusStage, versions).fails}</div>
+                <div className={styles.scenarioLabel}><Icon name="pause" size={14} className={styles.scenarioIcon} />{outcomeLabels(bill.statusStage, versions).fails}</div>
                 <p>{analysis.if_it_fails}</p>
               </div>
 
@@ -310,7 +317,7 @@ export default memo(function BillCard({ bill, analysis, animationDelay, isBookma
                           Find and contact your lawmakers →
                         </button>
                       )}
-                      {a.time && <span className={styles.actionTime}>⏱ {a.time}</span>}
+                      {a.time && <span className={styles.actionTime}><Icon name="clock" size={14} className={styles.actionTimeIcon} />{a.time}</span>}
                     </div>
                     )
                   })}

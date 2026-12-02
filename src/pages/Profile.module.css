@@ -84,7 +84,6 @@
   border-top: 2px solid var(--navy);
   box-shadow: none;
   padding: var(--space-7);
-  animation: fadeUp var(--dur-slow) var(--ease-out) forwards;
 }
 
 @media (max-width: 600px) {
@@ -163,7 +162,7 @@
   line-height: var(--leading-base);
   background: var(--white);
   color: var(--text-primary);
-  transition: border-color 0.2s;
+  transition: border-color var(--dur-base) var(--ease-out);
   appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%234a5568' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
@@ -187,7 +186,7 @@
   line-height: var(--leading-base);
   background: var(--white);
   color: var(--text-primary);
-  transition: border-color 0.2s;
+  transition: border-color var(--dur-base) var(--ease-out);
   -moz-appearance: textfield;
 }
 
@@ -304,9 +303,11 @@
   transition: background var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out);
 }
 
-.familyBtn:hover {
-  border-color: var(--navy);
-  color: var(--navy);
+@media (hover: hover) {
+  .familyBtn:hover {
+    border-color: var(--navy);
+    color: var(--navy);
+  }
 }
 
 .familyBtnActive {
@@ -368,18 +369,27 @@
   }
 }
 
-.interestBtn:hover {
-  border-color: var(--navy);
-  border-top-color: var(--amber);
-  color: var(--navy);
+@media (hover: hover) {
+  .interestBtn:hover {
+    border-color: var(--navy);
+    border-top-color: var(--amber);
+    color: var(--navy);
+  }
 }
 
-.interestActive,
-.interestActive:hover {
+.interestActive {
   background: var(--navy);
   border-color: var(--navy);
   border-top-color: var(--amber);
   color: var(--white);
+}
+@media (hover: hover) {
+  .interestActive:hover {
+    background: var(--navy);
+    border-color: var(--navy);
+    border-top-color: var(--amber);
+    color: var(--white);
+  }
 }
 
 .interestIcon {
@@ -434,11 +444,13 @@
   background: var(--white);
   color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
-.subInterestChip:hover {
-  border-color: var(--navy);
-  color: var(--navy);
+@media (hover: hover) {
+  .subInterestChip:hover {
+    border-color: var(--navy);
+    color: var(--navy);
+  }
 }
 .subInterestChipActive {
   background: var(--navy);
@@ -458,7 +470,7 @@
   color: var(--text-primary);
   background: var(--white);
   resize: vertical;
-  transition: border-color 0.2s;
+  transition: border-color var(--dur-base) var(--ease-out);
 }
 
 .textarea:focus {
@@ -512,12 +524,14 @@
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--white);
-  transition: background 0.15s;
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
   cursor: pointer;
 }
 
-.signInBtn:hover {
-  background: var(--navy-10);
+@media (hover: hover) {
+  .signInBtn:hover {
+    background: var(--navy-10);
+  }
 }
 
 .signInLink {
@@ -530,8 +544,10 @@
   cursor: pointer;
 }
 
-.signInLink:hover {
-  color: var(--brass-11);
+@media (hover: hover) {
+  .signInLink:hover {
+    color: var(--brass-11);
+  }
 }
 
 .error {

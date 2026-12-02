@@ -117,11 +117,13 @@
   text-transform: uppercase;
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-control);
-  transition: background 0.15s;
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.tokenInput button:hover {
-  background: var(--navy-light);
+@media (hover: hover) {
+  .tokenInput button:hover {
+    background: var(--navy-light);
+  }
 }
 
 /* KPI row */
@@ -250,7 +252,6 @@
   height: 100%;
   background: var(--navy);
   border-radius: var(--radius-card);
-  transition: width 0.6s var(--ease-out);
   min-width: 2px;
 }
 
@@ -393,13 +394,15 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.refreshBtn:hover {
-  background: var(--parchment);
-  border-color: var(--navy);
-  color: var(--navy);
+@media (hover: hover) {
+  .refreshBtn:hover {
+    background: var(--parchment);
+    border-color: var(--navy);
+    color: var(--navy);
+  }
 }
 
 .emptyState {
@@ -430,7 +433,6 @@
 .gaugeFill {
   height: 100%;
   border-radius: var(--radius-card);
-  transition: width 0.6s var(--ease-out);
 }
 
 .gaugeLabel {
@@ -479,4 +481,9 @@
     min-width: 70px;
     font-size: var(--text-xs);
   }
+}
+
+/* Reduced motion: loops hold still (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
 }

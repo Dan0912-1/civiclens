@@ -6,25 +6,35 @@
   padding: var(--space-5);
   position: relative;
   overflow: hidden;
+  /* Feed cards are seen hundreds of times a day: no enter fade and no
+     hover lift. Hover tints the surface; pressing the title presses the
+     card. The transform transition also eases the swipe back to 0. */
   transition:
-    border-color var(--dur-base) var(--ease-out),
-    background   var(--dur-base) var(--ease-out),
-    transform    var(--dur-base) var(--ease-out),
-    box-shadow   var(--dur-base) var(--ease-out);
-  animation: fadeUp var(--dur-slow) var(--ease-out) both;
-  will-change: transform;
+    border-color     var(--dur-fast)  var(--ease-out),
+    background-color var(--dur-fast)  var(--ease-out),
+    transform        var(--dur-press) var(--ease-out);
 }
 
-.card:hover {
-  border-color: var(--navy);
-  background: var(--parchment);
-  transform: translateY(-2px);
-  box-shadow: 0 10px 24px -16px var(--navy-a9);
+@media (hover: hover) {
+  .card:hover {
+    border-color: var(--navy);
+    background-color: var(--parchment);
+  }
 }
 
-.card:active {
-  transform: translateY(0);
-  transition-duration: var(--dur-fast);
+/* The title link is the card's tap target. Pressing it scales the whole
+   card; tapping a button inside the card presses only that button (the
+   global press rule in src/index.css), and a scroll that starts on the card
+   doesn't shrink it. */
+@media (prefers-reduced-motion: no-preference) {
+  .card:has(.titleLink:active) {
+    transform: scale(var(--press-scale));
+  }
+  /* The card carries the press; the link itself stays put, so the title
+     isn't pressed twice (0.97 × 0.97 would go below the 0.96 floor). */
+  .titleLink:active {
+    transform: none;
+  }
 }
 
 /* Top accent line */
@@ -146,7 +156,7 @@
   height: 6px;
   border-radius: 50%;
   background: var(--border);
-  transition: background 0.2s;
+  transition: background var(--dur-base) var(--ease-out);
 }
 
 .miniDotReached { background: var(--navy); }
@@ -185,11 +195,13 @@
   color: inherit;
   line-height: inherit;
   text-align: left;
-  transition: color 0.2s;
+  transition: color var(--dur-base) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.titleLink:hover {
-  color: var(--amber-dark);
+@media (hover: hover) {
+  .titleLink:hover {
+    color: var(--amber-dark);
+  }
 }
 
 /* Latest action */
@@ -283,8 +295,10 @@
   cursor: pointer;
   margin-left: var(--space-2);
 }
-.retryBtn:hover {
-  opacity: 0.85;
+@media (hover: hover) {
+  .retryBtn:hover {
+    opacity: 0.85;
+  }
 }
 
 /* Headline */
@@ -321,7 +335,6 @@
 .relevanceFill {
   height: 100%;
   border-radius: 0;
-  transition: width var(--dur-xslow) var(--ease-emphasized);
 }
 
 .relevanceLabel {
@@ -348,7 +361,13 @@
   border-top: 1px solid var(--border-light);
   padding-top: var(--space-4);
   margin-bottom: var(--space-4);
-  animation: fadeUp var(--dur-base) var(--ease-out) forwards;
+  animation: detailIn var(--dur-base) var(--ease-out) both;
+}
+
+/* Expanding a card reveals its detail with a short fade, no movement. */
+@keyframes detailIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 
 .scenario {
@@ -389,7 +408,7 @@
   line-height: var(--leading-sm);
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-out);
+  transition: border-color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
 .askLink strong {
@@ -397,8 +416,10 @@
   white-space: nowrap;
 }
 
-.askLink:hover {
-  border-color: var(--navy);
+@media (hover: hover) {
+  .askLink:hover {
+    border-color: var(--navy);
+  }
 }
 
 .askLinkIcon {
@@ -469,6 +490,12 @@
   font-weight: 500;
 }
 
+.scenarioIcon,
+.actionTimeIcon {
+  margin-right: var(--space-1);
+  vertical-align: -2px;
+}
+
 /* Footer — single row, evenly aligned, all buttons share 32px height */
 .cardFooter {
   display: flex;
@@ -497,14 +524,16 @@
   color: var(--navy);
   letter-spacing: 0.01em;
   padding: 0;
-  transition: opacity var(--dur-base) var(--ease-out);
+  transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-press) var(--ease-out);
   min-width: 0;
   flex: 1;
   text-align: left;
 }
 
-.expandBtn:hover {
-  opacity: 0.7;
+@media (hover: hover) {
+  .expandBtn:hover {
+    opacity: 0.7;
+  }
 }
 
 .iconBtn {
@@ -521,23 +550,19 @@
   border-radius: var(--radius-control);
   background: var(--white);
   transition:
-    color        var(--dur-base) var(--ease-out),
-    border-color var(--dur-base) var(--ease-out),
-    background   var(--dur-base) var(--ease-out),
-    transform    var(--dur-base) var(--ease-out);
+    color            var(--dur-fast)  var(--ease-out),
+    border-color     var(--dur-fast)  var(--ease-out),
+    background-color var(--dur-fast)  var(--ease-out),
+    transform        var(--dur-press) var(--ease-out);
   padding: 0;
   flex-shrink: 0;
 }
 
-.iconBtn:hover {
-  color: var(--navy);
-  border-color: var(--navy);
-  transform: translateY(-1px);
-}
-
-.iconBtn:active {
-  transform: translateY(0);
-  transition-duration: var(--dur-fast);
+@media (hover: hover) {
+  .iconBtn:hover {
+    color: var(--navy);
+    border-color: var(--navy);
+  }
 }
 
 .bookmarkActive {
@@ -560,23 +585,17 @@
   border: 1px solid var(--navy);
   border-radius: var(--radius-control);
   transition:
-    background   var(--dur-base) var(--ease-out),
-    transform    var(--dur-base) var(--ease-out),
-    box-shadow   var(--dur-base) var(--ease-out);
+    background-color var(--dur-fast)  var(--ease-out),
+    transform        var(--dur-press) var(--ease-out);
   text-decoration: none;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
-.contactRepBtn:hover {
-  background: var(--navy-light);
-  transform: translateY(-1px);
-  box-shadow: 0 6px 18px -10px var(--navy-a9);
-}
-
-.contactRepBtn:active {
-  transform: translateY(0);
-  transition-duration: var(--dur-fast);
+@media (hover: hover) {
+  .contactRepBtn:hover {
+    background-color: var(--navy-light);
+  }
 }
 
 .sourceLink {
@@ -584,11 +603,13 @@
   line-height: var(--leading-xs);
   color: var(--text-muted);
   font-weight: 500;
-  transition: color var(--dur-base) var(--ease-out);
+  transition: color var(--dur-base) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.sourceLink:hover {
-  color: var(--navy);
+@media (hover: hover) {
+  .sourceLink:hover {
+    color: var(--navy);
+  }
 }
 
 /* Swipe-to-bookmark */
@@ -626,7 +647,14 @@
   letter-spacing: 0.09em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.actionRepBtn:hover { background: var(--navy-10); }
+@media (hover: hover) {
+  .actionRepBtn:hover { background: var(--navy-10); }
+}
+
+/* Reduced motion: loops hold still (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  .analyzeSpinner { animation: none; }
+}

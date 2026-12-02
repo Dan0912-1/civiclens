@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useToast } from '../context/ToastContext'
 import {
   Button, IconButton, Chip, Tag, Card, Field, Input, SegmentedControl,
@@ -29,6 +29,9 @@ export default function UiDemo() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [dialog, setDialog] = useState(null)
+  // Keep the variant while the exit animation plays after close.
+  const lastDialog = useRef('dialog')
+  if (dialog) lastDialog.current = dialog
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -157,9 +160,9 @@ export default function UiDemo() {
           </div>
           <Dialog
             open={Boolean(dialog)}
-            variant={dialog || 'dialog'}
+            variant={lastDialog.current}
             onClose={() => setDialog(null)}
-            title={dialog === 'sheet' ? 'A sheet' : 'A dialog'}
+            title={lastDialog.current === 'sheet' ? 'A sheet' : 'A dialog'}
             description="Escape, the close button or the backdrop closes it."
             footer={
               <>

@@ -69,13 +69,13 @@
   to   { opacity: 0; }
 }
 
-/* Reduced motion: no travel, a short fade. These beat the global
-   0.01ms rule so the toast doesn't blink in and out. */
+/* Reduced motion: no travel, a short fade, the same as the global rule in
+   src/index.css. The exit stays faster than the enter. */
 @media (prefers-reduced-motion: reduce) {
   .toast {
-    animation: toastFade var(--dur-toast-in) linear both !important;
+    animation: toastFade var(--dur-toast-in) var(--ease-out) both;
   }
   .leaving {
-    animation: toastFadeOut var(--dur-toast-out) linear both !important;
+    animation: toastFadeOut var(--dur-toast-out) var(--ease-standard) both;
   }
 }

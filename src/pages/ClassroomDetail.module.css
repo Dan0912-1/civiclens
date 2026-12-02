@@ -19,7 +19,9 @@
   text-decoration: underline;
 }
 
-.back:hover { color: var(--navy); }
+@media (hover: hover) {
+  .back:hover { color: var(--navy); }
+}
 
 .header {
   display: flex;
@@ -124,10 +126,12 @@
   background: none;
   cursor: pointer;
   border-bottom: 2px solid transparent;
-  transition: all 0.15s;
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.tab:hover { color: var(--navy); }
+@media (hover: hover) {
+  .tab:hover { color: var(--navy); }
+}
 
 .tabActive {
   color: var(--navy);
@@ -150,10 +154,12 @@
   padding: var(--space-2) var(--space-5);
   border-radius: var(--radius-control);
   margin-bottom: var(--space-5);
-  transition: background 0.15s;
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.btnPrimary:hover { background: var(--navy-light); }
+@media (hover: hover) {
+  .btnPrimary:hover { background: var(--navy-light); }
+}
 
 .linkBtn {
   font-size: var(--text-xs);
@@ -165,7 +171,9 @@
   font-family: var(--font-body);
 }
 
-.linkBtn:hover { opacity: 0.8; }
+@media (hover: hover) {
+  .linkBtn:hover { opacity: 0.8; }
+}
 
 /* Assignment cards */
 .assignmentList {
@@ -203,7 +211,9 @@
   gap: 2px;
 }
 
-.assignmentTitle:hover { color: var(--brass-11); }
+@media (hover: hover) {
+  .assignmentTitle:hover { color: var(--brass-11); }
+}
 
 .billNum {
   font-family: var(--font-mono);
@@ -274,7 +284,9 @@
   margin-left: auto;
 }
 
-.removeBtn:hover { text-decoration: underline; }
+@media (hover: hover) {
+  .removeBtn:hover { text-decoration: underline; }
+}
 
 .googleLink {
   font-family: var(--font-mono);
@@ -284,7 +296,9 @@
   letter-spacing: 0.06em;
 }
 
-.googleLink:hover { text-decoration: underline; }
+@media (hover: hover) {
+  .googleLink:hover { text-decoration: underline; }
+}
 
 .syncBtn {
   font-size: var(--text-xs);
@@ -297,7 +311,9 @@
   letter-spacing: 0.06em;
 }
 
-.syncBtn:hover { text-decoration: underline; }
+@media (hover: hover) {
+  .syncBtn:hover { text-decoration: underline; }
+}
 .syncBtn:disabled { opacity: 0.6; cursor: default; text-decoration: none; }
 
 .progressBar {
@@ -312,7 +328,6 @@
   height: 100%;
   background: var(--amber);
   border-radius: var(--radius-card);
-  transition: width 0.4s var(--ease-out);
   min-width: 2px;
 }
 
@@ -428,7 +443,6 @@
   height: 100%;
   background: var(--amber);
   border-radius: var(--radius-card);
-  transition: width 0.4s var(--ease-out);
   min-width: 2px;
 }
 
@@ -451,11 +465,13 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.exportBtn:hover {
-  border-color: var(--navy);
+@media (hover: hover) {
+  .exportBtn:hover {
+    border-color: var(--navy);
+  }
 }
 
 /* Settings */
@@ -598,8 +614,10 @@
   white-space: nowrap;
 }
 
-.studentRow:hover {
-  background: var(--brass-a1);
+@media (hover: hover) {
+  .studentRow:hover {
+    background: var(--brass-a1);
+  }
 }
 
 .studentName {
@@ -614,8 +632,10 @@
   z-index: 1;
 }
 
-.studentRow:hover .studentName {
-  background: var(--brass-a1);
+@media (hover: hover) {
+  .studentRow:hover .studentName {
+    background: var(--brass-a1);
+  }
 }
 
 .completionCell {
@@ -641,4 +661,9 @@
   .headerMeta { align-items: flex-start; }
   .kpiRow { grid-template-columns: 1fr; }
   .topicName { min-width: 70px; font-size: var(--text-xs); }
+}
+
+/* Reduced motion: loops hold still (see src/index.css). */
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
 }

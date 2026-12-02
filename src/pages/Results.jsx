@@ -700,7 +700,7 @@ export default function Results() {
               )}
             </div>
             <div className={styles.grid}>
-              {filteredBills.map((bill, i) => {
+              {filteredBills.map(bill => {
                 const billId = makeBillId(bill)
                 return (
                   <BillCard
@@ -712,7 +712,6 @@ export default function Results() {
                     isBookmarked={bookmarkedIds.has(billId)}
                     onToggleBookmark={toggleBookmark}
                     onTrackInteraction={handleTrackInteraction}
-                    animationDelay={`${i * 0.08}s`}
                   />
                 )
               })}

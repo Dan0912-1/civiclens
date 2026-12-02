@@ -46,7 +46,7 @@
   color: var(--navy);
   width: 220px;
   text-transform: uppercase;
-  transition: border-color 0.15s;
+  transition: border-color var(--dur-fast) var(--ease-out);
 }
 
 .codeInput:focus {
@@ -70,10 +70,12 @@
   text-transform: uppercase;
   padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-control);
-  transition: background 0.15s;
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
-.btn:hover:not(:disabled) { background: var(--navy-light); }
+@media (hover: hover) {
+  .btn:hover:not(:disabled) { background: var(--navy-light); }
+}
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .error {
@@ -92,7 +94,9 @@
   cursor: pointer;
 }
 
-.back:hover { color: var(--navy); }
+@media (hover: hover) {
+  .back:hover { color: var(--navy); }
+}
 
 .nameForm {
   display: flex;
