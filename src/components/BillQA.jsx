@@ -446,8 +446,9 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
               <p className={styles.question} data-question={t.id} tabIndex={-1}><span className={styles.srOnly}>You asked: </span>{t.q}</p>
 
               <div className={`${styles.answerBody} ${t.status === 'pending' ? styles.answerPending : ''}`}>
-                {/* Holds about the space a typical answer takes, so the page
-                    below doesn't jump when it lands. Still: no shimmer. */}
+                {/* Holds about the space a short answer takes, so a short
+                    reply or refusal lands without pulling the page up; a
+                    longer answer grows down from it. Still: no shimmer. */}
                 {t.status === 'pending' && (
                   <div className={styles.pending} role="status">
                     <p className={styles.pendingText}>Reading the bill…</p>
