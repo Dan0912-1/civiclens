@@ -177,7 +177,7 @@ export default function AuthModal({ isOpen, onClose }) {
               />
               {error && <p className={styles.error}>{error}</p>}
               <button className={styles.submitBtn} type="submit" disabled={loading}>
-                {loading ? '...' : 'Send reset link'}
+                {loading ? '…' : 'Send reset link'}
               </button>
             </form>
             <p className={styles.toggle}>
@@ -242,7 +242,7 @@ export default function AuthModal({ isOpen, onClose }) {
               )}
               {error && <p className={styles.error}>{error}</p>}
               <button className={styles.submitBtn} type="submit" disabled={loading}>
-                {loading ? '...' : mode === 'signin' ? 'Sign in' : 'Create account'}
+                {loading ? '…' : mode === 'signin' ? 'Sign in' : 'Create account'}
               </button>
             </form>
 

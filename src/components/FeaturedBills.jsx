@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { billHref } from '../lib/billUrl'
 import { federalBillLabel } from '../lib/billLabel'
 import BrowseBillCard, { BrowseBillCardSkeleton } from './BrowseBillCard'
-import { ErrorState, Icon } from './ui'
+import { Button, ErrorState, Icon } from './ui'
 import styles from './FeaturedBills.module.css'
 
 /**
@@ -14,6 +14,12 @@ import styles from './FeaturedBills.module.css'
  * Every figure shown comes from that response. `civic_score` is the
  * backend's general "civic impact" score, the same for every reader, so it is
  * labelled that way for everyone and left out when the row has none.
+ *
+ * When every bill has the same score, the score says nothing (live data on
+ * 2 Dec 2026: three bills, all 7), so no card shows it. Each card's footer
+ * row is always there, holding the topic and, when the scores differ, the
+ * score: the skeleton reserves that row, so the loaded card is as tall as
+ * its skeleton either way.
  */
 
 // A /api/featured row in the shape BrowseBillCard takes. The latest action is
@@ -36,27 +42,39 @@ function toCardBill(row) {
 function CivicScore({ score }) {
   const pct = Math.max(0, Math.min(100, (score / 10) * 100))
   return (
-    <div className={styles.score}>
+    <span className={styles.score}>
       <span className={styles.scoreLabel}>Civic impact</span>
       <span className={styles.scoreBar} aria-hidden="true">
         <span className={styles.scoreFill} style={{ width: `${pct}%` }} />
       </span>
       <span className={styles.scoreValue}>{score}/10</span>
-    </div>
+    </span>
   )
 }
 
-const SCORE_SKELETON = <div className={styles.score} />
+const FOOTER_SKELETON = <div className={styles.footerRow} />
 
-function FeaturedCard({ row }) {
-  const score = typeof row.civic_score === 'number' ? row.civic_score : null
+// True when the scores can't tell the bills apart: two or more bills, every
+// one with the same score (or none).
+function scoresTie(bills) {
+  if (bills.length < 2) return false
+  return bills.every(b => b.civic_score === bills[0].civic_score)
+}
+
+function FeaturedCard({ row, showScore }) {
+  const score = showScore && typeof row.civic_score === 'number' ? row.civic_score : null
   return (
     <BrowseBillCard
       bill={toCardBill(row)}
       headingLevel={3}
       linkState={{ bill: row.bill_data }}
       clampSummary
-      footer={score != null ? <CivicScore score={score} /> : null}
+      footer={(
+        <div className={styles.footerRow}>
+          {row.topic_tag && <span className={styles.topic}>{row.topic_tag}</span>}
+          {score != null && <CivicScore score={score} />}
+        </div>
+      )}
     />
   )
 }
@@ -74,27 +92,61 @@ function relativeTime(iso) {
   return `${days} day${days === 1 ? '' : 's'} ago`
 }
 
-const HERO_CAPTION = 'Top bill in Congress this week'
+// What the hero's bill is, and no more: /api/featured only takes bills whose
+// latest action is in the last 14 days, and the hero is the first of them by
+// civic score, then by latest action (api/server.js buildFeaturedBills;
+// src/lib/useFeaturedBills.js). Scores often tie, so "top" would claim a
+// ranking the data doesn't make.
+const HERO_CAPTION = 'Recent action in Congress'
 
 // The hero's card: the first bill from /api/featured, a skeleton while it
-// loads, nothing when there is no bill (Home then lays the hero out as text
-// only). Nothing here is a sample. The caption is the h2 the card's h3 sits
+// loads. Nothing here is a sample. The caption is the h2 the card's h3 sits
 // under: first in the DOM, drawn under the card (column-reverse).
+//
+// With no bill (empty response) or a failed request the slot keeps the
+// skeleton's exact size (the skeleton stays, unseen, under the message), so
+// the hero doesn't reflow and the page below doesn't jump.
 export function HeroBill({ featured }) {
   if (featured.status === 'loading') {
     return (
       <div className={`${styles.hero} ${featured.skeletonVisible ? '' : styles.waiting}`} aria-hidden="true">
         <p className={styles.heroCaption}>{HERO_CAPTION}</p>
-        <BrowseBillCardSkeleton footer={SCORE_SKELETON} />
+        <BrowseBillCardSkeleton footer={FOOTER_SKELETON} />
       </div>
     )
   }
   const lead = featured.bills[0]
-  if (!lead) return null
+  if (!lead) {
+    const failed = featured.status === 'error'
+    return (
+      <div className={styles.hero}>
+        <p className={styles.heroCaption} aria-hidden="true" />
+        <div className={styles.heroFallback}>
+          <BrowseBillCardSkeleton footer={FOOTER_SKELETON} className={styles.heroFallbackFrame} />
+          <div className={styles.heroFallbackBody} role={failed ? 'alert' : undefined}>
+            {failed ? (
+              <>
+                <p className={styles.heroFallbackText}>This week’s bill isn’t available right now.</p>
+                <Button variant="secondary" iconStart="refresh" onClick={featured.retry}>Try again</Button>
+              </>
+            ) : (
+              <p className={styles.heroFallbackText}>
+                No bill to show here right now.{' '}
+                <Link className={styles.heroFallbackLink} to="/search">
+                  Search bills
+                  <Icon name="arrowRight" size={16} />
+                </Link>
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+    )
+  }
   return (
     <div className={styles.hero}>
       <h2 className={styles.heroCaption}>{HERO_CAPTION}</h2>
-      <FeaturedCard row={lead} />
+      <FeaturedCard row={lead} showScore={!scoresTie(featured.bills)} />
     </div>
   )
 }
@@ -140,7 +192,7 @@ export default function FeaturedBills({ featured, showProfileHint }) {
         <div role="status">
           <span className={styles.srOnly}>Loading bills moving this week</span>
           <div className={`${styles.billGrid} ${skeletonVisible ? '' : styles.waiting}`} aria-hidden="true">
-            {[0, 1].map(i => <BrowseBillCardSkeleton key={i} footer={SCORE_SKELETON} />)}
+            {[0, 1].map(i => <BrowseBillCardSkeleton key={i} footer={FOOTER_SKELETON} />)}
             {/* Holds the profile hint's line so it doesn't push Search down. */}
             {showProfileHint && <div className={styles.profileHintSpace} />}
           </div>
@@ -148,7 +200,7 @@ export default function FeaturedBills({ featured, showProfileHint }) {
       ) : (
         <>
           <div className={`${styles.billGrid} ${rest.length === 1 ? styles.billGridOne : ''}`}>
-            {rest.map(row => <FeaturedCard key={row.slot} row={row} />)}
+            {rest.map(row => <FeaturedCard key={row.slot} row={row} showScore={!scoresTie(bills)} />)}
           </div>
           {showProfileHint && (
             <p className={styles.profileHint}>

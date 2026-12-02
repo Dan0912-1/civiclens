@@ -10,11 +10,13 @@ import { trackInteraction } from '../lib/interactions'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import BillCard from '../components/BillCard.jsx'
 import BrowseBillCard, { BrowseBillCardSkeleton } from '../components/BrowseBillCard.jsx'
-import { BROWSE_SORTS, BROWSE_STAGES, isBrowseSort, validStage, browseUrl, loadTopics } from '../lib/browse'
+import { BROWSE_SORTS, BROWSE_STAGES, BROWSE_PAGE_SIZE, isBrowseSort, validStage, browseUrl, loadTopics } from '../lib/browse'
 import { levelPhrase } from '../lib/usStates'
-import {
-  Button, Card, Chip, EmptyState, ErrorState, Field, Input, SegmentedControl, Skeleton,
-} from '../components/ui'
+import { Button, Card, Chip, EmptyState, ErrorState, Field, Input, Skeleton } from '../components/ui'
+import FilterBar from '../components/FilterBar'
+import LoadMore from '../components/LoadMore'
+import BillCardSkeleton from '../components/BillCardSkeleton'
+import { formatCount, countNoun } from '../lib/formatCount'
 import { makeBillId, stripBillForPersonalize } from '../lib/billId'
 import styles from './Search.module.css'
 
@@ -49,10 +51,10 @@ const US_STATES = [
 ]
 
 const SUGGESTION_CHIPS = [
-  'Student Loans',
+  'Student loans',
   'Climate',
   'Healthcare',
-  'Gun Policy',
+  'Gun policy',
   'Immigration',
   'Education',
 ]
@@ -91,8 +93,12 @@ export default function Search() {
   const [inputError, setInputError] = useState('')
   const inputRef = useRef(null)
   const [bills, setBills] = useState([])
-  const [loading, setLoading] = useState(false)
+  // A ?q= link starts in its loading state, so the first frame is the
+  // skeleton rather than the empty prompt.
+  const [loading, setLoading] = useState(() => !!initialQuery)
   const [loadingMore, setLoadingMore] = useState(false)
+  // A failed "Load more" keeps the results and says so under them.
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false)
   const [error, setError] = useState('')
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
@@ -174,8 +180,11 @@ export default function Search() {
   }
   const browseKey = JSON.stringify(browseFilters)
   const [browse, setBrowse] = useState({ bills: [], total: null, hasMore: false, nextOffset: 0 })
-  const [browseStatus, setBrowseStatus] = useState('idle') // idle | loading | ready | error
+  // Starts as 'loading' when there is a list to fetch, so the first frame is
+  // the skeleton (an empty first frame let the disclaimer jump).
+  const [browseStatus, setBrowseStatus] = useState(() => (useBrowse && levelCode ? 'loading' : 'idle')) // idle | loading | ready | error
   const [browseLoadingMore, setBrowseLoadingMore] = useState(false)
+  const [browseMoreFailed, setBrowseMoreFailed] = useState(false)
   const browseAbortRef = useRef(null)
 
   const loadBrowseFirstPage = useCallback(() => {
@@ -186,6 +195,8 @@ export default function Search() {
     }
     const controller = new AbortController()
     browseAbortRef.current = controller
+    setBrowseMoreFailed(false)
+    setBrowseLoadingMore(false)
     setBrowseStatus('loading')
     fetch(browseUrl(browseFilters, 0), { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('browse failed'))))
@@ -214,6 +225,7 @@ export default function Search() {
     const controller = new AbortController()
     browseAbortRef.current = controller
     setBrowseLoadingMore(true)
+    setBrowseMoreFailed(false)
     try {
       const res = await fetch(browseUrl(browseFilters, browse.nextOffset), { signal: controller.signal })
       if (!res.ok) throw new Error('browse failed')
@@ -229,7 +241,8 @@ export default function Search() {
         }
       })
     } catch {
-      if (!controller.signal.aborted) setBrowseStatus('error')
+      // Keep the list; LoadMore says the page didn't load and retries.
+      if (!controller.signal.aborted) setBrowseMoreFailed(true)
     } finally {
       if (!controller.signal.aborted) setBrowseLoadingMore(false)
     }
@@ -237,6 +250,38 @@ export default function Search() {
 
   function setBrowseFilter(next) {
     setSearchParams(searchParamsFor(activeQuery, activeTab, undefined, next), { replace: true })
+  }
+
+  // The sort menu's "Best match" (keyword search) and "Most important" (no
+  // keyword) are the defaults, which the URL leaves out.
+  function sortParam(v) {
+    return v === 'relevance' || (v === 'important' && !activeQuery) ? '' : v
+  }
+
+  // The phone filter panel's Apply: every filter in one URL update.
+  function applyPanelFilters(draft) {
+    setChamberFilter(draft.chamber)
+    setSearchParams(
+      searchParamsFor(activeQuery, activeTab, undefined, { topic: draft.topic, stage: draft.stage, sort: sortParam(draft.sort) }),
+      { replace: true },
+    )
+  }
+
+  // The panel's "N bills match" line. A browse list asks the browse endpoint
+  // for its total; a plain keyword search knows its total only for both
+  // chambers (the chamber filter runs on the loaded results), so it says
+  // nothing otherwise.
+  async function countForFilters(draft, signal) {
+    if (!levelCode) return null
+    const sortValue = sortParam(draft.sort)
+    const browse = !activeQuery || !!draft.topic || draft.stage !== 'all' || !!sortValue
+    if (!browse) return draft.chamber === 'All' && hasSearched && !loading ? totalResults : null
+    const res = await fetch(browseUrl({
+      level: levelCode, topic: draft.topic, stage: draft.stage, sort: sortValue || 'important', chamber: draft.chamber, q: activeQuery,
+    }, 0), { signal })
+    if (!res.ok) return null
+    const json = await res.json()
+    return json.total ?? (json.bills || []).length
   }
 
   function clearBrowseFilters() {
@@ -288,6 +333,7 @@ export default function Search() {
     } else {
       setLoadingMore(true)
     }
+    setLoadMoreFailed(false)
     setError('')
     setHasSearched(true)
 
@@ -310,7 +356,9 @@ export default function Search() {
       setTotalResults(data.pagination?.totalResults || 0)
     } catch (err) {
       if (err.name === 'AbortError' || signal.aborted) return
-      setError(err.message || 'Unable to search. Please try again.')
+      // A failed next page keeps the results already shown.
+      if (reset) setError(err.message || 'Unable to search. Please try again.')
+      else setLoadMoreFailed(true)
     } finally {
       // A superseding search already owns the loading flags — don't let the
       // aborted request clear them mid-flight.
@@ -462,20 +510,28 @@ export default function Search() {
       ? (US_STATES.find(s => s.code === (selectedState || profile?.state))?.name || 'State')
       : 'Federal',
     chamberFilter !== 'All' ? chamberFilter : null,
-  ].filter(Boolean).join(' \u00B7 ')
+  ].filter(Boolean).join(' · ')
+
+  // Skeleton cards stand in for the next page while it loads (no spinner),
+  // so the list grows when "Load more" is pressed, not when data lands.
+  const browseMoreSkeletons = browseLoadingMore
+    ? Math.max(1, Math.min(BROWSE_PAGE_SIZE, (browse.total ?? 0) - browse.bills.length))
+    : 0
+  const keywordMoreSkeletons = loadingMore ? Math.max(1, Math.min(4, totalResults - bills.length)) : 0
+  const browseFiltersActive = !!topicFilter || stageFilter !== 'all' || !!sortFilter || chamberFilter !== 'All'
 
   return (
     <main className={styles.page}>
       <div className={styles.container}>
 
         <div className={styles.header}>
-          <h1 className={styles.heading}>Search Bills</h1>
+          <h1 className={styles.heading}>Search bills</h1>
           <p className={styles.subhead}>Search by keyword or bill number, or browse every bill by topic, stage, and latest action.</p>
         </div>
 
         {askMode && (
           <p className={styles.profileHint}>
-            <strong>Ask CapitolKey</strong> answers your questions about any bill, using the bill&apos;s own text.
+            <strong>Ask CapitolKey</strong> answers your questions about any bill, using the bill&rsquo;s own text.
             Find a bill below, open it, and tap <strong>Ask a question about this bill</strong>.
           </p>
         )}
@@ -487,7 +543,7 @@ export default function Search() {
               label="Search bills"
               hideLabel
               hintBelow
-              hint={'Try a topic like "climate" or a bill number like "HR 1234" or "S 5678"'}
+              hint={'Try a topic like “climate” or a bill number like “HR\u00a01234” or “S\u00a05678”'}
               error={inputError}
               className={styles.searchField}
             >
@@ -502,102 +558,65 @@ export default function Search() {
                   setInputValue(e.target.value)
                   if (inputError && e.target.value.trim().length >= 2) setInputError('')
                 }}
-                placeholder="Search bills..."
+                placeholder="Search bills…"
               />
             </Field>
-            <Button type="submit" variant="primary" size="lg" loading={loading} className={styles.searchBtn}>
+            <Button type="submit" variant="primary" size="lg" className={styles.searchBtn}>
               Search
             </Button>
           </form>
         </Card>
 
-        {/* Filter bar */}
-        <div className={styles.filterSection}>
-          <SegmentedControl
-            label="Federal or state bills"
-            value={activeTab}
-            onChange={handleTabSwitch}
-            options={[{ value: 'federal', label: 'Federal' }, { value: 'state', label: 'State' }]}
-            className={styles.tabBar}
-          />
-          {activeTab === 'state' && (
-            <>
-              <select
-                className={styles.stateSelect}
-                aria-label="State"
-                value={selectedState}
-                onChange={e => {
-                  const code = e.target.value
-                  setSelectedState(code)
-                  setChamberFilter('All')
-                  setSearchParams(searchParamsFor(activeQuery, 'state', code), { replace: true })
-                }}
-              >
-                <option value="">Select a state</option>
-                {US_STATES.map(s => (
-                  <option key={s.code} value={s.code}>{s.name}</option>
-                ))}
-              </select>
-              <p className={styles.stateNote}>
-                New Hampshire isn't currently supported. The NH legislature's website uses bot-protection that blocks automated access to bill text. We're working on a solution.
-              </p>
-            </>
+        <FilterBar
+          level={{
+            label: 'Federal or state bills',
+            value: activeTab,
+            onChange: handleTabSwitch,
+            options: [{ value: 'federal', label: 'Federal' }, { value: 'state', label: 'State' }],
+          }}
+          state={activeTab === 'state' ? {
+            label: 'State',
+            value: selectedState,
+            options: US_STATES,
+            placeholder: 'Select a state',
+            onChange: (code) => {
+              setSelectedState(code)
+              setChamberFilter('All')
+              setSearchParams(searchParamsFor(activeQuery, 'state', code), { replace: true })
+            },
+          } : null}
+          note={activeTab === 'state' && (
+            <p className={styles.stateNote}>
+              New Hampshire isn&rsquo;t currently supported. The NH legislature&rsquo;s website uses bot-protection that blocks automated access to bill text. We&rsquo;re working on a solution.
+            </p>
           )}
-          <div className={styles.filterBar} role="group" aria-label="Chamber">
-            {['All', 'House', 'Senate'].map(chamber => (
-              <Chip
-                key={chamber}
-                selected={chamberFilter === chamber}
-                onClick={() => setChamberFilter(chamber)}
-              >
-                {chamber}
-              </Chip>
-            ))}
-          </div>
-          <div className={styles.browseControls}>
-            <label className={styles.selectLabel}>
-              <span>Topic</span>
-              <select
-                className={styles.stateSelect}
-                value={topicFilter}
-                onChange={(e) => setBrowseFilter({ topic: e.target.value })}
-              >
-                <option value="">All topics</option>
-                {topics.map((t) => <option key={t.slug} value={t.slug}>{t.navLabel}</option>)}
-              </select>
-            </label>
-            <label className={styles.selectLabel}>
-              <span>Sort</span>
-              <select
-                className={styles.stateSelect}
-                value={sortFilter || (activeQuery ? 'relevance' : 'important')}
-                onChange={(e) => {
-                  const v = e.target.value
-                  setBrowseFilter({ sort: v === 'relevance' || (v === 'important' && !activeQuery) ? '' : v })
-                }}
-              >
-                {activeQuery && <option value="relevance">Best match</option>}
-                {BROWSE_SORTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-            </label>
-          </div>
-          <div className={styles.stageBar} role="group" aria-label="Stage">
-            {BROWSE_STAGES.filter((st) => !st.stateOnly || activeTab === 'state').map((st) => (
-              <Chip
-                key={st.value}
-                selected={stageFilter === st.value}
-                onClick={() => setBrowseFilter({ stage: st.value })}
-              >
-                {st.label}
-              </Chip>
-            ))}
-          </div>
-        </div>
+          topic={{
+            value: topicFilter,
+            options: topics.map((t) => ({ value: t.slug, label: t.navLabel })),
+            onChange: (v) => setBrowseFilter({ topic: v }),
+          }}
+          sort={{
+            value: sortFilter || (activeQuery ? 'relevance' : 'important'),
+            options: activeQuery ? [{ value: 'relevance', label: 'Best match' }, ...BROWSE_SORTS] : BROWSE_SORTS,
+            onChange: (v) => setBrowseFilter({ sort: sortParam(v) }),
+          }}
+          chamber={{ value: chamberFilter, onChange: setChamberFilter }}
+          stage={{
+            value: stageFilter,
+            options: BROWSE_STAGES.filter((st) => !st.stateOnly || activeTab === 'state'),
+            onChange: (v) => setBrowseFilter({ stage: v }),
+          }}
+          defaults={{ topic: '', sort: activeQuery ? 'relevance' : 'important', chamber: 'All', stage: 'all' }}
+          onApply={applyPanelFilters}
+          countFor={countForFilters}
+          noun={activeQuery && !useBrowse ? 'result' : 'bill'}
+        />
 
         {/* ── Browse results (no keyword, or a keyword narrowed by topic/stage/sort) ── */}
         {useBrowse && (
           activeTab === 'state' && !levelCode ? (
             <EmptyState
+              icon="pin"
               title="Select a state"
               body="Choose a legislature from the menu above to browse its bills."
             />
@@ -627,14 +646,18 @@ export default function Search() {
               )}
 
               {browseStatus === 'loading' && (
-                <div className={styles.loadingGrid} aria-busy="true">
-                  {[...Array(4)].map((_, i) => <BrowseBillCardSkeleton key={i} />)}
+                <div role="status">
+                  <span className={styles.srOnly}>Loading bills</span>
+                  <p className={styles.meta} aria-hidden="true"><Skeleton width="40%" /></p>
+                  <div className={styles.browseList} aria-hidden="true">
+                    {[...Array(6)].map((_, i) => <BrowseBillCardSkeleton key={i} row />)}
+                  </div>
                 </div>
               )}
 
               {browseStatus === 'error' && (
                 <ErrorState
-                  title="These bills didn't load"
+                  title="These bills didn’t load"
                   body="Check your connection and try again."
                   onRetry={loadBrowseFirstPage}
                 />
@@ -642,21 +665,23 @@ export default function Search() {
 
               {browseStatus === 'ready' && browse.bills.length > 0 && (
                 <>
-                  <div className={styles.meta} role="status" aria-live="polite">
+                  <p className={styles.meta} role="status" aria-live="polite">
                     {browse.total != null && browse.total > browse.bills.length
-                      ? `Showing ${browse.bills.length} of ${browse.total.toLocaleString()} bills`
-                      : `${browse.bills.length} ${browse.bills.length === 1 ? 'bill' : 'bills'}`}
-                    {activeQuery ? ` matching "${activeQuery}"` : ''} in {levelPhrase(levelCode)}
-                  </div>
+                      ? `Showing ${formatCount(browse.bills.length)} of ${countNoun(browse.total, 'bill')}`
+                      : countNoun(browse.bills.length, 'bill')}
+                    {activeQuery ? ` matching “${activeQuery}”` : ''} in {levelPhrase(levelCode)}
+                  </p>
                   <div className={styles.browseList}>
                     {browse.bills.map((bill) => <BrowseBillCard key={bill.id} bill={bill} />)}
+                    {[...Array(browseMoreSkeletons)].map((_, i) => <BrowseBillCardSkeleton key={`more-${i}`} row />)}
                   </div>
                   {browse.hasMore && (
-                    <div className={styles.loadMoreWrap}>
-                      <Button variant="secondary" onClick={handleBrowseLoadMore} loading={browseLoadingMore}>
-                        Load more bills
-                      </Button>
-                    </div>
+                    <LoadMore
+                      label="Load more bills"
+                      loading={browseLoadingMore}
+                      failed={browseMoreFailed}
+                      onLoadMore={handleBrowseLoadMore}
+                    />
                   )}
                 </>
               )}
@@ -664,8 +689,8 @@ export default function Search() {
               {browseStatus === 'ready' && browse.bills.length === 0 && (
                 <EmptyState
                   title="No bills match"
-                  body={`Nothing in ${levelPhrase(levelCode)} matches ${activeQuery ? `"${activeQuery}" with ` : ''}these filters.`}
-                  action={<Button variant="secondary" onClick={clearBrowseFilters}>Clear filters</Button>}
+                  body={`Nothing in ${levelPhrase(levelCode)} matches ${activeQuery ? `“${activeQuery}” with ` : ''}these filters. ${browseFiltersActive ? 'Try another stage, topic or chamber, or clear the filters.' : 'Try the other level, or search by keyword.'}`}
+                  action={browseFiltersActive ? <Button variant="secondary" onClick={clearBrowseFilters}>Clear filters</Button> : undefined}
                 />
               )}
             </>
@@ -684,23 +709,21 @@ export default function Search() {
           </div>
         )}
 
-        {/* Loading skeletons */}
+        {/* Loading skeletons, shaped like the result cards */}
         {loading && (
-          <div className={styles.loadingGrid} aria-busy="true">
-            {[...Array(4)].map((_, i) => (
-              <Card key={i} variant="plain" padding="md" aria-hidden="true">
-                <Skeleton width="35%" />
-                <Skeleton width="85%" height="var(--leading-lg)" style={{ margin: 'var(--space-3) 0' }} />
-                <Skeleton lines={4} />
-              </Card>
-            ))}
+          <div role="status">
+            <span className={styles.srOnly}>Searching</span>
+            <p className={styles.meta} aria-hidden="true"><Skeleton width="40%" /></p>
+            <div className={styles.grid} aria-hidden="true">
+              {[...Array(6)].map((_, i) => <BillCardSkeleton key={i} />)}
+            </div>
           </div>
         )}
 
         {/* Error */}
         {error && (
           <ErrorState
-            title="Search didn't load"
+            title="Search didn’t load"
             body={error}
             onRetry={activeQuery ? () => fetchResults(activeQuery, 1, true) : undefined}
           />
@@ -709,9 +732,10 @@ export default function Search() {
         {/* Results */}
         {!loading && !error && filteredBills.length > 0 && (
           <>
-            <div className={styles.meta} role="status" aria-live="polite">
-              {totalResults} result{totalResults !== 1 ? 's' : ''} for "{activeQuery}" &middot; {filterLabel}
-            </div>
+            <h2 className={styles.srOnly}>Results</h2>
+            <p className={styles.meta} role="status" aria-live="polite">
+              {countNoun(totalResults, 'result')} for &ldquo;{activeQuery}&rdquo; &middot; {filterLabel}
+            </p>
             <div className={styles.grid}>
               {filteredBills.map(bill => {
                 const billId = makeBillId(bill)
@@ -729,13 +753,15 @@ export default function Search() {
                   />
                 )
               })}
+              {[...Array(keywordMoreSkeletons)].map((_, i) => <BillCardSkeleton key={`more-${i}`} />)}
             </div>
             {hasMore && (
-              <div className={styles.loadMoreWrap}>
-                <Button variant="secondary" onClick={handleLoadMore} loading={loadingMore}>
-                  Load more results
-                </Button>
-              </div>
+              <LoadMore
+                label="Load more results"
+                loading={loadingMore}
+                failed={loadMoreFailed}
+                onLoadMore={handleLoadMore}
+              />
             )}
           </>
         )}
@@ -743,17 +769,25 @@ export default function Search() {
         {/* Chamber filter empty (bills exist but none match chamber) */}
         {!loading && !error && hasSearched && bills.length > 0 && filteredBills.length === 0 && (
           <EmptyState
-            title={`No ${chamberFilter} bills found`}
-            body='Try selecting "All" to see all results, or adjust your search.'
-            action={<Button variant="secondary" onClick={() => setChamberFilter('All')}>Show all chambers</Button>}
+            title={`No ${chamberFilter} bills in these results`}
+            body={`None of the results loaded so far for “${activeQuery}” started in the ${chamberFilter}. Show both chambers to see them.`}
+            action={<Button variant="secondary" onClick={() => setChamberFilter('All')}>Show both chambers</Button>}
           />
         )}
 
         {/* Empty state */}
         {!loading && !error && hasSearched && bills.length === 0 && (
           <EmptyState
-            title="No bills found"
-            body="Try a different search term or check your spelling."
+            title={`No bills match “${activeQuery}”`}
+            body={`Check the spelling, try a shorter or broader word, or search ${activeTab === 'state' ? 'Congress' : 'a state legislature'} instead. A bill number works too, like “HR\u00a01234”.`}
+            action={(
+              <Button
+                variant="secondary"
+                onClick={() => { setChamberFilter('All'); setInputValue(''); setSearchParams(searchParamsFor('', activeTab, undefined, { topic: '', stage: 'all', sort: '' })) }}
+              >
+                Clear search and filters
+              </Button>
+            )}
           />
         )}
 
@@ -761,6 +795,7 @@ export default function Search() {
         {!hasSearched && !loading && (
           activeTab === 'state' && !(selectedState || profile?.state) ? (
             <EmptyState
+              icon="pin"
               title="Select a state to search"
               body="Choose the legislature you want to search from the menu above."
             />
@@ -784,7 +819,7 @@ export default function Search() {
 
         <div className={styles.disclaimer}>
           <strong>CapitolKey is strictly nonpartisan.</strong> We explain impact, not position.
-          Bill data from <a href="https://legiscan.com" target="_blank" rel="noopener noreferrer">LegiScan</a>.
+          Bill data from <a className={styles.disclaimerLink} href="https://legiscan.com" target="_blank" rel="noopener noreferrer">LegiScan</a>.
           Personalizations generated by AI.
         </div>
 

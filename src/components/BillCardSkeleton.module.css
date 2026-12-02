@@ -1,0 +1,31 @@
+/* Skeleton lines on BillCard's own line pitch (see BillCardSkeleton.jsx). */
+.card {
+  pointer-events: none;
+}
+
+/* Meta and stage lines: 16px tall, like the 12px mono text they stand in for. */
+.small {
+  height: var(--leading-xs);
+  padding: var(--space-1) 0;
+}
+
+/* The chamber pill: a 16px line, 2px padding and a 1px border each side. */
+.pill {
+  height: calc(var(--leading-xs) + 6px);
+  padding: var(--space-1) 0;
+}
+
+.title > span,
+.action > span {
+  gap: 0;
+}
+
+.title > span > span {
+  height: var(--leading-lg);
+  padding: var(--space-1) 0;
+}
+
+.action > span > span {
+  height: var(--leading-xs);
+  padding: var(--space-1) 0;
+}

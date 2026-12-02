@@ -1,15 +1,33 @@
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useCallback, useEffect, useState } from 'react'
 import { getApiBase } from '../lib/api'
+import { ErrorState } from '../components/ui'
+import TopicLinkList, { TopicLinkListSkeleton } from '../components/TopicLinkList'
 import styles from './TopicPage.module.css'
 
 // The /topics hub. Lists every topic landing page so crawlers (and students)
 // have a single discoverable entry point; also linked from the sitemap. The
 // canonical taxonomy lives in api/topics.js — this page just renders whatever
 // /api/topics returns, so adding a topic there surfaces it here automatically.
+
+// The skeleton's row count: api/topics.js has 14 topics today. A different
+// count only changes how far the list runs, not where it starts.
+const SKELETON_ROWS = 14
+
+// The description line under each title. metaDescription reads "Current
+// education bills in Congress, explained in plain language: school funding,
+// college costs, and student aid." The list keeps what follows the colon
+// ("School funding, college costs, and student aid."), and the whole
+// sentence when there is no colon.
+function topicBlurb(metaDescription = '') {
+  const i = metaDescription.lastIndexOf(': ')
+  const tail = i >= 0 ? metaDescription.slice(i + 2) : metaDescription
+  return tail ? tail[0].toUpperCase() + tail.slice(1) : ''
+}
+
 export default function TopicsIndex() {
   const [topics, setTopics] = useState(null)
-  const [failed, setFailed] = useState(false)
+  const [status, setStatus] = useState('loading') // loading | ready | error
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     document.title = 'Browse Bills by Topic | CapitolKey'
@@ -17,12 +35,19 @@ export default function TopicsIndex() {
 
   useEffect(() => {
     let cancelled = false
+    setStatus('loading')
     fetch(`${getApiBase()}/api/topics`)
       .then((res) => res.ok ? res.json() : Promise.reject())
-      .then((json) => { if (!cancelled) setTopics(json.topics || []) })
-      .catch(() => { if (!cancelled) setFailed(true) })
+      .then((json) => {
+        if (cancelled) return
+        setTopics(json.topics || [])
+        setStatus('ready')
+      })
+      .catch(() => { if (!cancelled) setStatus('error') })
     return () => { cancelled = true }
-  }, [])
+  }, [attempt])
+
+  const retry = useCallback(() => setAttempt((a) => a + 1), [])
 
   return (
     <main className={styles.page}>
@@ -35,26 +60,30 @@ export default function TopicsIndex() {
           </p>
         </header>
 
-        {topics === null && !failed && (
-          <div className={styles.center}><div className={styles.spinner} /></div>
-        )}
-
-        {failed && (
-          <div className={styles.empty}>
-            <p>We couldn't load the topic list. Please try again.</p>
-            <Link to="/search" className={styles.link}>Browse all bills</Link>
+        {status === 'loading' && (
+          <div role="status">
+            <span className={styles.srOnly}>Loading topics</span>
+            <TopicLinkListSkeleton rows={SKELETON_ROWS} columns={2} />
           </div>
         )}
 
-        {topics && topics.length > 0 && (
-          <div className={styles.topicGrid}>
-            {topics.map((t) => (
-              <Link key={t.slug} to={`/topics/${t.slug}`} className={styles.topicCard}>
-                <h2>{t.title}</h2>
-                <p>{t.metaDescription}</p>
-              </Link>
-            ))}
-          </div>
+        {status === 'error' && (
+          <ErrorState
+            title="The topic list didn’t load"
+            body="Check your connection and try again."
+            onRetry={retry}
+          />
+        )}
+
+        {status === 'ready' && (
+          <TopicLinkList
+            columns={2}
+            topics={topics.map((t) => ({
+              to: `/topics/${t.slug}`,
+              label: t.navLabel || t.title,
+              description: topicBlurb(t.metaDescription),
+            }))}
+          />
         )}
       </div>
     </main>

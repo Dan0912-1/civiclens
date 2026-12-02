@@ -60,8 +60,10 @@ export default function BrowseBillCard({ bill, headingLevel = 2, linkState, clam
 
 // Mirrors the card above line for line (meta row, a three-line title, a
 // two-line summary: the typical /api/featured card) so the real card lands
-// in the same space.
-export function BrowseBillCardSkeleton({ summary = true, footer, className = '' }) {
+// in the same space. `row` is the browse-list shape (topic pages, Search):
+// no summary, a two-line title on phones and one line from 601px, the
+// median rows measured on live lists.
+export function BrowseBillCardSkeleton({ row = false, footer, className = '' }) {
   return (
     <Card variant="ruled" padding="md" className={`${styles.billCard} ${className}`} aria-hidden="true">
       <div className={styles.skeletonMeta}>
@@ -69,9 +71,9 @@ export function BrowseBillCardSkeleton({ summary = true, footer, className = '' 
         <Skeleton width="45%" className={styles.skeletonMetaWrap} />
       </div>
       <div className={styles.billTitle}>
-        <span className={`${styles.skeletonTitle} ${styles.skeletonLines}`}><Skeleton lines={3} /></span>
+        <span className={`${styles.skeletonTitle} ${styles.skeletonLines} ${row ? styles.skeletonRowTitle : ''}`}><Skeleton lines={row ? 2 : 3} /></span>
       </div>
-      {summary && <div className={`${styles.billSummary} ${styles.skeletonLines}`}><Skeleton lines={2} /></div>}
+      {!row && <div className={`${styles.billSummary} ${styles.skeletonLines}`}><Skeleton lines={2} /></div>}
       {footer}
     </Card>
   )

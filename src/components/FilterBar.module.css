@@ -1,0 +1,196 @@
+/* One filter bar for Search and the topic pages: who (Congress or a state),
+   then sort and topic, then stage. Chips draw 32px and take a 44px hit area
+   on touch (ui/Chip), so wrapping chip rows keep a 12px row gap: 32 + 12 =
+   44, and no two hit areas overlap. */
+
+.bar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+
+.levelRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.controlRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fieldLabel {
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+/* 44px tall, 16px text (iOS zooms into anything smaller on focus). */
+.select {
+  min-height: var(--control-md);
+  max-width: 100%;
+  padding: 0 var(--space-3);
+  background: var(--white);
+  color: var(--navy);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font-family: var(--font-body);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .select:hover {
+    border-color: var(--navy);
+  }
+}
+
+.select:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 2px var(--focus-gap), 0 0 0 4px var(--focus-ring);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-2);
+}
+
+@media (max-width: 639px) {
+  .bar {
+    align-items: stretch;
+  }
+
+  .level {
+    width: 100%;
+  }
+
+  .level.levelBeside {
+    width: auto;
+  }
+
+  .stateSelect {
+    flex: 1;
+  }
+
+  /* A two-column grid so the labels share one width and the selects line
+     up; each label's pair flows into it. */
+  .controlRow {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .field {
+    display: contents;
+  }
+
+  .controlRow > .chips {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ── Phones: the Filters button and its sheet ─────────────────────────── */
+
+/* The level switch shares its row with the Filters button when both fit. */
+.levelBeside {
+  flex: 1 1 auto;
+}
+
+.filtersButton {
+  flex-shrink: 0;
+}
+
+/* Active-filter count on the button. */
+.badge {
+  composes: tabular from '../styles/numeric.module.css';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--leading-sm);
+  height: var(--leading-sm);
+  margin-left: var(--space-2);
+  padding: 0 var(--space-1);
+  background: var(--navy);
+  color: var(--white);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  font-weight: 700;
+}
+
+.sheetBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.sheetField {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.sheetSelect {
+  width: 100%;
+}
+
+.sheetGroup {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.sheetGroup legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+
+/* In the sheet the chips draw at the full 44px, so nothing depends on a
+   hit area reaching past the scrolling body's edge. */
+.sheetChip {
+  min-height: var(--control-md);
+}
+
+/* The results count above Clear and Apply. */
+.sheetFooter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.sheetActions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.sheetActions > * {
+  flex: 1 1 0;
+}
+
+.count {
+  min-height: var(--leading-sm);
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}

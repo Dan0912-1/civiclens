@@ -153,6 +153,15 @@ const PATHS = {
       <path d="M20 4v7h-7" />
     </>
   ),
+  // Filters: three rules with sliders, for the phone filter panel.
+  filter: (
+    <>
+      <path d="M4 7h3.25M10.75 7H20M4 12h9.25M16.75 12H20M4 17h2.25M9.75 17H20" />
+      <circle cx="9" cy="7" r="1.75" />
+      <circle cx="15" cy="12" r="1.75" />
+      <circle cx="8" cy="17" r="1.75" />
+    </>
+  ),
 }
 
 export const ICON_NAMES = Object.keys(PATHS)

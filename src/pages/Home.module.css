@@ -32,15 +32,6 @@
   padding: var(--space-8) var(--space-6);
 }
 
-/* No bill to show (empty or failed /api/featured): text only. */
-.heroTextOnly {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.heroTextOnly .heroText {
-  max-width: 68ch;
-}
-
 .heroText {
   min-width: 0;
 }
@@ -171,75 +162,6 @@
 
 .topics .sectionHeading {
   margin-bottom: var(--space-4);
-}
-
-/* One column of rows on phones, three columns of rows wider. Each row is
-   ruled above, and the list closes with a rule. */
-.topicList {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  column-gap: var(--space-6);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border-bottom: 1px solid var(--border);
-}
-
-.topicList li {
-  border-top: 1px solid var(--border);
-}
-
-@media (min-width: 720px) {
-  .topicList {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-.topicLink {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: var(--control-lg);
-  padding: var(--space-2) var(--space-1);
-  color: var(--text-primary);
-  text-decoration: none;
-  transition:
-    background-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    transform var(--dur-press) var(--ease-out);
-}
-
-@media (hover: hover) {
-  .topicLink:hover {
-    background: var(--parchment-4);
-  }
-  .topicLink:hover .topicArrow {
-    color: var(--navy);
-  }
-}
-
-.topicLink:focus-visible {
-  outline: 2px solid transparent;
-  box-shadow: 0 0 0 2px var(--focus-gap), 0 0 0 4px var(--focus-ring);
-}
-
-.topicIcon {
-  flex-shrink: 0;
-  color: var(--navy);
-}
-
-.topicLabel {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--text-base);
-  line-height: var(--leading-base);
-  font-weight: 600;
-}
-
-.topicArrow {
-  flex-shrink: 0;
-  color: var(--brass-11);
-  transition: color var(--dur-fast) var(--ease-out);
 }
 
 /* ─── Closing band ─── */

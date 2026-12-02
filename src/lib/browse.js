@@ -2,6 +2,9 @@
 // vocabulary the topic pages and Search show, and the request URL.
 import { getApiBase } from './api'
 
+// Bills per page from /api/bills/browse (api/billBrowse.js BROWSE_PAGE_SIZE).
+export const BROWSE_PAGE_SIZE = 24
+
 export const BROWSE_SORTS = [
   { value: 'important', label: 'Most important' },
   { value: 'recent', label: 'Latest action' },
