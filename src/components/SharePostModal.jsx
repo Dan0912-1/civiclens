@@ -6,6 +6,7 @@ import { resolveProfile } from '../lib/userProfile'
 import { stripBillForPersonalize } from '../lib/billId'
 import { haptic } from '../lib/haptics'
 import Icon from './ui/Icon.jsx'
+import IconButton from './ui/IconButton.jsx'
 import styles from './SharePostModal.module.css'
 
 const PLATFORMS = [
@@ -151,7 +152,7 @@ export default function SharePostModal({ isOpen, onClose, bill, analysis }) {
   return createPortal(
     <div className={styles.overlay} onClick={onClose} onKeyDown={e => { if (e.key === 'Escape') onClose() }}>
       <div ref={modalRef} className={styles.modal} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
-        <button className={styles.closeBtn} onClick={onClose} aria-label="Close">×</button>
+        <span className={styles.closeBtn}><IconButton icon="close" label="Close" onClick={onClose} /></span>
 
         <h2 className={styles.heading}>Share your take</h2>
         <p className={styles.sub}>

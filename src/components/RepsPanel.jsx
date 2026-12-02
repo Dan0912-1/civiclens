@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext'
 import { getApiBase } from '../lib/api'
 import { readCachedProfile, cacheProfile, resolveProfile } from '../lib/userProfile'
 import { decidingChamber, repLookupUrl, STATE_LEGISLATOR_FINDER } from '../lib/billUrl'
+import IconButton from './ui/IconButton.jsx'
 import styles from './RepsPanel.module.css'
 
 // "Contact your rep" used to open a third-party member directory for the
@@ -255,7 +256,7 @@ export default function RepsPanel({ bill, sponsors = [], onClose }) {
         aria-modal="true"
         aria-label="Contact your lawmakers"
       >
-        <button className={styles.closeBtn} onClick={onClose} aria-label="Close">×</button>
+        <span className={styles.closeBtn}><IconButton icon="close" label="Close" onClick={onClose} /></span>
         <h2 className={styles.heading}>{heading}</h2>
         <p className={styles.decides}>{copy.decides}</p>
 

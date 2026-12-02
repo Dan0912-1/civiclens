@@ -1,6 +1,7 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { useAuth } from '../context/AuthContext'
+import Dialog from './ui/Dialog.jsx'
 import styles from './AuthModal.module.css'
 
 // Instagram, Facebook, Messenger, TikTok, Snapchat, LinkedIn, LINE webviews.
@@ -23,56 +24,25 @@ export default function AuthModal({ isOpen, onClose }) {
   const [signupSuccess, setSignupSuccess] = useState(false)
   const [resetSent, setResetSent] = useState(false)
 
-  const modalRef = useRef(null)
-
-  useEffect(() => {
-    if (!isOpen) return
-    const previouslyFocused = document.activeElement
-    const modal = modalRef.current
-    if (!modal) return
-
-    const focusableSelector = 'a[href], button:not([disabled]), textarea, input:not([disabled]), select, [tabindex]:not([tabindex="-1"])'
-    const getFocusable = () => Array.from(modal.querySelectorAll(focusableSelector))
-
-    // Focus first focusable element
-    const focusable = getFocusable()
-    if (focusable.length) focusable[0].focus()
-
-    function handleKeyDown(e) {
-      if (e.key === 'Escape') { handleClose(); return }
-      if (e.key !== 'Tab') return
-      const els = getFocusable()
-      if (!els.length) return
-      const first = els[0]
-      const last = els[els.length - 1]
-      if (e.shiftKey) {
-        if (document.activeElement === first) { e.preventDefault(); last.focus() }
-      } else {
-        if (document.activeElement === last) { e.preventDefault(); first.focus() }
-      }
+  // Start every opening on a clean "Sign in" form. Reset on open, not on
+  // close, so the exit animation doesn't flash the form back to sign-in.
+  const [wasOpen, setWasOpen] = useState(isOpen)
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen)
+    if (isOpen) {
+      setEmail('')
+      setPassword('')
+      setError('')
+      setLoading(false)
+      setSignupSuccess(false)
+      setResetSent(false)
+      setMode('signin')
     }
-
-    modal.addEventListener('keydown', handleKeyDown)
-    return () => {
-      modal.removeEventListener('keydown', handleKeyDown)
-      if (previouslyFocused && previouslyFocused.focus) previouslyFocused.focus()
-    }
-  }, [isOpen])
-
-  if (!isOpen) return null
-
-  function reset() {
-    setEmail('')
-    setPassword('')
-    setError('')
-    setLoading(false)
-    setSignupSuccess(false)
-    setResetSent(false)
-    setMode('signin')
   }
 
+  // ui/Dialog (native <dialog>) handles the backdrop, Escape, the focus
+  // trap and returning focus to whatever opened it.
   function handleClose() {
-    reset()
     onClose()
   }
 
@@ -163,21 +133,15 @@ export default function AuthModal({ isOpen, onClose }) {
   }
 
   return (
-    <div className={styles.overlay} onClick={handleClose} onKeyDown={e => { if (e.key === 'Escape') handleClose() }}>
-      <div ref={modalRef} className={styles.modal} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
-        <button className={styles.closeBtn} onClick={handleClose} aria-label="Close">
-          &times;
-        </button>
-
-        <h2 className={styles.heading}>
-          {mode === 'forgot' ? 'Reset password' : mode === 'signin' ? 'Sign in' : 'Create account'}
-        </h2>
-        <p className={styles.sub}>
-          {mode === 'forgot'
-            ? "Enter your email and we'll send a reset link."
-            : 'Save your profile and bookmark bills between sessions.'}
-        </p>
-
+    <Dialog
+      open={isOpen}
+      onClose={handleClose}
+      title={mode === 'forgot' ? 'Reset password' : mode === 'signin' ? 'Sign in' : 'Create account'}
+      description={mode === 'forgot'
+        ? "Enter your email and we'll send a reset link."
+        : 'Save your profile and bookmark bills between sessions.'}
+      className={styles.dialog}
+    >
         {signupSuccess ? (
           <div className={styles.success}>
             Check your email to confirm your account, then sign in.
@@ -294,7 +258,6 @@ export default function AuthModal({ isOpen, onClose }) {
             </p>
           </>
         )}
-      </div>
-    </div>
+    </Dialog>
   )
 }

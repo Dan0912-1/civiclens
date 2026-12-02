@@ -7,6 +7,7 @@ import { haptic } from '../lib/haptics'
 import { Capacitor } from '@capacitor/core'
 import { Browser } from '@capacitor/browser'
 import { App } from '@capacitor/app'
+import IconButton from './ui/IconButton.jsx'
 import styles from './GoogleAssignModal.module.css'
 
 const isNative = Capacitor.getPlatform() !== 'web'
@@ -191,7 +192,7 @@ export default function GoogleAssignModal({ bill, onClose }) {
       <div className={styles.modal} onClick={e => e.stopPropagation()}>
         <div className={styles.header}>
           <h2 className={styles.title}>Assign in Google Classroom</h2>
-          <button className={styles.close} onClick={onClose} aria-label="Close">×</button>
+          <IconButton icon="close" label="Close" onClick={onClose} className={styles.close} />
         </div>
 
         <p className={styles.billTitle}>{bill.title}</p>

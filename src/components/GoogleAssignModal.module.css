@@ -37,14 +37,7 @@
 }
 
 .close {
-  font-size: var(--text-lg);
-  line-height: 1;
-  color: var(--text-muted);
-  padding: 2px var(--space-2);
-}
-
-@media (hover: hover) {
-  .close:hover { color: var(--navy); }
+  flex-shrink: 0;
 }
 
 .billTitle {
