@@ -286,8 +286,7 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
     <section id="ask" ref={sectionRef} className={styles.qa} aria-labelledby={headingId}>
       <header className={styles.header}>
         <div className={styles.headerText}>
-          <span className={styles.eyebrow}>Ask CapitolKey</span>
-          <h3 id={headingId} className={styles.heading}>Questions about this bill?</h3>
+          <h2 id={headingId} className={styles.heading}>Questions about this bill?</h2>
           <p className={styles.lede}>
             Answers are drawn from the bill&apos;s own text, in plain language. CapitolKey doesn&apos;t take sides.
           </p>

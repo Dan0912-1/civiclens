@@ -1,3 +1,5 @@
+import { EmptyState } from './ui'
+import OfficialLink from './OfficialLink'
 import styles from './OfficialSummary.module.css'
 
 /**
@@ -8,11 +10,13 @@ import styles from './OfficialSummary.module.css'
  * here.
  *
  * @param {{ excerpt: string, hasMore: boolean } | null} summary  null when
- *   no usable summary has been posted; a neutral line says so
+ *   no usable summary has been posted; an empty state says so
  * @param {boolean} isStateBill  labels the source "Official description"
- * @param {() => void} onReadMore  opens the bill's official page
+ * @param {{ kind: string, label: string, href: string } | null} source  the bill's page
+ *   (src/lib/billSources.js), for "read the full summary" and the empty
+ *   state. Never constructed here.
  */
-export default function OfficialSummary({ summary, isStateBill, onReadMore }) {
+export default function OfficialSummary({ summary, isStateBill, source }) {
   return (
     <section className={styles.section} aria-labelledby="official-summary-heading">
       <div className={styles.header}>
@@ -24,16 +28,27 @@ export default function OfficialSummary({ summary, isStateBill, onReadMore }) {
       {summary ? (
         <>
           <p className={styles.text}>{summary.excerpt}</p>
-          {summary.hasMore && onReadMore && (
-            <button type="button" className={styles.more} onClick={onReadMore}>
-              Read the full official summary <span aria-hidden="true">→</span>
-            </button>
+          {summary.hasMore && source && (
+            <OfficialLink href={source.href} variant="quiet" className={styles.more}>
+              Read the full summary on {source.label}
+            </OfficialLink>
           )}
         </>
       ) : (
-        <p className={styles.empty}>
-          No official summary has been posted for this bill yet. The full text is below.
-        </p>
+        <EmptyState
+          icon="document"
+          headingLevel={3}
+          className={styles.empty}
+          title="No official summary yet"
+          body={!source
+            ? 'None has been posted for this bill. The full text is in Official sources below.'
+            : source.kind === 'provider'
+              ? `None has been posted for this bill. Its record is on ${source.label}, a data provider.`
+              : `None has been posted for this bill. ${source.label} has its official record.`}
+          action={source && (
+            <OfficialLink href={source.href}>{source.label}</OfficialLink>
+          )}
+        />
       )}
     </section>
   )
