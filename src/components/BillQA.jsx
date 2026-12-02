@@ -221,12 +221,13 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
   }, [pinned])
 
   // A new question lands just above the question box, which is pinned to
-  // the bottom of the screen once there's a thread (.composerSticky). The
-  // answer's space then sits fully in view, and anything that follows it in
-  // the page (the box's natural place, the rules, the rest of the bill page)
-  // is below the screen, so a long answer growing moves nothing the student
-  // can see. A short answer gives back the rest of the loading space, so the
-  // box rises to meet it: a small jump, accepted.
+  // the bottom of the screen once there's a thread (.composerSticky). While
+  // the answer loads, its space sits fully in view and everything after it
+  // (the box's natural place, the rules, the rest of the bill page) is below
+  // the screen, so a long answer grows under the box and moves nothing the
+  // student can see. A short answer gives back the rest of the loading
+  // space: the box rises to meet it (up to ~58px on a phone) and the top of
+  // the rules shows under it. A small jump, accepted.
   useEffect(() => {
     if (turns.length === turnCountRef.current) return
     turnCountRef.current = turns.length
