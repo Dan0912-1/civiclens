@@ -66,7 +66,7 @@ export default function BrowseBillCard({ bill, headingLevel = 2, linkState, clam
 export function BrowseBillCardSkeleton({ row = false, footer, className = '' }) {
   return (
     <Card variant="ruled" padding="md" className={`${styles.billCard} ${className}`} aria-hidden="true">
-      <div className={styles.skeletonMeta}>
+      <div className={`${styles.skeletonMeta} ${row ? styles.skeletonRowMeta : ''}`}>
         <Skeleton width="55%" />
         <Skeleton width="45%" className={styles.skeletonMetaWrap} />
       </div>

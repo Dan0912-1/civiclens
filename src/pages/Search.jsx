@@ -18,6 +18,8 @@ import LoadMore from '../components/LoadMore'
 import BillCardSkeleton from '../components/BillCardSkeleton'
 import { formatCount, countNoun } from '../lib/formatCount'
 import { makeBillId, stripBillForPersonalize } from '../lib/billId'
+import useFocusAfterLoad from '../lib/useFocusAfterLoad'
+import { sentenceCase } from '../lib/sentenceCase'
 import styles from './Search.module.css'
 
 const API_BASE = getApiBase()
@@ -275,13 +277,13 @@ export default function Search() {
     if (!levelCode) return null
     const sortValue = sortParam(draft.sort)
     const browse = !activeQuery || !!draft.topic || draft.stage !== 'all' || !!sortValue
-    if (!browse) return draft.chamber === 'All' && hasSearched && !loading ? totalResults : null
+    if (!browse) return draft.chamber === 'All' && hasSearched && !loading ? { value: totalResults, noun: 'result' } : null
     const res = await fetch(browseUrl({
       level: levelCode, topic: draft.topic, stage: draft.stage, sort: sortValue || 'important', chamber: draft.chamber, q: activeQuery,
     }, 0), { signal })
     if (!res.ok) return null
     const json = await res.json()
-    return json.total ?? (json.bills || []).length
+    return { value: json.total ?? (json.bills || []).length, noun: 'bill' }
   }
 
   function clearBrowseFilters() {
@@ -505,6 +507,15 @@ export default function Search() {
     }
   }, [user])
 
+  // Focus targets once a retry or the last "Load more" removes its button:
+  // the count line, or the error's heading if it failed again.
+  const containerRef = useRef(null)
+  const listFocusTarget = () => containerRef.current?.querySelector('p[role=status], [role=alert] h2')
+  const armBrowseRetry = useFocusAfterLoad(browseStatus !== 'loading', listFocusTarget)
+  const armBrowseMore = useFocusAfterLoad(!browseLoadingMore, listFocusTarget)
+  const armKeywordRetry = useFocusAfterLoad(!loading, listFocusTarget)
+  const armKeywordMore = useFocusAfterLoad(!loadingMore, listFocusTarget)
+
   const filterLabel = [
     activeTab === 'state'
       ? (US_STATES.find(s => s.code === (selectedState || profile?.state))?.name || 'State')
@@ -517,12 +528,14 @@ export default function Search() {
   const browseMoreSkeletons = browseLoadingMore
     ? Math.max(1, Math.min(BROWSE_PAGE_SIZE, (browse.total ?? 0) - browse.bills.length))
     : 0
-  const keywordMoreSkeletons = loadingMore ? Math.max(1, Math.min(4, totalResults - bills.length)) : 0
+  // Keyword pages are filtered by chamber on the client, so with a chamber
+  // picked a page may add nothing visible: no placeholders then.
+  const keywordMoreSkeletons = loadingMore && chamberFilter === 'All' ? Math.max(1, Math.min(4, totalResults - bills.length)) : 0
   const browseFiltersActive = !!topicFilter || stageFilter !== 'all' || !!sortFilter || chamberFilter !== 'All'
 
   return (
     <main className={styles.page}>
-      <div className={styles.container}>
+      <div className={styles.container} ref={containerRef}>
 
         <div className={styles.header}>
           <h1 className={styles.heading}>Search bills</h1>
@@ -592,7 +605,7 @@ export default function Search() {
           )}
           topic={{
             value: topicFilter,
-            options: topics.map((t) => ({ value: t.slug, label: t.navLabel })),
+            options: topics.map((t) => ({ value: t.slug, label: sentenceCase(t.navLabel) })),
             onChange: (v) => setBrowseFilter({ topic: v }),
           }}
           sort={{
@@ -606,10 +619,10 @@ export default function Search() {
             options: BROWSE_STAGES.filter((st) => !st.stateOnly || activeTab === 'state'),
             onChange: (v) => setBrowseFilter({ stage: v }),
           }}
+          showFilters={!(activeTab === 'state' && !levelCode)}
           defaults={{ topic: '', sort: activeQuery ? 'relevance' : 'important', chamber: 'All', stage: 'all' }}
           onApply={applyPanelFilters}
           countFor={countForFilters}
-          noun={activeQuery && !useBrowse ? 'result' : 'bill'}
         />
 
         {/* ── Browse results (no keyword, or a keyword narrowed by topic/stage/sort) ── */}
@@ -659,7 +672,7 @@ export default function Search() {
                 <ErrorState
                   title="These bills didn’t load"
                   body="Check your connection and try again."
-                  onRetry={loadBrowseFirstPage}
+                  onRetry={() => { armBrowseRetry(); loadBrowseFirstPage() }}
                 />
               )}
 
@@ -680,7 +693,7 @@ export default function Search() {
                       label="Load more bills"
                       loading={browseLoadingMore}
                       failed={browseMoreFailed}
-                      onLoadMore={handleBrowseLoadMore}
+                      onLoadMore={() => { armBrowseMore(); handleBrowseLoadMore() }}
                     />
                   )}
                 </>
@@ -699,7 +712,8 @@ export default function Search() {
 
         {!useBrowse && (<>
         {/* Profile hint */}
-        {!profile && hasSearched && bills.length > 0 && (
+        {/* Shown while results load too, so they don't drop when it appears. */}
+        {!profile && (loading || (hasSearched && bills.length > 0)) && (
           <div className={styles.profileHint}>
             Want personalized explanations?{' '}
             <Link className={styles.profileHintLink} to="/profile" state={{ returnTo: `/search?${searchParams.toString()}` }}>
@@ -725,7 +739,7 @@ export default function Search() {
           <ErrorState
             title="Search didn’t load"
             body={error}
-            onRetry={activeQuery ? () => fetchResults(activeQuery, 1, true) : undefined}
+            onRetry={activeQuery ? () => { armKeywordRetry(); fetchResults(activeQuery, 1, true) } : undefined}
           />
         )}
 
@@ -734,7 +748,9 @@ export default function Search() {
           <>
             <h2 className={styles.srOnly}>Results</h2>
             <p className={styles.meta} role="status" aria-live="polite">
-              {countNoun(totalResults, 'result')} for &ldquo;{activeQuery}&rdquo; &middot; {filterLabel}
+              {totalResults > bills.length
+                ? `Showing ${formatCount(bills.length)} of ${countNoun(totalResults, 'result')}`
+                : countNoun(totalResults, 'result')} for &ldquo;{activeQuery}&rdquo; &middot; {filterLabel}
             </p>
             <div className={styles.grid}>
               {filteredBills.map(bill => {
@@ -760,7 +776,7 @@ export default function Search() {
                 label="Load more results"
                 loading={loadingMore}
                 failed={loadMoreFailed}
-                onLoadMore={handleLoadMore}
+                onLoadMore={() => { armKeywordMore(); handleLoadMore() }}
               />
             )}
           </>

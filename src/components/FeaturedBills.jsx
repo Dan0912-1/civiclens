@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import useFocusAfterLoad from '../lib/useFocusAfterLoad'
 import { Link } from 'react-router-dom'
 import { billHref } from '../lib/billUrl'
 import { federalBillLabel } from '../lib/billLabel'
@@ -16,10 +17,9 @@ import styles from './FeaturedBills.module.css'
  * labelled that way for everyone and left out when the row has none.
  *
  * When every bill has the same score, the score says nothing (live data on
- * 2 Dec 2026: three bills, all 7), so no card shows it. Each card's footer
- * row is always there, holding the topic and, when the scores differ, the
- * score: the skeleton reserves that row, so the loaded card is as tall as
- * its skeleton either way.
+ * 2 Dec 2026: three bills, all 7), so no card shows it. The row's space is
+ * still held, unseen, as it is in the skeleton, so a card is as tall as its
+ * skeleton whether the scores tie or not.
  */
 
 // A /api/featured row in the shape BrowseBillCard takes. The latest action is
@@ -42,17 +42,23 @@ function toCardBill(row) {
 function CivicScore({ score }) {
   const pct = Math.max(0, Math.min(100, (score / 10) * 100))
   return (
-    <span className={styles.score}>
+    <div className={styles.score}>
       <span className={styles.scoreLabel}>Civic impact</span>
       <span className={styles.scoreBar} aria-hidden="true">
         <span className={styles.scoreFill} style={{ width: `${pct}%` }} />
       </span>
       <span className={styles.scoreValue}>{score}/10</span>
-    </span>
+    </div>
   )
 }
 
-const FOOTER_SKELETON = <div className={styles.footerRow} />
+// The score row's space, unseen: the skeleton's footer, and the card's when
+// the scores tie. Same text metrics as the real row, so the same height.
+const FOOTER_SPACE = (
+  <div className={`${styles.score} ${styles.scoreSpace}`} aria-hidden="true">
+    <span className={styles.scoreLabel}>Civic impact</span>
+  </div>
+)
 
 // True when the scores can't tell the bills apart: two or more bills, every
 // one with the same score (or none).
@@ -69,12 +75,7 @@ function FeaturedCard({ row, showScore }) {
       headingLevel={3}
       linkState={{ bill: row.bill_data }}
       clampSummary
-      footer={(
-        <div className={styles.footerRow}>
-          {row.topic_tag && <span className={styles.topic}>{row.topic_tag}</span>}
-          {score != null && <CivicScore score={score} />}
-        </div>
-      )}
+      footer={score != null ? <CivicScore score={score} /> : FOOTER_SPACE}
     />
   )
 }
@@ -107,11 +108,15 @@ const HERO_CAPTION = 'Recent action in Congress'
 // skeleton's exact size (the skeleton stays, unseen, under the message), so
 // the hero doesn't reflow and the page below doesn't jump.
 export function HeroBill({ featured }) {
+  // "Try again" goes away while the request runs: focus then moves to the
+  // "Moving this week" heading, or to this slot if that section is gone.
+  const slotRef = useRef(null)
+  const armFocus = useFocusAfterLoad(featured.status !== 'loading', () => document.getElementById('moving-heading') || slotRef.current)
   if (featured.status === 'loading') {
     return (
       <div className={`${styles.hero} ${featured.skeletonVisible ? '' : styles.waiting}`} aria-hidden="true">
         <p className={styles.heroCaption}>{HERO_CAPTION}</p>
-        <BrowseBillCardSkeleton footer={FOOTER_SKELETON} />
+        <BrowseBillCardSkeleton footer={FOOTER_SPACE} />
       </div>
     )
   }
@@ -119,15 +124,17 @@ export function HeroBill({ featured }) {
   if (!lead) {
     const failed = featured.status === 'error'
     return (
-      <div className={styles.hero}>
+      <div className={styles.hero} ref={slotRef}>
         <p className={styles.heroCaption} aria-hidden="true" />
         <div className={styles.heroFallback}>
-          <BrowseBillCardSkeleton footer={FOOTER_SKELETON} className={styles.heroFallbackFrame} />
-          <div className={styles.heroFallbackBody} role={failed ? 'alert' : undefined}>
+          <BrowseBillCardSkeleton footer={FOOTER_SPACE} className={styles.heroFallbackFrame} />
+          {/* No role=alert: the "Moving this week" ErrorState below already
+              announces the failure. */}
+          <div className={styles.heroFallbackBody}>
             {failed ? (
               <>
                 <p className={styles.heroFallbackText}>This week’s bill isn’t available right now.</p>
-                <Button variant="secondary" iconStart="refresh" onClick={featured.retry}>Try again</Button>
+                <Button variant="secondary" iconStart="refresh" onClick={() => { armFocus(); featured.retry() }}>Try again</Button>
               </>
             ) : (
               <p className={styles.heroFallbackText}>
@@ -144,7 +151,7 @@ export function HeroBill({ featured }) {
     )
   }
   return (
-    <div className={styles.hero}>
+    <div className={styles.hero} ref={slotRef}>
       <h2 className={styles.heroCaption}>{HERO_CAPTION}</h2>
       <FeaturedCard row={lead} showScore={!scoresTie(featured.bills)} />
     </div>
@@ -192,7 +199,7 @@ export default function FeaturedBills({ featured, showProfileHint }) {
         <div role="status">
           <span className={styles.srOnly}>Loading bills moving this week</span>
           <div className={`${styles.billGrid} ${skeletonVisible ? '' : styles.waiting}`} aria-hidden="true">
-            {[0, 1].map(i => <BrowseBillCardSkeleton key={i} footer={FOOTER_SKELETON} />)}
+            {[0, 1].map(i => <BrowseBillCardSkeleton key={i} footer={FOOTER_SPACE} />)}
             {/* Holds the profile hint's line so it doesn't push Search down. */}
             {showProfileHint && <div className={styles.profileHintSpace} />}
           </div>

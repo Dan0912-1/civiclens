@@ -107,6 +107,7 @@
 }
 
 .billNum {
+  composes: tabular from '../styles/numeric.module.css';
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
@@ -204,6 +205,7 @@
 }
 
 .actionDate {
+  composes: tabular from '../styles/numeric.module.css';
   font-style: italic;
 }
 

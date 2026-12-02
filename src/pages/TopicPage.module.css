@@ -88,6 +88,12 @@
   margin-bottom: var(--space-6);
 }
 
+/* /topics: the list's own top rule follows the intro, so no second rule. */
+.heroPlain {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
 .hero h1 {
   font-family: var(--font-display);
   font-size: var(--text-3xl);
@@ -157,8 +163,10 @@
   gap: var(--space-4);
 }
 
+/* One line, so its 44px hit area isn't split across a line break. */
 .link {
   composes: hitTarget from '../styles/hitTarget.module.css';
+  white-space: nowrap;
   color: var(--brass-11);
   font-weight: 600;
   text-decoration: underline;

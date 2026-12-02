@@ -18,21 +18,21 @@ import styles from './FilterBar.module.css'
 //   showFilters  false hides topic, sort, chamber and stage (a state still
 //                has to be picked)
 //
-// Phones (under 640px): the level switch stays in the page; topic, sort,
+// Phones (600px and under, where ui/Dialog docks a sheet to the bottom): the level switch stays in the page; topic, sort,
 // chamber and stage move into a "Filters" button (with a count of the
 // active ones) that opens a sheet. The sheet edits a draft: Apply hands the
 // whole draft to `onApply` in one go, Clear resets the draft to `defaults`.
 //
 //   defaults  { topic, sort, chamber, stage }: the "no filter" values
 //   onApply   (draft) => void
-//   countFor  optional (draft, signal) => Promise<number | null>: how many
-//             bills the draft would show, for the line above Apply
-//   noun      what the count counts ('bill')
+//   countFor  optional (draft, signal) => Promise<{ value, noun } | null>:
+//             how many bills (or results) the draft would show, for the line
+//             above Apply
 export default function FilterBar({
   level, state, note, topic, sort, chamber, stage, showFilters = true,
-  defaults, onApply, countFor, noun = 'bill', className = '',
+  defaults, onApply, countFor, className = '',
 }) {
-  const phone = useMediaQuery('(max-width: 639px)')
+  const phone = useMediaQuery('(max-width: 600px)')
   const collapse = phone && Boolean(onApply && defaults)
   const current = {
     topic: topic?.value ?? '',
@@ -63,7 +63,6 @@ export default function FilterBar({
             stage={stage}
             onApply={onApply}
             countFor={countFor}
-            noun={noun}
           />
         )}
         {state && (
@@ -155,10 +154,10 @@ function StageChips({ stage, value, onChange, chipClassName }) {
 // (ui/Dialog variant="sheet": native <dialog>, so the focus trap, Escape and
 // focus back to the button on close come with it) holding a draft of the
 // filters.
-function FiltersButtonAndSheet({ current, active, defaults, topic, sort, chamber, stage, onApply, countFor, noun }) {
+function FiltersButtonAndSheet({ current, active, defaults, topic, sort, chamber, stage, onApply, countFor }) {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(current)
-  const [count, setCount] = useState({ status: 'idle', value: null })
+  const [count, setCount] = useState({ status: 'idle', value: null, noun: 'bill' })
 
   function openSheet() {
     setDraft(current)
@@ -174,20 +173,25 @@ function FiltersButtonAndSheet({ current, active, defaults, topic, sort, chamber
   useEffect(() => {
     if (!open || !countFor) return undefined
     const controller = new AbortController()
-    setCount((c) => ({ status: 'loading', value: c.value }))
+    setCount((c) => ({ ...c, status: 'loading' }))
     const timer = setTimeout(() => {
       Promise.resolve(countFor(draft, controller.signal))
-        .then((n) => { if (!controller.signal.aborted) setCount({ status: n == null ? 'idle' : 'ready', value: n }) })
-        .catch(() => { if (!controller.signal.aborted) setCount({ status: 'idle', value: null }) })
+        .then((r) => {
+          if (controller.signal.aborted) return
+          setCount(r == null ? { status: 'idle', value: null, noun: 'bill' } : { status: 'ready', value: r.value, noun: r.noun || 'bill' })
+        })
+        .catch(() => { if (!controller.signal.aborted) setCount({ status: 'idle', value: null, noun: 'bill' }) })
     }, 250)
     return () => { clearTimeout(timer); controller.abort() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, draftKey])
 
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }))
+  // Only the settled count goes in the live region; "Counting…" is shown
+  // but not announced, so a run of taps reads out once.
   const countText = count.status === 'ready'
-    ? `${formatCount(count.value)} ${count.value === 1 ? noun : `${noun}s`} match these filters`
-    : count.status === 'loading' ? 'Counting…' : ''
+    ? `${formatCount(count.value)} ${count.value === 1 ? count.noun : `${count.noun}s`} match these filters`
+    : ''
 
   return (
     <>
@@ -210,7 +214,10 @@ function FiltersButtonAndSheet({ current, active, defaults, topic, sort, chamber
         title="Filters"
         footer={(
           <div className={styles.sheetFooter}>
-            <p className={styles.count} role="status" aria-live="polite">{countText}</p>
+            <p className={styles.count}>
+              <span role="status" aria-live="polite">{countText}</span>
+              {count.status === 'loading' && <span aria-hidden="true">Counting…</span>}
+            </p>
             <div className={styles.sheetActions}>
               <Button variant="secondary" onClick={() => setDraft(defaults)}>Clear</Button>
               <Button variant="primary" onClick={() => { onApply(draft); close() }}>Apply</Button>

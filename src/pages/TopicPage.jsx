@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useSearchParams, Link } from 'react-router-dom'
 import { getApiBase } from '../lib/api'
 import { setPageMeta } from '../lib/pageMeta'
+import useFocusAfterLoad from '../lib/useFocusAfterLoad'
+import { sentenceCase } from '../lib/sentenceCase'
 import { Button, EmptyState, ErrorState, Skeleton } from '../components/ui'
 import BrowseBillCard, { BrowseBillCardSkeleton } from '../components/BrowseBillCard'
 import FilterBar from '../components/FilterBar'
@@ -90,7 +92,15 @@ export default function TopicPage() {
   // Cold-load the topic payload so the page renders content on first paint
   // (crawlable). Re-runs when the slug changes.
   const [topicAttempt, setTopicAttempt] = useState(0)
-  const retryTopic = useCallback(() => setTopicAttempt((a) => a + 1), [])
+  // Focus targets once a retry or the last "Load more" removes its button:
+  // the page heading after a topic retry, the count line (or the error's
+  // heading) after the list reloads or grows.
+  const containerRef = useRef(null)
+  const listFocusTarget = () => containerRef.current?.querySelector('p[role=status], [role=alert] h2')
+  const armTopicFocus = useFocusAfterLoad(status !== 'loading', () => containerRef.current?.querySelector('h1'))
+  const armListFocus = useFocusAfterLoad(listStatus !== 'loading', listFocusTarget)
+  const armMoreFocus = useFocusAfterLoad(!loadingMore, listFocusTarget)
+  const retryTopic = useCallback(() => { armTopicFocus(); setTopicAttempt((a) => a + 1) }, [armTopicFocus])
   useEffect(() => {
     let cancelled = false
     setStatus('loading')
@@ -196,7 +206,7 @@ export default function TopicPage() {
     const res = await fetch(browseUrl({ level, topic: slug, sort: draft.sort, stage: draft.stage }, 0), { signal })
     if (!res.ok) return null
     const json = await res.json()
-    return json.total ?? (json.bills || []).length
+    return { value: json.total ?? (json.bills || []).length, noun: 'bill' }
   }
 
   function chooseCongress() {
@@ -257,8 +267,8 @@ export default function TopicPage() {
   if (status === 'notfound' || status === 'error') {
     return (
       <main className={styles.page}>
-        <div className={styles.container}>
-          <Breadcrumb current="Not found" />
+        <div className={styles.container} ref={containerRef}>
+          <Breadcrumb current={status === 'notfound' ? 'Not found' : null} />
           {status === 'notfound' ? (
             <EmptyState
               headingLevel={1}
@@ -281,12 +291,12 @@ export default function TopicPage() {
 
   return (
     <main className={styles.page}>
-      <div className={styles.container}>
-        <Breadcrumb current={topic?.navLabel} />
+      <div className={styles.container} ref={containerRef}>
+        <Breadcrumb current={topic ? sentenceCase(topic.navLabel) : undefined} />
 
         {topic ? (
           <header className={styles.hero}>
-            <h1>{topic.title}</h1>
+            <h1>{sentenceCase(topic.title)}</h1>
             <p className={styles.intro}>{introText}</p>
           </header>
         ) : (
@@ -349,7 +359,7 @@ export default function TopicPage() {
               <ErrorState
                 title="These bills didn’t load"
                 body="Check your connection and try again."
-                onRetry={loadFirstPage}
+                onRetry={() => { armListFocus(); loadFirstPage() }}
               />
             )}
 
@@ -372,7 +382,7 @@ export default function TopicPage() {
                     label="Load more bills"
                     loading={loadingMore}
                     failed={loadMoreFailed}
-                    onLoadMore={handleLoadMore}
+                    onLoadMore={() => { armMoreFocus(); handleLoadMore() }}
                   />
                 )}
               </>
@@ -382,7 +392,7 @@ export default function TopicPage() {
               filtersActive ? (
                 <EmptyState
                   title="No bills match these filters"
-                  body={`No ${topic.navLabel.toLowerCase()} bills in ${where} match this stage and sort. Pick another stage, or clear the filters.`}
+                  body={`No ${topic.navLabel.toLowerCase()} bills in ${where} are at this stage. Pick another stage, or clear the filters.`}
                   action={(
                     <Button variant="secondary" onClick={() => updateFilters({ sort: 'important', stage: 'all' })}>
                       Clear filters
@@ -413,18 +423,18 @@ export default function TopicPage() {
   )
 }
 
-// Home / Topics / current. The current label is a skeleton until the topic
-// loads.
+// Home / Topics / current. `current` undefined: a skeleton while the topic
+// loads; null: no current page (the topic failed to load).
 function Breadcrumb({ current }) {
   return (
     <nav className={styles.breadcrumb} aria-label="Breadcrumb">
       <Link to="/">Home</Link>
       <span className={styles.breadcrumbSep} aria-hidden="true">/</span>
       <Link to="/topics">Topics</Link>
-      <span className={styles.breadcrumbSep} aria-hidden="true">/</span>
-      {current
-        ? <span className={styles.breadcrumbCurrent} aria-current="page">{current}</span>
-        : <span className={styles.breadcrumbSkeleton}><Skeleton width="100%" /></span>}
+      {current !== null && <span className={styles.breadcrumbSep} aria-hidden="true">/</span>}
+      {current === undefined
+        ? <span className={styles.breadcrumbSkeleton}><Skeleton width="100%" /></span>
+        : current && <span className={styles.breadcrumbCurrent} aria-current="page">{current}</span>}
     </nav>
   )
 }

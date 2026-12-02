@@ -73,37 +73,16 @@
   gap: var(--space-3) var(--space-2);
 }
 
-@media (max-width: 639px) {
+/* Phones: the level switch, then the Filters button beside it when both
+   fit (FilterBar.jsx collapses the rest into the sheet at this width). */
+@media (max-width: 600px) {
   .bar {
     align-items: stretch;
   }
 
-  .level {
-    width: 100%;
-  }
-
-  .level.levelBeside {
-    width: auto;
-  }
-
+  /* The state menu takes its own full-width line under the switch. */
   .stateSelect {
-    flex: 1;
-  }
-
-  /* A two-column grid so the labels share one width and the selects line
-     up; each label's pair flows into it. */
-  .controlRow {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    align-items: center;
-  }
-
-  .field {
-    display: contents;
-  }
-
-  .controlRow > .chips {
-    grid-column: 1 / -1;
+    flex: 1 1 100%;
   }
 }
 

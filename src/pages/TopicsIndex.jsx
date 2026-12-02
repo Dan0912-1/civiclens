@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { getApiBase } from '../lib/api'
-import { ErrorState } from '../components/ui'
+import useFocusAfterLoad from '../lib/useFocusAfterLoad'
+import { sentenceCase } from '../lib/sentenceCase'
+import { Button, EmptyState, ErrorState } from '../components/ui'
 import TopicLinkList, { TopicLinkListSkeleton } from '../components/TopicLinkList'
 import styles from './TopicPage.module.css'
 
@@ -47,13 +49,16 @@ export default function TopicsIndex() {
     return () => { cancelled = true }
   }, [attempt])
 
-  const retry = useCallback(() => setAttempt((a) => a + 1), [])
+  // "Try again" disappears while the list reloads: focus lands on the h1.
+  const headingRef = useRef(null)
+  const armFocus = useFocusAfterLoad(status !== 'loading', () => headingRef.current)
+  const retry = useCallback(() => { armFocus(); setAttempt((a) => a + 1) }, [armFocus])
 
   return (
     <main className={styles.page}>
       <div className={styles.container}>
-        <header className={styles.hero}>
-          <h1>Bills by topic</h1>
+        <header className={`${styles.hero} ${styles.heroPlain}`}>
+          <h1 ref={headingRef}>Bills by topic</h1>
           <p className={styles.intro}>
             Pick a topic to see the legislation moving in Congress right now,
             explained in plain language. Every page is nonpartisan and free to read.
@@ -75,12 +80,16 @@ export default function TopicsIndex() {
           />
         )}
 
-        {status === 'ready' && (
+        {status === 'ready' && topics.length === 0 && (
+          <EmptyState title="No topics yet" body="Every bill is still on the search page." action={<Button variant="secondary" to="/search">Search bills</Button>} />
+        )}
+
+        {status === 'ready' && topics.length > 0 && (
           <TopicLinkList
             columns={2}
             topics={topics.map((t) => ({
               to: `/topics/${t.slug}`,
-              label: t.navLabel || t.title,
+              label: sentenceCase(t.navLabel || t.title),
               description: topicBlurb(t.metaDescription),
             }))}
           />

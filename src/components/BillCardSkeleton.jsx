@@ -12,7 +12,7 @@ export default function BillCardSkeleton({ personalize = true }) {
       <div className={styles.accentLine} />
       <div className={styles.cardHeader}>
         <Skeleton width="50%" className={sk.small} />
-        <Skeleton width="20%" className={sk.pill} />
+        <span className={`${styles.chamber} ${sk.ghost}`}>Senate</span>
       </div>
       <div className={styles.miniProgress}>
         <Skeleton width="35%" className={sk.small} />

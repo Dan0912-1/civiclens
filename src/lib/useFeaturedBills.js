@@ -4,11 +4,12 @@ import useSkeletonTiming from './useSkeletonTiming'
 
 // GET /api/featured, fetched once for Home: the hero shows the first bill and
 // "Moving this week" the rest. A daily job (6:00 UTC, api/server.js
-// refreshCuratedBills) fills the `curated_bills` table with the 50 most
-// recently updated bills from Congress.gov. /api/featured (api/server.js
-// buildFeaturedBills) keeps the ones whose latest action falls in the last 14
-// days, newest action first, sorts them by civic score (a stable sort, so
-// ties stay newest-action first) and takes three from different topics.
+// refreshCuratedBills) upserts the 50 most recently updated bills from
+// Congress.gov into the `curated_bills` table (rows are kept, not pruned).
+// /api/featured (api/server.js buildFeaturedBills) reads up to 120 of them
+// whose latest action falls in the last 14 days, newest action first, sorts
+// them by civic score (a stable sort, so ties stay newest-action first) and
+// takes three, from different topics where it can.
 //
 // `status` already includes the Phase 3 skeleton timing, so every reader
 // (hero, section, Home's layout) switches at the same moment:

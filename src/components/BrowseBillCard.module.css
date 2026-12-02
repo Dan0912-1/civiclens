@@ -117,6 +117,12 @@
   padding: var(--space-1) 0;
 }
 
+/* Browse rows: the meta row wraps on a phone to a tag line and a 16px
+   status line, shorter than the hero card's. */
+.skeletonRowMeta > span {
+  height: var(--leading-sm);
+}
+
 /* Browse rows: one title line from 601px (it reads as a full line). */
 @media (min-width: 601px) {
   .skeletonRowTitle > span > span:nth-child(2) {
