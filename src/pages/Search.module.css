@@ -92,6 +92,86 @@
   max-width: 560px;
 }
 
+/* ── Browse filters (topic, sort, stage) ─────────── */
+.browseControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.selectLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+}
+
+.stageBar {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  /* 12px rows so each chip's 44px touch area clears the next row */
+  gap: var(--space-3) var(--space-2);
+}
+
+/* Popular searches above the browse list */
+.suggestionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-2);
+  margin-bottom: var(--space-5);
+}
+
+.suggestionLead {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  margin-right: var(--space-1);
+}
+
+/* Keyword + browse filter: say the match is narrower than full search */
+.modeNote {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--amber);
+  border-radius: var(--radius-card);
+  padding: var(--space-3) var(--space-4);
+  margin: 0 0 var(--space-5);
+}
+
+.modeNoteLink {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--amber-dark);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.modeNoteLink:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Browse results: one column of compact cards */
+.browseList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
 /* ── Meta ─────────────────────────────────────────── */
 .meta {
   font-size: var(--text-sm);

@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useSearchParams, Link } from 'react-router-dom'
 import { getApiBase } from '../lib/api'
 import { setPageMeta } from '../lib/pageMeta'
-import { Button, Chip, Tag, SegmentedControl, EmptyState, ErrorState } from '../components/ui'
+import { Button, Chip, SegmentedControl, EmptyState, ErrorState } from '../components/ui'
+import BrowseBillCard from '../components/BrowseBillCard'
 import { readCachedProfile } from '../lib/userProfile'
 import { US_STATES, stateNameFor, levelPhrase } from '../lib/usStates'
+import { BROWSE_SORTS, BROWSE_STAGES, isBrowseSort, validStage, browseUrl } from '../lib/browse'
 import styles from './TopicPage.module.css'
 
 function setCanonical(href) {
@@ -24,22 +26,6 @@ function setCanonical(href) {
     else el.removeAttribute('href')
   }
 }
-
-const SORTS = [
-  { value: 'important', label: 'Most important' },
-  { value: 'recent', label: 'Latest action' },
-]
-
-const STAGES = [
-  { value: 'all', label: 'All stages' },
-  { value: 'introduced', label: 'Introduced' },
-  { value: 'committee', label: 'In committee' },
-  { value: 'passed', label: 'Passed a chamber' },
-  { value: 'law', label: 'Became law' },
-  // Federal bills that failed drop out of the curated pool, so this only
-  // means something for states.
-  { value: 'stopped', label: 'Stopped', stateOnly: true },
-]
 
 const STATE_PREF_KEY = 'ck_browse_state'
 
@@ -61,21 +47,13 @@ function readFilters(searchParams) {
   const rawLevel = (searchParams.get('level') || 'us').toUpperCase()
   const level = rawLevel === 'US' || !stateNameFor(rawLevel) ? 'US' : rawLevel
   const sortRaw = searchParams.get('sort')
-  const sort = SORTS.some((s) => s.value === sortRaw) ? sortRaw : 'important'
-  const stageRaw = searchParams.get('stage')
-  const stageDef = STAGES.find((s) => s.value === stageRaw)
-  const stage = stageDef && (!stageDef.stateOnly || level !== 'US') ? stageRaw : 'all'
+  const sort = isBrowseSort(sortRaw) ? sortRaw : 'important'
+  const stage = validStage(searchParams.get('stage'), level)
   return { level, sort, stage }
 }
 
 function isDefaultFilters({ level, sort, stage }) {
   return level === 'US' && sort === 'important' && stage === 'all'
-}
-
-function browseUrl(slug, { level, sort, stage }, offset) {
-  const qs = new URLSearchParams({ topic: slug, level, sort, offset: String(offset) })
-  if (stage !== 'all') qs.set('stage', stage)
-  return `${getApiBase()}/api/bills/browse?${qs}`
 }
 
 export default function TopicPage() {
@@ -138,7 +116,7 @@ export default function TopicPage() {
     const controller = new AbortController()
     abortRef.current = controller
     setListStatus('loading')
-    fetch(browseUrl(slug, filters, 0), { signal: controller.signal })
+    fetch(browseUrl({ ...filters, topic: slug }, 0), { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('browse failed'))))
       .then((json) => {
         if (controller.signal.aborted) return
@@ -167,7 +145,7 @@ export default function TopicPage() {
     setLoadingMore(true)
     setLoadMoreFailed(false)
     try {
-      const res = await fetch(browseUrl(slug, filters, list.nextOffset), { signal: controller.signal })
+      const res = await fetch(browseUrl({ ...filters, topic: slug }, list.nextOffset), { signal: controller.signal })
       if (!res.ok) throw new Error('browse failed')
       const json = await res.json()
       if (controller.signal.aborted) return
@@ -191,8 +169,7 @@ export default function TopicPage() {
   // stays canonical.
   function updateFilters(next) {
     const merged = { ...filters, ...next }
-    const stageDef = STAGES.find((s) => s.value === merged.stage)
-    if (stageDef?.stateOnly && merged.level === 'US') merged.stage = 'all'
+    merged.stage = validStage(merged.stage, merged.level)
     const params = {}
     if (merged.level !== 'US') params.level = merged.level.toLowerCase()
     if (merged.sort !== 'important') params.sort = merged.sort
@@ -277,7 +254,7 @@ export default function TopicPage() {
     ? 'Here is what is moving in Congress right now, explained in plain language.'
     : `Here is what is moving in the ${stateName} legislature right now, explained in plain language.`
   const introText = `${topic.introBody ?? topic.intro} ${topic.introBody ? scopeSentence : ''}`.trim()
-  const visibleStages = STAGES.filter((s) => !s.stateOnly || level !== 'US')
+  const visibleStages = BROWSE_STAGES.filter((s) => !s.stateOnly || level !== 'US')
   const filtersActive = sort !== 'important' || stage !== 'all'
   const { bills, total, hasMore } = list
 
@@ -351,7 +328,7 @@ export default function TopicPage() {
                   value={sort}
                   onChange={(e) => updateFilters({ sort: e.target.value })}
                 >
-                  {SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                  {BROWSE_SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
                 </select>
               </label>
             </div>
@@ -377,28 +354,7 @@ export default function TopicPage() {
                 </p>
                 <div className={styles.billList}>
                   {bills.map((bill) => (
-                    <Link key={bill.id} to={bill.path} className={styles.billCard}>
-                      <div className={styles.billMeta}>
-                        <Tag tone={bill.jurisdiction === 'US' ? 'navy' : 'brass'} className={styles.levelTag}>
-                          {bill.jurisdictionLabel || (bill.jurisdiction === 'US' ? 'U.S. Congress' : stateNameFor(bill.jurisdiction))}
-                        </Tag>
-                        <span className={styles.billLabel}>{bill.billLabel}</span>
-                        {bill.statusLabel && (
-                          <>
-                            <span className={styles.metaDot}>·</span>
-                            <span className={styles.statusBadge}>{bill.statusLabel}</span>
-                          </>
-                        )}
-                        {bill.latestActionDate && (
-                          <>
-                            <span className={styles.metaDot}>·</span>
-                            <span>{bill.latestActionDate}</span>
-                          </>
-                        )}
-                      </div>
-                      <h2 className={styles.billTitle}>{bill.title}</h2>
-                      {bill.summary && <p className={styles.billSummary}>{bill.summary}</p>}
-                    </Link>
+                    <BrowseBillCard key={bill.id} bill={bill} />
                   ))}
                 </div>
 
