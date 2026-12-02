@@ -38,7 +38,8 @@ export default function OfficialLink({ href, children, variant = 'secondary', cl
       {...rest}
     >
       {children}
-      <span className={styles.srOnly}> (opens in a new tab)</span>
+      {/* Native opens the in-app browser, not a tab. */}
+      {!isNative() && <span className={styles.srOnly}> (opens in a new tab)</span>}
     </Button>
   )
 }

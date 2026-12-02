@@ -32,7 +32,7 @@
   align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
-  margin-bottom: var(--space-4);
+  margin-top: var(--space-3);
 }
 
 .billId {
@@ -488,8 +488,8 @@
   margin-top: var(--space-5);
   padding-top: var(--space-4);
   border-top: 1px solid var(--border-light);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
   color: var(--text-muted);
   text-align: center;
 }
@@ -1107,7 +1107,7 @@
 }
 
 .skeletonMeta {
-  margin-bottom: var(--space-4);
+  margin-top: var(--space-3);
 }
 
 .skeletonTitleLine {
@@ -1230,6 +1230,16 @@
   }
 }
 
+/* The detail request failed but the bill came from the feed: the error
+   takes the summary's place, as a card like the rest. */
+.inlineError {
+  margin-bottom: var(--space-6);
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-top: 2px solid var(--navy);
+  border-radius: var(--radius-card);
+}
+
 .errorBack {
   display: flex;
   justify-content: center;
@@ -1293,30 +1303,25 @@
     min-height: auto;
   }
   .container { max-width: 100%; }
-  .back, .bookmarkBtn, .shareBtn, .repBtn,
-  .markCompleteBtn, .meaningAction, .expandBtn,
-  .assignmentBanner, .sourceAttribution { display: none !important; }
-  .card {
-    box-shadow: none;
-    border: 1px solid var(--parchment-7);
-    break-inside: avoid;
-  }
-  .analysisSection {
+  /* Controls don't print; the record does. */
+  .backBtn, .footer, .historyToggle, .historyMore,
+  .markCompleteBtn, .meaningAction, .actionRepBtn,
+  .assignmentBanner, .sourceAttribution, .billTextLaunchButton { display: none !important; }
+  .progressSection, .meaningSection, .metaSection, .sourcesSection,
+  .scenario, .actionCard {
     box-shadow: none;
     border: 1px solid var(--parchment-7);
     break-inside: avoid;
   }
   .actionsGrid { break-inside: avoid; }
-  .actionCard {
-    box-shadow: none;
-    border: 1px solid var(--parchment-7);
-    break-inside: avoid;
+  .title {
+    font-size: var(--text-lg);
+    line-height: var(--leading-lg);
   }
-  .title { font-size: var(--text-lg);
- line-height: var(--leading-lg); }
-  .headline { font-size: var(--text-md);
- line-height: var(--leading-md); }
-  .summaryBody, .passFailBody { font-size: var(--text-sm); line-height: var(--leading-sm); }
+  .headline {
+    font-size: var(--text-md);
+    line-height: var(--leading-md);
+  }
 }
 
 /* In-app answer to an AI action's "find your representative" link. The action

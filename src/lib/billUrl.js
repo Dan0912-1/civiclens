@@ -35,7 +35,9 @@ export const FEDERAL_TYPE_PATHS = {
  */
 export function congressGovUrl(congress, type, number) {
   const path = FEDERAL_TYPE_PATHS[String(type ?? '').toLowerCase().replace(/\./g, '')]
-  if (!path || !congress || number == null) return null
+  // State routes carry a placeholder congress of '0'; there is no 0th
+  // Congress, so never build a link for one.
+  if (!path || !(Number(congress) > 0) || number == null) return null
   return `https://www.congress.gov/bill/${congress}th-congress/${path}/${number}`
 }
 

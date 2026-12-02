@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { billPageTitle, billPageDescription, setPageMeta, formatBillNumber } from '../lib/pageMeta'
 import { useAuth } from '../context/AuthContext'
@@ -25,7 +25,7 @@ import { isReadBillAction, splitActionText } from '../lib/actionLinks'
 import { describeLatestAction } from '../lib/actionDate'
 import { formatBillText } from '../lib/billText'
 import { officialSummaryExcerpt } from '../lib/billSummary'
-import { billSources } from '../lib/billSources'
+import { billSources, describeSource } from '../lib/billSources'
 import { SKELETON_SHOW_DELAY_MS, SKELETON_MIN_VISIBLE_MS } from '../lib/routeLoader'
 import { Button, Card, EmptyState, ErrorState, Icon, IconButton, Skeleton, Tag } from '../components/ui'
 import OfficialLink from '../components/OfficialLink'
@@ -245,6 +245,11 @@ export default function BillDetail() {
   // The reader's exit is playing (ui/Dialog's pattern): it unmounts when the
   // exit animation ends.
   const [readerClosing, setReaderClosing] = useState(false)
+  // Whatever opened the reader ("Read full text", or the Ask section), so
+  // focus goes back there; and whether a route change closed it, in which
+  // case focus isn't moved at all (it would scroll the new bill).
+  const readerOpenerRef = useRef(null)
+  const readerResetRef = useRef(false)
   const [showDeletedText, setShowDeletedText] = useState(false)
   const [repsOpen, setRepsOpen] = useState(false)
   // Bumped by the error state's "Try again" to re-run the detail fetch.
@@ -269,6 +274,7 @@ export default function BillDetail() {
     setFullText(null)
     setFullTextLoading(false)
     setFullTextUnavailable(false)
+    if (fullTextOpen) readerResetRef.current = true
     setFullTextOpen(false)
     setReaderClosing(false)
     setShowDeletedText(false)
@@ -314,7 +320,13 @@ export default function BillDetail() {
     return () => {
       document.body.style.overflow = previousOverflow
       document.removeEventListener('keydown', handleReaderKeyDown)
-      billTextTriggerRef.current?.focus()
+      if (readerResetRef.current) {
+        readerResetRef.current = false
+        return
+      }
+      const opener = readerOpenerRef.current
+      const target = opener?.isConnected && opener !== document.body ? opener : billTextTriggerRef.current
+      target?.focus({ preventScroll: true })
     }
   }, [fullTextOpen])
 
@@ -499,10 +511,15 @@ export default function BillDetail() {
   // Congress.gov or the state legislature. This keeps the reading flow in the
   // app instead of bouncing users out to a third-party site.
   async function handleOpenFullText() {
+    readerOpenerRef.current = document.activeElement
     if (fullText || fullTextUnavailable) {
       setFullTextOpen(true)
       return
     }
+    // The text for this route only: a response that lands after the student
+    // moved to another bill is dropped.
+    const routeId = currentRouteIdRef.current
+    const isCurrent = () => currentRouteIdRef.current === routeId
     setFullTextOpen(true)
     setFullTextLoading(true)
     setFullTextUnavailable(false)
@@ -514,8 +531,10 @@ export default function BillDetail() {
         ? `${API_BASE}/api/bill/${congress}/${type}/${number}/text?legiscan_id=${legiscanId}`
         : `${API_BASE}/api/bill/${congress}/${type}/${number}/text`
       const resp = await fetch(url, { signal: AbortSignal.timeout(15000) })
+      if (!isCurrent()) return
       if (resp.ok) {
         const data = await resp.json()
+        if (!isCurrent()) return
         if (data?.text) {
           setFullText({ text: data.text, wordCount: data.wordCount || 0, version: data.version || '' })
         } else {
@@ -527,9 +546,9 @@ export default function BillDetail() {
         setFullTextUnavailable(true)
       }
     } catch {
-      setFullTextUnavailable(true)
+      if (isCurrent()) setFullTextUnavailable(true)
     } finally {
-      setFullTextLoading(false)
+      if (isCurrent()) setFullTextLoading(false)
     }
   }
 
@@ -898,6 +917,9 @@ export default function BillDetail() {
   // Official sources, named by the site each URL is on (Congress.gov, the
   // state legislature, or a data provider such as LegiScan).
   const sourceStateCode = isStateBillPage ? headerState : ''
+  // The reader's link, named by its site: a data provider is never called the
+  // original source.
+  const readerSource = billTextUrl ? describeSource(billTextUrl, { stateCode: sourceStateCode }) : null
   const sources = billSources([federalPage, givenUrl, detail?.textUrl], { stateCode: sourceStateCode })
   // Where "read the full summary" and the empty summary point: the bill's own
   // page when we have one.
@@ -945,10 +967,10 @@ export default function BillDetail() {
         <div className={`${styles.container} ${pageSkeleton.visible ? '' : styles.skeletonWaiting}`} aria-hidden="true">
           <Skeleton width="140px" height="var(--control-md)" className={styles.skeletonBack} />
           <div className={styles.header}>
-            <Skeleton width="45%" className={styles.skeletonMeta} />
             <Skeleton width="92%" height="var(--leading-2xl)" className={styles.skeletonTitleLine} />
             <Skeleton width="70%" height="var(--leading-2xl)" className={styles.skeletonTitleLine} />
             <Skeleton width="60%" className={styles.skeletonStatus} />
+            <Skeleton width="45%" className={styles.skeletonMeta} />
           </div>
           <Card variant="ruled" className={styles.skeletonCard}>
             <Skeleton width="45%" height="var(--leading-lg)" className={styles.skeletonHeading} />
@@ -1077,20 +1099,6 @@ export default function BillDetail() {
         )}
 
         <div className={styles.header}>
-          <div className={styles.headerMeta}>
-            <span className={styles.billId}>
-              {billHeaderLabel}
-            </span>
-            {/* Chamber stays neutral: no House red or Senate blue here. */}
-            <Tag tone="neutral">
-              {bill?.originChamber || detail?.originChamber || 'Congress'}
-            </Tag>
-            {analysis && (
-              <Tag tone="navy" className={topicClass}>
-                {analysis.topic_tag}
-              </Tag>
-            )}
-          </div>
           <h1 className={styles.title}>{displayTitle}</h1>
           {headerAction && (() => {
             // A future date is an effective date or a scheduled event, not the last action.
@@ -1102,6 +1110,21 @@ export default function BillDetail() {
               </p>
             )
           })()}
+          {/* Which bill, after the title rather than as a label over it. The
+              chamber stays neutral: no House red or Senate blue here. */}
+          <div className={styles.headerMeta}>
+            <span className={styles.billId}>
+              {billHeaderLabel}
+            </span>
+            <Tag tone="neutral">
+              {bill?.originChamber || detail?.originChamber || 'Congress'}
+            </Tag>
+            {analysis && (
+              <Tag tone="navy" className={topicClass}>
+                {analysis.topic_tag}
+              </Tag>
+            )}
+          </div>
         </div>
 
         {/* What this bill does: the official summary, no profile needed.
@@ -1116,6 +1139,13 @@ export default function BillDetail() {
             <Skeleton width="45%" height="var(--leading-lg)" className={styles.skeletonHeading} />
             <Skeleton lines={3} />
           </Card>
+        ) : error && !detail ? (
+          <ErrorState
+            title="The bill’s details didn’t load"
+            body={error}
+            onRetry={retryDetail}
+            className={styles.inlineError}
+          />
         ) : detail ? (
           <OfficialSummary
             summary={officialSummary}
@@ -1304,9 +1334,8 @@ export default function BillDetail() {
           ) : personalizationError ? (
             <div className={styles.meaningState} role="status">
               <p>
-                Your personal summary is taking longer than usual. The bill&apos;s
-                details, progress and full text are on this page, and you can
-                still ask questions about it.
+                We couldn&apos;t write your personal summary just now. Everything
+                else on this page works without it.
               </p>
               <Button
                 variant="secondary"
@@ -1438,7 +1467,7 @@ export default function BillDetail() {
             <div className={styles.billTextCardCopy}>
               <h3 id="bill-text-card-heading" className={styles.billTextHeading}>Read the full bill</h3>
               <p className={styles.billTextDescription}>
-                A focused, readable copy of the official text, without leaving CapitolKey.
+                Opens the bill’s text here, when we have a copy.
               </p>
             </div>
             <Button
@@ -1462,7 +1491,9 @@ export default function BillDetail() {
                   <span className={styles.sourceNote}>
                     {source.kind === 'provider'
                       ? 'Data provider'
-                      : source.href === detail?.textUrl ? 'Official bill text' : 'Official bill page'}
+                      : source.kind === 'other'
+                        ? 'Linked from the bill’s record'
+                        : source.href === detail?.textUrl ? 'Official bill text' : 'Official bill page'}
                   </span>
                 </li>
               ))}
@@ -1493,14 +1524,14 @@ export default function BillDetail() {
                   </p>
                 </div>
                 <div className={styles.billTextReaderActions}>
-                  {billTextUrl && (
+                  {readerSource && (
                     <OfficialLink
-                      href={billTextUrl}
+                      href={readerSource.href}
                       variant="quiet"
                       inverse
                       className={styles.billTextOriginalButton}
                     >
-                      Original
+                      {readerSource.shortLabel}
                     </OfficialLink>
                   )}
                   <IconButton
@@ -1514,7 +1545,7 @@ export default function BillDetail() {
                 </div>
               </header>
 
-              <div className={styles.billTextReaderScroll} aria-live="polite">
+              <div className={styles.billTextReaderScroll}>
                 {fullText ? (
                   <>
                     <div className={styles.billTextReaderMeta}>
@@ -1552,16 +1583,18 @@ export default function BillDetail() {
                   </>
                 ) : fullTextUnavailable ? (
                   <EmptyState
-                    icon="alert"
+                    icon="document"
                     headingLevel={3}
                     className={styles.billTextUnavailable}
                     title="We don’t have a readable copy yet"
-                    body={billTextUrl
-                      ? 'The original source still has the complete bill text.'
-                      : 'There is no copy of the full text to link to yet.'}
-                    action={billTextUrl && (
-                      <OfficialLink href={billTextUrl} variant="primary">
-                        Read on the original source
+                    body={!readerSource
+                      ? 'There is no copy of the bill text to link to yet.'
+                      : readerSource.kind === 'provider'
+                        ? `Try the bill’s page on ${readerSource.label}, a data provider.`
+                        : `Try the bill on ${readerSource.label}.`}
+                    action={readerSource && (
+                      <OfficialLink href={readerSource.href} variant="primary">
+                        Open on {readerSource.label}
                       </OfficialLink>
                     )}
                   />

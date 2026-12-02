@@ -41,10 +41,12 @@ export default function OfficialSummary({ summary, isStateBill, source }) {
           className={styles.empty}
           title="No official summary yet"
           body={!source
-            ? 'None has been posted for this bill. The full text is in Official sources below.'
+            ? 'None has been posted for this bill.'
             : source.kind === 'provider'
               ? `None has been posted for this bill. Its record is on ${source.label}, a data provider.`
-              : `None has been posted for this bill. ${source.label} has its official record.`}
+              : source.kind === 'other'
+                ? 'None has been posted for this bill.'
+                : `None has been posted for this bill. ${source.label} has its official record.`}
           action={source && (
             <OfficialLink href={source.href}>{source.label}</OfficialLink>
           )}
