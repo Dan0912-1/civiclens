@@ -234,6 +234,9 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
   // Typed questions validate inline; over the limit, the hint below already
   // says so (and ask() refuses it).
   function askTyped() {
+    // Ask pressed again while an answer loads: the box is already empty, so
+    // the too-short message would be wrong. Nothing to do.
+    if (inFlightRef.current) return
     if (limited) {
       setHeldByLimit(true)
       return
@@ -253,7 +256,8 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
     // answer to something the student didn't ask.
     if (q.length < 3 || q.length > MAX_CHARS || inFlightRef.current || limited) return
     inFlightRef.current = true
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    // A retry keeps its turn (same id, same place in the thread).
+    const id = replaceId || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const history = turns
       .filter(t => t.status === 'done' && t.answer && t.id !== replaceId)
       .slice(-HISTORY_TURNS)
@@ -263,7 +267,9 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
       // carries its lists, which are what "simplify that" means there.
       .map(t => ({ q: t.q, a: historyAnswer(t), kind: t.kind, quote: t.quote || undefined }))
 
-    setTurns(prev => [...prev.filter(t => t.id !== replaceId), { id, q, status: 'pending' }])
+    setTurns(prev => (replaceId
+      ? prev.map(t => (t.id === replaceId ? { id, q, status: 'pending' } : t))
+      : [...prev, { id, q, status: 'pending' }]))
     if (source === 'typed') setInput('')
     setBusy(true)
 
@@ -332,15 +338,36 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
     }
   }
 
-  // A suggestion chip goes away once it's used (the starters when the thread
-  // starts, follow-ups when the next question is added), which would drop
-  // focus to <body>. Keyboard users land in the question box instead. A tap
-  // on a touch screen doesn't move focus there: it would pop the keyboard
-  // over the answer being read.
+  // A suggestion chip or Try again goes away once it's used (the starters
+  // when the thread starts, follow-ups when the next question is added, Try
+  // again when its turn goes back to pending), which would drop focus to
+  // <body>. Focus lands in the question box instead. A tap on a touch screen
+  // would pop the keyboard over the answer being read, so there focus goes
+  // to the question line it asked (no keyboard).
+  function keepFocus(e, turnId) {
+    let tapped = false
+    try { tapped = e.detail > 0 && window.matchMedia('(pointer: coarse)').matches } catch { /* old browsers */ }
+    if (!tapped) {
+      textareaRef.current?.focus({ preventScroll: true })
+      return
+    }
+    requestAnimationFrame(() => {
+      const turns = sectionRef.current?.querySelectorAll('[data-question]')
+      const target = turnId
+        ? sectionRef.current?.querySelector(`[data-question="${CSS.escape(turnId)}"]`)
+        : turns?.[turns.length - 1]
+      target?.focus({ preventScroll: true })
+    })
+  }
+
   function askChip(e, text, source) {
-    const tapped = e.detail > 0 && window.matchMedia?.('(pointer: coarse)').matches
-    if (!tapped) textareaRef.current?.focus({ preventScroll: true })
+    keepFocus(e)
     ask(text, source)
+  }
+
+  function retry(e, turn) {
+    keepFocus(e, turn.id)
+    ask(turn.q, 'retry', { replaceId: turn.id })
   }
 
   async function sendFlag(turn, reason) {
@@ -383,7 +410,7 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
   const last = turns[turns.length - 1]
   const remaining = MAX_CHARS - input.length
   const overLimit = remaining < 0
-  const limitMessage = turns.find(t => t.status === 'limited')?.error || RATE_LIMITED
+  const limitMessage = [...turns].reverse().find(t => t.status === 'limited')?.error || RATE_LIMITED
   const starterLabelId = `${headingId}-starters`
 
   return (
@@ -416,7 +443,7 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
         <ol className={`${styles.thread} ph-no-capture`} aria-live="polite">
           {turns.map(t => (
             <li key={t.id} ref={t === last ? lastTurnRef : null} className={styles.turn}>
-              <p className={styles.question}><span className={styles.srOnly}>You asked: </span>{t.q}</p>
+              <p className={styles.question} data-question={t.id} tabIndex={-1}><span className={styles.srOnly}>You asked: </span>{t.q}</p>
 
               <div className={`${styles.answerBody} ${t.status === 'pending' ? styles.answerPending : ''}`}>
                 {/* Holds about the space a typical answer takes, so the page
@@ -434,7 +461,7 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
                       <Icon name="alert" size={20} className={styles.errorIcon} />
                       <span>{t.error}</span>
                     </p>
-                    <Button variant="secondary" iconStart="refresh" onClick={() => ask(t.q, 'retry', { replaceId: t.id })} disabled={busy || limited}>
+                    <Button variant="secondary" iconStart="refresh" onClick={e => retry(e, t)} disabled={busy || limited}>
                       Try again
                     </Button>
                   </div>
@@ -449,7 +476,7 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
                       <span>{t.error}</span>
                     </p>
                     {!limited && (
-                      <Button variant="secondary" iconStart="refresh" onClick={() => ask(t.q, 'retry', { replaceId: t.id })} disabled={busy}>
+                      <Button variant="secondary" iconStart="refresh" onClick={e => retry(e, t)} disabled={busy}>
                         Try again
                       </Button>
                     )}

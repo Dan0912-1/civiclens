@@ -91,7 +91,7 @@
   line-height: var(--leading-sm);
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
+  transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
 }
 
 @media (hover: hover) {
@@ -127,6 +127,10 @@
 .turn + .turn {
   padding-top: var(--space-5);
   border-top: 1px solid var(--border-light);
+}
+
+.question:focus {
+  outline: none;
 }
 
 .question {
@@ -588,11 +592,6 @@
 
   .answerBody {
     padding-left: var(--space-2);
-  }
-
-  .chip {
-    font-size: var(--text-sm);
-    line-height: var(--leading-sm);
   }
 }
 

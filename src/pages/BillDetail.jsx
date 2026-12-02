@@ -1391,7 +1391,7 @@ export default function BillDetail() {
             user={user}
             onOpenFullText={handleOpenFullText}
             sourceUrl={quoteSource?.href}
-            sourceName={quoteSource?.label}
+            sourceName={quoteSource && (quoteSource.label === 'Congress.gov' ? quoteSource.label : `the ${quoteSource.label}`)}
           />
         )}
 

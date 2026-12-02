@@ -58,8 +58,10 @@ export default function Ask() {
   // Back/forward: the box follows the URL.
   useEffect(() => { setInputValue(q) }, [q])
 
-  // One URL update for any change; defaults stay out of the URL.
-  function update(next) {
+  // One URL update for any change; defaults stay out of the URL. A new
+  // search or level is a history entry (Back returns to the last list);
+  // filter tweaks replace it.
+  function update(next, { push = false } = {}) {
     const f = { q, tab, state: stateCode, topic, stage, sort, chamber, ...next }
     const out = {}
     if (f.q) out.q = f.q
@@ -71,7 +73,7 @@ export default function Ask() {
     if (f.stage && f.stage !== 'all') out.stage = f.stage
     if (f.sort && f.sort !== 'important') out.sort = f.sort
     if (f.chamber && f.chamber !== 'All') out.chamber = f.chamber
-    setSearchParams(out, { replace: true })
+    setSearchParams(out, { replace: !push })
   }
 
   const [topics, setTopics] = useState([])
@@ -171,13 +173,19 @@ export default function Ask() {
       return
     }
     setInputError('')
-    update({ q: next })
+    update({ q: next }, { push: true })
   }
 
-  function clearAll() {
+  // "Clear filters" keeps the keyword; "Clear search and filters" (a
+  // keyword with nothing else to clear) drops it too.
+  function clearFilters() {
+    update({ topic: '', stage: 'all', sort: '', chamber: 'All' })
+  }
+
+  function clearSearch() {
     setInputValue('')
     setInputError('')
-    update({ q: '', topic: '', stage: 'all', sort: '', chamber: 'All' })
+    update({ q: '', topic: '', stage: 'all', sort: '', chamber: 'All' }, { push: true })
   }
 
   // Focus after a retry or the last Load more removes its button: the count
@@ -190,7 +198,7 @@ export default function Ask() {
   const moreSkeletons = loadingMore
     ? Math.max(1, Math.min(BROWSE_PAGE_SIZE, (list.total ?? 0) - list.bills.length))
     : 0
-  const filtersActive = !!q || !!topic || stage !== 'all' || !!sort || chamber !== 'All'
+  const filtersActive = !!topic || stage !== 'all' || !!sort || chamber !== 'All'
 
   return (
     <main className={styles.page}>
@@ -201,7 +209,7 @@ export default function Ask() {
             <NonpartisanTag />
           </div>
           <p className={styles.lede}>{ASK_LEDE}</p>
-          <p className={styles.lede}>Find a bill below and open it to ask.</p>
+          <p className={styles.lede}>Find a bill below, open it, and ask.</p>
           <details className={styles.rules} onToggle={e => setRulesOpen(e.currentTarget.open)}>
             <summary className={styles.rulesSummary}>
               <span>{ASK_RULES_HEADING}</span>
@@ -254,7 +262,7 @@ export default function Ask() {
             <p id={suggestionsId} className={styles.suggestionsLabel}>Suggestions</p>
             <div className={styles.suggestionChips} role="group" aria-labelledby={suggestionsId}>
               {SEARCH_SUGGESTIONS.map(word => (
-                <Chip key={word} onClick={() => { setInputError(''); setInputValue(word); update({ q: word }) }}>
+                <Chip key={word} onClick={() => { setInputError(''); setInputValue(word); update({ q: word }, { push: true }) }}>
                   {word}
                 </Chip>
               ))}
@@ -265,7 +273,7 @@ export default function Ask() {
             level={{
               label: 'Federal or state bills',
               value: tab,
-              onChange: (next) => update({ tab: next, chamber: 'All', stage: validStage(stage, next === 'state' ? 'STATE' : 'US') }),
+              onChange: (next) => update({ tab: next, chamber: 'All', stage: validStage(stage, next === 'state' ? 'STATE' : 'US') }, { push: true }),
               options: [{ value: 'federal', label: 'Federal' }, { value: 'state', label: 'State' }],
             }}
             state={tab === 'state' ? {
@@ -347,8 +355,10 @@ export default function Ask() {
           {levelCode && status === 'ready' && list.bills.length === 0 && (
             <EmptyState
               title="No bills match"
-              body={`Nothing in ${levelPhrase(levelCode)} matches ${q ? `“${q}” with ` : ''}these filters. ${filtersActive ? 'Try another stage, topic or chamber, or clear the filters.' : 'Try the other level, or search by keyword.'}`}
-              action={filtersActive ? <Button variant="secondary" onClick={clearAll}>Clear filters</Button> : undefined}
+              body={`Nothing in ${levelPhrase(levelCode)} matches ${q ? `“${q}” with ` : ''}these filters. ${filtersActive ? 'Try another stage, topic or chamber, or clear the filters.' : q ? 'Check the spelling, or try a shorter or broader word.' : 'Try the other level, or search by keyword.'}`}
+              action={filtersActive
+                ? <Button variant="secondary" onClick={clearFilters}>Clear filters</Button>
+                : q ? <Button variant="secondary" onClick={clearSearch}>Clear search and filters</Button> : undefined}
               headingLevel={3}
             />
           )}

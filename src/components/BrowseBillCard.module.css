@@ -136,6 +136,9 @@
   .skeletonTitle:not(.skeletonRowTitle) > span > span:nth-child(3) {
     display: none;
   }
+  .skeletonTitle:not(.skeletonRowTitle) > span > span:nth-child(2) {
+    width: 60%;
+  }
 }
 
 /* Browse rows: one title line from 601px (it reads as a full line). */
