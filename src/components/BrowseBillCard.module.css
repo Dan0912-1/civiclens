@@ -83,6 +83,11 @@
   gap: var(--space-1);
 }
 
+.skeletonMeta > span {
+  height: var(--leading-base);
+  padding: var(--space-1) 0;
+}
+
 .skeletonMetaWrap {
   display: none;
 }
@@ -95,6 +100,16 @@
 
 .skeletonTitle {
   display: block;
+}
+
+/* Skeleton text lines on the real 24px line pitch, so a three-line title
+   skeleton is exactly as tall as a three-line title. */
+.skeletonLines > span {
+  gap: 0;
+}
+
+.skeletonLines > span > span {
+  height: var(--leading-base);
   padding: var(--space-1) 0;
 }
 

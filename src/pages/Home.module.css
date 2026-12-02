@@ -38,7 +38,7 @@
 }
 
 .heroTextOnly .heroText {
-  max-width: 640px;
+  max-width: 68ch;
 }
 
 .heroText {
@@ -59,7 +59,7 @@
   text-decoration: underline;
   text-decoration-color: var(--amber);
   text-decoration-thickness: 2px;
-  text-underline-offset: 8px;
+  text-underline-offset: var(--space-2);
 }
 
 .subhead {
@@ -94,7 +94,7 @@
   text-decoration: underline;
   text-decoration-color: var(--brass);
   text-decoration-thickness: 1px;
-  text-underline-offset: 4px;
+  text-underline-offset: var(--space-1);
   transition: text-decoration-color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
@@ -324,6 +324,13 @@
 }
 
 @media (max-width: 520px) {
+  /* Two fixed columns, so the items never rewrap (and jump sideways) when
+     the web font replaces the fallback. */
+  .trustStrip {
+    display: grid;
+    grid-template-columns: repeat(2, max-content);
+  }
+
   /* Side-by-side leaves the input too narrow to read what you typed;
      stack them the same way the hero buttons stack. */
   .searchSection,

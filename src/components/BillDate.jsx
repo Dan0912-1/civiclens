@@ -7,10 +7,10 @@ const DAY_FORMAT = new Intl.DateTimeFormat('en-US', {
   month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
 })
 
-export default function BillDate({ value, className }) {
+export default function BillDate({ value }) {
   const raw = String(value ?? '')
   const day = raw.slice(0, 10)
   if (!ISO_DAY.test(day)) return raw || null
   const [y, m, d] = day.split('-').map(Number)
-  return <time className={className} dateTime={day}>{DAY_FORMAT.format(new Date(Date.UTC(y, m - 1, d)))}</time>
+  return <time dateTime={day}>{DAY_FORMAT.format(new Date(Date.UTC(y, m - 1, d)))}</time>
 }

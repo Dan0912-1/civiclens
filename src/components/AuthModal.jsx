@@ -42,9 +42,7 @@ export default function AuthModal({ isOpen, onClose }) {
 
   // ui/Dialog (native <dialog>) handles the backdrop, Escape, the focus
   // trap and returning focus to whatever opened it.
-  function handleClose() {
-    onClose()
-  }
+  const handleClose = onClose
 
   function friendlyError(msg) {
     if (!msg) return 'Something went wrong. Please try again.'
@@ -140,7 +138,6 @@ export default function AuthModal({ isOpen, onClose }) {
       description={mode === 'forgot'
         ? "Enter your email and we'll send a reset link."
         : 'Save your profile and bookmark bills between sessions.'}
-      className={styles.dialog}
     >
         {signupSuccess ? (
           <div className={styles.success}>

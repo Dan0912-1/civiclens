@@ -12,6 +12,10 @@
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
+  /* A dialog opened from a dark surface (the nav sets a white ring) is
+     still a white panel: put the light-surface ring back. */
+  --focus-ring: var(--navy);
+  --focus-gap: var(--white);
 }
 
 .dialog[open] {

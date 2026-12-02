@@ -25,7 +25,7 @@ export default function BrowseBillCard({ bill, headingLevel = 2, linkState, clam
   const where = bill.jurisdictionLabel || (isFederal ? 'U.S. Congress' : stateNameFor(bill.jurisdiction))
   const state = { ...linkState, returnTo: `${location.pathname}${location.search}` }
   return (
-    <Card as="article" variant="ruled" padding="md" interactive className={`${styles.billCard} ${className}`}>
+    <Card as="article" variant="ruled" padding="md" interactive={Boolean(bill.path)} className={`${styles.billCard} ${className}`}>
       <div className={styles.billMeta}>
         <Tag tone={isFederal ? 'navy' : 'brass'} className={styles.levelTag}>{where}</Tag>
         {bill.billLabel && <span className={styles.billLabel}>{bill.billLabel}</span>}
@@ -69,9 +69,9 @@ export function BrowseBillCardSkeleton({ summary = true, footer, className = '' 
         <Skeleton width="45%" className={styles.skeletonMetaWrap} />
       </div>
       <div className={styles.billTitle}>
-        <span className={styles.skeletonTitle}><Skeleton lines={3} /></span>
+        <span className={`${styles.skeletonTitle} ${styles.skeletonLines}`}><Skeleton lines={3} /></span>
       </div>
-      {summary && <div className={styles.billSummary}><Skeleton lines={2} /></div>}
+      {summary && <div className={`${styles.billSummary} ${styles.skeletonLines}`}><Skeleton lines={2} /></div>}
       {footer}
     </Card>
   )

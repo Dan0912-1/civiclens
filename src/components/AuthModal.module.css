@@ -1,8 +1,4 @@
-/* ui/Dialog draws the surface, backdrop, title, close button and motion.
-   Sign-in stays narrow. */
-.dialog {
-  width: min(440px, calc(100vw - var(--space-6)));
-}
+/* ui/Dialog draws the surface, backdrop, title, close button and motion. */
 
 .visuallyHidden {
   position: absolute;

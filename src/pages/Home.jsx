@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { loadProfile } from '../lib/userProfile'
-import FeaturedBills, { HeroBill, heroHasBill, useFeaturedBills } from '../components/FeaturedBills'
+import FeaturedBills, { HeroBill } from '../components/FeaturedBills'
+import useFeaturedBills, { heroHasBill } from '../lib/useFeaturedBills'
 import { Button, Chip, Field, Icon, Input } from '../components/ui'
 import styles from './Home.module.css'
 
@@ -102,7 +103,11 @@ export default function Home() {
         <div className={`${styles.hero} ${heroHasBill(featured) ? '' : styles.heroTextOnly}`}>
           <div className={styles.heroText}>
             <h1 className={styles.headline}>
-              What laws are <span className={styles.accent}>shaping your life</span>?
+              {/* Two lines in every font: without the break the fallback
+                  font wraps differently and the hero jumps when Playfair
+                  loads. */}
+              What laws are<br />
+              <span className={styles.accent}>shaping your life</span>?
             </h1>
             <p className={styles.subhead}>
               Real bills, explained for your life. Track legislation in
