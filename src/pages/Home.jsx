@@ -129,7 +129,7 @@ export default function Home() {
             {/* Testers didn't find Ask CapitolKey from the homepage, so it
                 sits above the fold as a plain link. */}
             <p className={styles.askLine}>
-              <Link className={styles.askLink} to="/search?ask=1">
+              <Link className={styles.askLink} to="/ask">
                 Ask about any bill
                 <Icon name="arrowRight" size={16} />
               </Link>

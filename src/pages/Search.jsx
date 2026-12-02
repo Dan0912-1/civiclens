@@ -10,7 +10,7 @@ import { trackInteraction } from '../lib/interactions'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import BillCard from '../components/BillCard.jsx'
 import BrowseBillCard, { BrowseBillCardSkeleton } from '../components/BrowseBillCard.jsx'
-import { BROWSE_SORTS, BROWSE_STAGES, BROWSE_PAGE_SIZE, isBrowseSort, validStage, browseUrl, loadTopics } from '../lib/browse'
+import { BROWSE_SORTS, BROWSE_STAGES, BROWSE_PAGE_SIZE, SEARCH_SUGGESTIONS as SUGGESTION_CHIPS, isBrowseSort, validStage, browseUrl, loadTopics } from '../lib/browse'
 import { levelPhrase } from '../lib/usStates'
 import { Button, Card, Chip, EmptyState, ErrorState, Field, Input, Skeleton } from '../components/ui'
 import FilterBar from '../components/FilterBar'
@@ -52,21 +52,8 @@ const US_STATES = [
   { code: 'WI', name: 'Wisconsin' }, { code: 'WY', name: 'Wyoming' },
 ]
 
-const SUGGESTION_CHIPS = [
-  'Student loans',
-  'Climate',
-  'Healthcare',
-  'Gun policy',
-  'Immigration',
-  'Education',
-]
-
 export default function Search() {
   const [searchParams, setSearchParams] = useSearchParams()
-  // Arrived from the menu's "Ask About a Bill". Held in state because every
-  // search rewrites the query string, and the hint should outlast the first
-  // search.
-  const [askMode] = useState(() => searchParams.get('ask') === '1')
   const navigate = useNavigate()
   const location = useLocation()
   const { user, loading: authLoading } = useAuth()
@@ -541,13 +528,6 @@ export default function Search() {
           <h1 className={styles.heading}>Search bills</h1>
           <p className={styles.subhead}>Search by keyword or bill number, or browse every bill by topic, stage, and latest action.</p>
         </div>
-
-        {askMode && (
-          <p className={styles.profileHint}>
-            <strong>Ask CapitolKey</strong> answers your questions about any bill, using the bill&rsquo;s own text.
-            Find a bill below, open it, and tap <strong>Ask a question about this bill</strong>.
-          </p>
-        )}
 
         {/* Search card */}
         <Card variant="ruled" padding="md" className={styles.searchCard}>

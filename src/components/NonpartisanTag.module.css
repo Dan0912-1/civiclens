@@ -1,0 +1,10 @@
+/* ui/Tag sets small capitals with tracking; this badge is a word, so
+   sentence case (as BrowseBillCard's jurisdiction tag). Doubled class:
+   wins over ui/Tag whatever order the stylesheets load in. */
+.tag.tag {
+  flex-shrink: 0;
+  align-self: flex-start;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+}

@@ -102,6 +102,12 @@
   }
 }
 
+/* The card's second meta line on a phone (status and date) is a 16px mono
+   line: the loaded meta row is 42px, not two 24px lines. */
+.skeletonMeta:not(.skeletonRowMeta) > .skeletonMetaWrap {
+  height: var(--leading-xs);
+}
+
 .skeletonTitle {
   display: block;
 }
@@ -121,6 +127,18 @@
    status line, shorter than the hero card's. */
 .skeletonRowMeta > span {
   height: var(--leading-sm);
+}
+
+/* Cards from 601px: two title lines over a two-line summary. Live Home
+   cards there are 228px (four lines of title and summary between them);
+   three title lines made the skeleton 252. */
+@media (min-width: 601px) {
+  .skeletonTitle:not(.skeletonRowTitle) > span > span:nth-child(3) {
+    display: none;
+  }
+  .skeletonTitle:not(.skeletonRowTitle) > span > span:nth-child(2) {
+    width: 60%;
+  }
 }
 
 /* Browse rows: one title line from 601px (it reads as a full line). */

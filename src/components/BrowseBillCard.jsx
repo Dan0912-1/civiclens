@@ -17,8 +17,10 @@ import styles from './BrowseBillCard.module.css'
 // The title is the card's link; its ::after stretches over the whole card so
 // the card stays clickable while crawlers and "open in new tab" get a real
 // href. The link carries returnTo (this page, query included) so the bill
-// page's Back returns here, plus any `linkState` the caller passes.
-export default function BrowseBillCard({ bill, headingLevel = 2, linkState, clampSummary = false, footer, className = '' }) {
+// page's Back returns here, plus any `linkState` the caller passes. `hash`
+// opens the bill at a section ('#ask': the /ask page lands on the question
+// box).
+export default function BrowseBillCard({ bill, headingLevel = 2, linkState, hash = '', clampSummary = false, footer, className = '' }) {
   const location = useLocation()
   const H = `h${headingLevel}`
   const isFederal = bill.jurisdiction === 'US'
@@ -45,7 +47,7 @@ export default function BrowseBillCard({ bill, headingLevel = 2, linkState, clam
           focus and cut the title. */}
       <H className={styles.billTitle}>
         {bill.path ? (
-          <Link className={styles.billLink} to={bill.path} state={state}>
+          <Link className={styles.billLink} to={`${bill.path}${hash}`} state={state}>
             <span className={styles.billTitleText}>{bill.title}</span>
           </Link>
         ) : <span className={styles.billTitleText}>{bill.title}</span>}
@@ -58,9 +60,10 @@ export default function BrowseBillCard({ bill, headingLevel = 2, linkState, clam
   )
 }
 
-// Mirrors the card above line for line (meta row, a three-line title, a
-// two-line summary: the typical /api/featured card) so the real card lands
-// in the same space. `row` is the browse-list shape (topic pages, Search):
+// Mirrors the card above line for line so the real card lands in the same
+// space: sized to the median live Home card (2 Dec 2026), a three-line title
+// and two-line summary under a two-line meta row on phones (270px), and two
+// title lines over two summary lines from 601px (228px). `row` is the browse-list shape (topic pages, Search):
 // no summary, a two-line title on phones and one line from 601px, the
 // median rows measured on live lists.
 export function BrowseBillCardSkeleton({ row = false, footer, className = '' }) {

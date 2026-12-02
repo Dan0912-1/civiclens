@@ -1,5 +1,6 @@
 import styles from './Privacy.module.css'
 import Icon from '../components/ui/Icon.jsx'
+import { ASK_PRIVACY } from '../lib/askCopy'
 
 export default function Privacy() {
   return (
@@ -26,15 +27,8 @@ export default function Privacy() {
             On mobile, we store a device token for push notifications if you
             grant permission.
           </p>
-          <p>
-            If you ask a question about a bill, we send your question, the
-            bill's text, and your anonymized profile to our AI providers so they
-            can answer it. We don't store your questions, with one exception: if
-            you flag an answer as one-sided or wrong, we save the question, the
-            answer, the bill, and the reason you picked so the CapitolKey team
-            can review it. A flagged answer isn't linked to your name, email,
-            account, or IP address, and we delete it one year after you flag it.
-          </p>
+          {/* Shared with the /ask page (src/lib/askCopy.js). */}
+          <p>{ASK_PRIVACY}</p>
         </div>
 
         <div className={styles.section}>

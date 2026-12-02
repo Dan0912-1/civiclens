@@ -66,7 +66,6 @@
   "redirects": [
     { "source": "/classrooms", "destination": "/classroom", "permanent": true },
     { "source": "/classrooms/:path*", "destination": "/classroom/:path*", "permanent": true },
-    { "source": "/ask", "destination": "/search?ask=1", "permanent": true },
     { "source": "/faq", "destination": "/about#faq", "permanent": true }
   ],
   "rewrites": [

@@ -2,7 +2,12 @@
   min-height: calc(100vh - 64px);
   background: var(--parchment);
   padding: var(--space-7) var(--space-5);
+  /* Clip sideways overflow without making <main> a scroll container: with
+     hidden, the Ask box's sticky question bar (BillQA .composerSticky)
+     stuck to <main>, which never scrolls, instead of the screen. Browsers
+     without clip keep hidden. */
   overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .container {

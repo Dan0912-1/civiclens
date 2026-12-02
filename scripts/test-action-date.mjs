@@ -301,9 +301,10 @@ check('isCurrentLink: desktop nav marks the current page', () => {
   assert.equal(isCurrentLink('/about', '/about/'), true)
   assert.equal(isCurrentLink('/classroom', '/classroom/abc123'), true)
   assert.equal(isCurrentLink('/topics', '/topics/housing'), true)
-  assert.equal(isCurrentLink('/search', '/search', '?q=tax'), true)
-  assert.equal(isCurrentLink('/search', '/search', '?ask=1'), false)
-  assert.equal(isCurrentLink('/search?ask=1', '/search', '?ask=1'), true)
+  assert.equal(isCurrentLink('/search', '/search'), true)
+  assert.equal(isCurrentLink('/ask', '/ask'), true)
+  assert.equal(isCurrentLink('/search', '/ask'), false)
+  assert.equal(isCurrentLink('/ask', '/search'), false)
   assert.equal(isCurrentLink('/about', '/'), false)
 })
 

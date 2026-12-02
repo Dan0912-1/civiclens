@@ -902,6 +902,10 @@ export default function BillDetail() {
   // page when we have one.
   const billPageSource = billSources([federalPage, givenUrl], { stateCode: sourceStateCode })[0]
     || sources[0] || null
+  // Where an Ask answer's quote links: the bill's official text, else its
+  // official page (Congress.gov or the legislature, never a data provider).
+  // None: BillQA opens the in-app reader instead.
+  const quoteSource = [readerSource, billPageSource].find(source => source?.kind === 'official') || null
   const civicActions = analysis?.civic_actions?.filter(action => !isReadBillAction(action)) || []
   const fullTextBlocks = fullText ? formatBillText(fullText.text) : []
   // Congress marks a whole provision as removed; states strike words inside an
@@ -1386,6 +1390,8 @@ export default function BillDetail() {
             analysis={analysis}
             user={user}
             onOpenFullText={handleOpenFullText}
+            sourceUrl={quoteSource?.href}
+            sourceName={quoteSource && (quoteSource.label === 'Congress.gov' ? quoteSource.label : `the ${quoteSource.label}`)}
           />
         )}
 

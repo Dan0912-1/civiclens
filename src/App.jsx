@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState, Suspense, lazy } from 'react'
-import { Routes, Route, Navigate, useLocation, useNavigate, Link } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { useAuth } from './context/AuthContext'
 import { supabase, getSessionSafe } from './lib/supabase'
 import { initPushIfGranted, setPushNavigate } from './lib/pushNotifications'
@@ -34,6 +34,7 @@ const Bookmarks = lazyRoute(() => import('./pages/Bookmarks.jsx'))
 const Privacy = lazyRoute(() => import('./pages/Privacy.jsx'))
 const Terms = lazyRoute(() => import('./pages/Terms.jsx'))
 const Search = lazyRoute(() => import('./pages/Search.jsx'))
+const Ask = lazyRoute(() => import('./pages/Ask.jsx'))
 const TopicPage = lazyRoute(() => import('./pages/TopicPage.jsx'))
 const TopicsIndex = lazyRoute(() => import('./pages/TopicsIndex.jsx'))
 const Contact = lazyRoute(() => import('./pages/Contact.jsx'))
@@ -51,6 +52,7 @@ const PAGE_TITLES = {
   '/profile': 'Set Up Your Feed | CapitolKey',
   '/results': 'Your Legislation | CapitolKey',
   '/search': 'Search Bills | CapitolKey',
+  '/ask': 'Ask About a Bill | CapitolKey',
   '/topics': 'Browse Bills by Topic | CapitolKey',
   '/about': 'About | CapitolKey',
   '/contact': 'Contact | CapitolKey',
@@ -63,6 +65,16 @@ const PAGE_TITLES = {
   '/classroom': 'Classrooms | CapitolKey',
   '/classroom/join': 'Join Classroom | CapitolKey',
   '/__ui': 'UI kit | CapitolKey',
+}
+
+// /search?ask=1 was the Ask entry before /ask had a page of its own; old
+// links and bookmarks land on /ask. Client-side only: vercel.json used to
+// 301 /ask to /search?ask=1, and a browser that cached that 301 would loop
+// if the server redirected back.
+function SearchRoute() {
+  const [params] = useSearchParams()
+  if (params.get('ask') === '1') return <Navigate to="/ask" replace />
+  return <Search />
 }
 
 function NotFound() {
@@ -316,7 +328,8 @@ export default function App() {
           <Route path="/"          element={<Home />} />
           <Route path="/profile"   element={<Profile />} />
           <Route path="/results"   element={<Results />} />
-          <Route path="/search"    element={<Search />} />
+          <Route path="/search"    element={<SearchRoute />} />
+          <Route path="/ask"       element={<Ask />} />
           <Route path="/topics"    element={<TopicsIndex />} />
           <Route path="/topics/:slug" element={<TopicPage />} />
           <Route path="/bill/:congress/:type/:number" element={<BillDetail />} />
@@ -335,7 +348,6 @@ export default function App() {
           <Route path="/educators" element={<Navigate to="/classroom" replace />} />
           {/* Also 301s in vercel.json for direct visits and crawlers. */}
           <Route path="/classrooms" element={<Navigate to="/classroom" replace />} />
-          <Route path="/ask" element={<Navigate to="/search?ask=1" replace />} />
           <Route path="/faq" element={<Navigate to="/about#faq" replace />} />
           <Route path="/classroom"       element={<TeacherDashboard />} />
           <Route path="/classroom/join"  element={<JoinClassroom />} />
