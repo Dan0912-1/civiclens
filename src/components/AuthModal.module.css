@@ -22,11 +22,9 @@
   padding: var(--space-3);
   border-radius: var(--radius-control);
   font-family: var(--font-body);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
   color: var(--white);
   background: var(--apple-black);
   border: 1px solid var(--apple-black);
@@ -50,11 +48,9 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   font-family: var(--font-body);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
   color: var(--text-primary);
   background: var(--white);
   transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
@@ -117,7 +113,6 @@
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
-  letter-spacing: 0.04em;
 }
 
 .submitBtn {
@@ -128,10 +123,8 @@
   border-radius: var(--radius-control);
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   transition: background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 

@@ -1,6 +1,7 @@
 /* Topic landing pages (/topics and /topics/:slug). Mirrors the editorial,
    sharp-cornered aesthetic of About.module.css and the design tokens in
-   src/index.css. */
+   src/index.css. The filter bar is components/FilterBar, the topic list on
+   /topics is components/TopicLinkList. */
 
 .page {
   min-height: calc(100vh - 64px);
@@ -8,42 +9,76 @@
   padding: var(--space-7) var(--space-5);
 }
 
+/* One width for every state (loading, loaded, error, not found), so nothing
+   jumps sideways when the content lands. */
 .container {
   max-width: 820px;
   margin: 0 auto;
 }
 
-/* Breadcrumb */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  text-transform: none;
+  border: 0;
+}
+
+/* Breadcrumb. The links draw at text height and take a 44px hit area; the
+   breadcrumb's own height leaves room for it. */
 .breadcrumb {
-  font-family: var(--font-body);
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-  margin-bottom: var(--space-5);
   display: flex;
-  gap: var(--space-1);
-  align-items: center;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-1);
+  min-height: var(--hit-target);
+  margin: calc(var(--space-3) * -1) 0 var(--space-2);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
 }
 
 .breadcrumb a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--hit-target);
+  min-height: var(--hit-target);
   color: var(--text-muted);
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: var(--space-1);
   transition: color var(--dur-base) var(--ease-out);
 }
 
 @media (hover: hover) {
   .breadcrumb a:hover {
-    color: var(--amber-dark);
+    color: var(--brass-11);
   }
 }
 
+.breadcrumb a:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 2px var(--focus-gap), 0 0 0 4px var(--focus-ring);
+}
+
 .breadcrumbSep {
-  color: var(--border);
+  color: var(--text-muted);
 }
 
 .breadcrumbCurrent {
   color: var(--text-secondary);
   font-weight: 600;
+}
+
+.breadcrumbSkeleton {
+  width: calc(var(--space-8) + var(--space-5));
 }
 
 /* Hero */
@@ -53,9 +88,16 @@
   margin-bottom: var(--space-6);
 }
 
+/* /topics: the list's own top rule follows the intro, so no second rule. */
+.heroPlain {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
 .hero h1 {
   font-family: var(--font-display);
   font-size: var(--text-3xl);
+  line-height: var(--leading-3xl);
   font-weight: 700;
   color: var(--navy);
   letter-spacing: -0.02em;
@@ -65,17 +107,52 @@
 .intro {
   font-family: var(--font-serif);
   font-size: var(--text-md);
-  line-height: 1.7;
+  line-height: var(--leading-md);
   color: var(--text-secondary);
   margin: 0;
 }
 
+/* Skeleton title and intro on the real line pitch. */
+.titleSkeleton {
+  display: block;
+  margin-bottom: var(--space-4);
+}
+
+.titleSkeleton > span {
+  height: var(--leading-3xl);
+  padding: var(--space-2) 0;
+}
+
+.introSkeleton {
+  display: block;
+}
+
+.introSkeleton > span {
+  gap: 0;
+}
+
+.introSkeleton > span > span {
+  height: var(--leading-md);
+  padding: var(--space-1) 0;
+}
+
+/* Most intros run seven lines on a phone and three at 820px. */
+@media (min-width: 601px) {
+  .introSkeleton > span > span:nth-child(n + 4) {
+    display: none;
+  }
+  .introSkeleton > span > span:nth-child(3) {
+    width: 60%;
+  }
+}
+
 .countLabel {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: var(--text-muted);
+  composes: tabular from '../styles/numeric.module.css';
+  min-height: var(--leading-sm);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
   margin: 0 0 var(--space-4);
 }
 
@@ -86,209 +163,23 @@
   gap: var(--space-4);
 }
 
-/* States */
-.center {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: calc(100vh - 64px);
-  text-align: center;
-  padding: var(--space-6);
-}
-
-.center h1 {
-  font-family: var(--font-display);
-  font-size: var(--text-2xl);
-  color: var(--navy);
-  margin-bottom: var(--space-2);
-}
-
-.center p {
-  color: var(--text-secondary);
-  margin-bottom: var(--space-5);
-}
-
-.spinner {
-  width: 28px;
-  height: 28px;
-  border: 3px solid var(--border);
-  border-top-color: var(--navy);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
-.empty {
-  background: var(--white);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  padding: var(--space-7);
-  text-align: center;
-}
-
-.empty p {
-  font-family: var(--font-serif);
-  color: var(--text-secondary);
-  margin: 0 0 var(--space-4);
-}
-
+/* One line, so its 44px hit area isn't split across a line break. */
 .link {
-  color: var(--amber-dark);
+  composes: hitTarget from '../styles/hitTarget.module.css';
+  white-space: nowrap;
+  color: var(--brass-11);
   font-weight: 600;
   text-decoration: underline;
 }
 
-/* Footer CTA shared with index */
+/* Footer note under the list */
 .footerNote {
   margin-top: var(--space-7);
   padding-top: var(--space-5);
   border-top: 1px solid var(--border);
   font-family: var(--font-serif);
   font-size: var(--text-base);
+  line-height: var(--leading-base);
   color: var(--text-muted);
   text-align: center;
-}
-
-/* Topics index grid */
-.topicGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: var(--space-4);
-}
-
-.topicCard {
-  display: block;
-  background: var(--white);
-  border: 1px solid var(--border);
-  border-top: 2px solid var(--navy);
-  border-radius: var(--radius-card);
-  padding: var(--space-5);
-  text-decoration: none;
-  color: inherit;
-  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
-}
-
-@media (hover: hover) {
-  .topicCard:hover {
-    border-top-color: var(--amber);
-    box-shadow: var(--shadow-sm);
-  }
-}
-
-.topicCard h2 {
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  font-weight: 700;
-  color: var(--navy);
-  margin: 0 0 var(--space-1);
-  letter-spacing: -0.01em;
-}
-
-.topicCard p {
-  font-family: var(--font-serif);
-  font-size: var(--text-base);
-  line-height: 1.55;
-  color: var(--text-muted);
-  margin: 0;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-/* Reduced motion: loops hold still (see src/index.css). */
-@media (prefers-reduced-motion: reduce) {
-  .spinner { animation: none; }
-}
-
-/* ── Congress / state switch ─────────────────────────────────────────── */
-.levelSwitch {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-5);
-}
-
-.select {
-  font-family: var(--font-body);
-  font-size: var(--text-sm);
-  min-height: var(--control-md);
-  padding: 0 var(--space-3);
-  background: var(--white);
-  color: var(--navy);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-out);
-}
-
-@media (hover: hover) {
-  .select:hover {
-    border-color: var(--navy);
-  }
-}
-
-.select:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-/* ── Stage chips + sort ──────────────────────────────────────────────── */
-.filterBar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  margin-bottom: var(--space-5);
-}
-
-.stageChips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.sortLabel {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--text-muted);
-}
-
-/* ── List loading + Load more ────────────────────────────────────────── */
-.listLoading {
-  display: flex;
-  justify-content: center;
-  padding: var(--space-7) 0;
-}
-
-.loadMoreWrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-6);
-}
-
-.loadMoreError {
-  font-family: var(--font-body);
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-  margin: 0;
-}
-
-@media (max-width: 600px) {
-  .filterBar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .sortLabel {
-    justify-content: flex-end;
-  }
 }

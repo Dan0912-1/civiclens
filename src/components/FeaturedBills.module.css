@@ -94,13 +94,17 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: var(--leading-sm);
   margin-top: auto;
   padding-top: var(--space-3);
   border-top: 1px solid var(--border-light);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--text-muted);
+}
+
+/* The row's space when no score shows (skeleton, or tied scores). */
+.scoreSpace {
+  visibility: hidden;
 }
 
 .scoreLabel {
@@ -175,8 +179,9 @@
 }
 
 /* The h2 over the hero card, drawn as a caption under it. Overrides the
-   global uppercase h2. */
+   global uppercase h2. One line tall even when empty (no bill to show). */
 .heroCaption {
+  min-height: var(--leading-sm);
   margin-top: var(--space-2);
   font-family: var(--font-body);
   font-size: var(--text-sm);
@@ -185,4 +190,61 @@
   letter-spacing: normal;
   text-transform: none;
   color: var(--text-muted);
+}
+
+/* No bill for the hero: the message sits over the (unseen) skeleton card,
+   which keeps the slot exactly the size it had while loading. */
+.heroFallback {
+  display: grid;
+}
+
+.heroFallback > * {
+  grid-area: 1 / 1;
+}
+
+.heroFallbackFrame > * {
+  visibility: hidden;
+}
+
+/* Positioned, so it paints over the (positioned) card frame under it. */
+.heroFallbackBody {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  text-align: center;
+}
+
+.heroFallbackText {
+  max-width: 36ch;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  color: var(--text-secondary);
+}
+
+.heroFallbackLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--hit-target);
+  color: var(--navy);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--brass);
+  text-underline-offset: var(--space-1);
+  transition: text-decoration-color var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .heroFallbackLink:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
+.heroFallbackLink:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 2px var(--focus-gap), 0 0 0 4px var(--focus-ring);
 }

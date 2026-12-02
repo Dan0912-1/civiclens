@@ -81,8 +81,6 @@
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
   background: transparent;
   color: var(--text-secondary);
   border: 1px solid var(--border);
@@ -109,6 +107,7 @@
 }
 
 .billNum {
+  composes: tabular from '../styles/numeric.module.css';
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
@@ -122,24 +121,12 @@
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
   font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
   color: var(--text-muted);
   white-space: nowrap;
   background: transparent;
   padding: 2px var(--space-2);
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-}
-
-.chamberHouse {
-  background: var(--house-bg);
-  color: var(--house-text);
-}
-
-.chamberSenate {
-  background: var(--senate-bg);
-  color: var(--senate-text);
 }
 
 /* Mini progress dots */
@@ -169,8 +156,6 @@
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-muted);
   margin-left: var(--space-1);
 }
@@ -220,6 +205,7 @@
 }
 
 .actionDate {
+  composes: tabular from '../styles/numeric.module.css';
   font-style: italic;
 }
 
@@ -231,7 +217,7 @@
 /* Analyzing */
 .analyzing {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: var(--space-2);
   color: var(--text-muted);
   font-size: var(--text-sm);
@@ -239,28 +225,9 @@
   padding: var(--space-4) 0;
 }
 
-.analyzeSpinner {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  /* Fallback for browsers without @property support */
-  border: 2px solid var(--border);
-  border-top-color: var(--navy);
-  animation: spin 0.8s linear infinite;
-}
-
-@supports (background: conic-gradient(red, blue)) and ((mask: radial-gradient(black, transparent)) or (-webkit-mask: radial-gradient(black, transparent))) {
-  .analyzeSpinner {
-    border: none;
-    background: conic-gradient(var(--navy) 0deg 90deg, var(--border) 90deg 360deg);
-    -webkit-mask: radial-gradient(circle, transparent calc(50% - 2px), black calc(50% - 1px));
-            mask: radial-gradient(circle, transparent calc(50% - 2px), black calc(50% - 1px));
-    animation: spin 0.8s linear infinite;
-  }
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
+/* Skeleton lines where the analysis will land (no spinner). */
+.analyzeLines {
+  width: 100%;
 }
 
 /* Analyze failed */
@@ -343,8 +310,6 @@
   line-height: var(--leading-xs);
   font-weight: 600;
   white-space: nowrap;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 /* Summary */
@@ -375,11 +340,9 @@
 }
 
 .scenarioLabel {
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--text-secondary);
   margin-bottom: var(--space-1);
 }
@@ -447,11 +410,9 @@
 }
 
 .actionsHeading {
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--navy);
   margin-bottom: var(--space-4);
 }
@@ -642,19 +603,12 @@
   border-radius: var(--radius-control);
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
 }
 
 @media (hover: hover) {
   .actionRepBtn:hover { background: var(--navy-10); }
-}
-
-/* Reduced motion: loops hold still (see src/index.css). */
-@media (prefers-reduced-motion: reduce) {
-  .analyzeSpinner { animation: none; }
 }

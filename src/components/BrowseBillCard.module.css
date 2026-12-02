@@ -21,9 +21,13 @@
   color: var(--text-muted);
 }
 
-/* Jurisdiction tag: who the bill belongs to, first. */
+/* Jurisdiction tag: who the bill belongs to, first. A name, so sentence
+   case: ui/Tag's capitals and tracking repeated "U.S. CONGRESS" on every
+   card. */
 .levelTag {
   font-weight: 700;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .billLabel {
@@ -111,6 +115,22 @@
 .skeletonLines > span > span {
   height: var(--leading-base);
   padding: var(--space-1) 0;
+}
+
+/* Browse rows: the meta row wraps on a phone to a tag line and a 16px
+   status line, shorter than the hero card's. */
+.skeletonRowMeta > span {
+  height: var(--leading-sm);
+}
+
+/* Browse rows: one title line from 601px (it reads as a full line). */
+@media (min-width: 601px) {
+  .skeletonRowTitle > span > span:nth-child(2) {
+    display: none;
+  }
+  .skeletonRowTitle > span > span:first-child {
+    width: 70%;
+  }
 }
 
 /* Stretched link: the title's link covers the whole card. */

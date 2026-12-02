@@ -3,7 +3,8 @@ import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { loadProfile } from '../lib/userProfile'
 import FeaturedBills, { HeroBill } from '../components/FeaturedBills'
-import useFeaturedBills, { heroHasBill } from '../lib/useFeaturedBills'
+import TopicLinkList from '../components/TopicLinkList'
+import useFeaturedBills from '../lib/useFeaturedBills'
 import { Button, Chip, Field, Icon, Input } from '../components/ui'
 import styles from './Home.module.css'
 
@@ -21,6 +22,8 @@ const TOPICS = [
   { id: 'civil_rights',label: 'Civil rights' },
   { id: 'community',   label: 'Community' },
 ]
+
+const TOPIC_LINKS = TOPICS.map(t => ({ to: `/topics/${t.id.replace(/_/g, '-')}`, label: t.label, icon: t.id }))
 
 export default function Home() {
   const navigate = useNavigate()
@@ -97,10 +100,10 @@ export default function Home() {
   return (
     <main className={styles.home}>
 
-      {/* Hero. The card is the first real bill from /api/featured; with no
-          bill to show, the hero is text only. */}
+      {/* Hero. The card is the first real bill from /api/featured. With no
+          bill to show, the slot keeps its size and says so (HeroBill). */}
       <section className={styles.heroWrap}>
-        <div className={`${styles.hero} ${heroHasBill(featured) ? '' : styles.heroTextOnly}`}>
+        <div className={styles.hero}>
           <div className={styles.heroText}>
             <h1 className={styles.headline}>
               {/* Two lines in every font: without the break the fallback
@@ -182,17 +185,7 @@ export default function Home() {
       {/* Topics: a ruled list of links */}
       <section className={styles.topics} aria-labelledby="topics-heading">
         <h2 id="topics-heading" className={styles.sectionHeading}>Explore by topic</h2>
-        <ul className={styles.topicList}>
-          {TOPICS.map(t => (
-            <li key={t.id}>
-              <Link className={styles.topicLink} to={`/topics/${t.id.replace(/_/g, '-')}`}>
-                <Icon name={t.id} size={20} className={styles.topicIcon} />
-                <span className={styles.topicLabel}>{t.label}</span>
-                <Icon name="arrowRight" size={16} className={styles.topicArrow} />
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <TopicLinkList topics={TOPIC_LINKS} columns={3} />
       </section>
 
       {/* Closing band */}

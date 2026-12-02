@@ -2,11 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useSearchParams, Link } from 'react-router-dom'
 import { getApiBase } from '../lib/api'
 import { setPageMeta } from '../lib/pageMeta'
-import { Button, Chip, SegmentedControl, EmptyState, ErrorState } from '../components/ui'
-import BrowseBillCard from '../components/BrowseBillCard'
+import useFocusAfterLoad from '../lib/useFocusAfterLoad'
+import { sentenceCase } from '../lib/sentenceCase'
+import { Button, EmptyState, ErrorState, Skeleton } from '../components/ui'
+import BrowseBillCard, { BrowseBillCardSkeleton } from '../components/BrowseBillCard'
+import FilterBar from '../components/FilterBar'
+import LoadMore from '../components/LoadMore'
+import { formatCount, countNoun } from '../lib/formatCount'
 import { readCachedProfile } from '../lib/userProfile'
 import { US_STATES, stateNameFor, levelPhrase } from '../lib/usStates'
-import { BROWSE_SORTS, BROWSE_STAGES, isBrowseSort, validStage, browseUrl } from '../lib/browse'
+import { BROWSE_SORTS, BROWSE_STAGES, BROWSE_PAGE_SIZE, isBrowseSort, validStage, browseUrl } from '../lib/browse'
 import styles from './TopicPage.module.css'
 
 function setCanonical(href) {
@@ -28,6 +33,13 @@ function setCanonical(href) {
 }
 
 const STATE_PREF_KEY = 'ck_browse_state'
+
+// Loading shapes. Six cards fill the first screen at every width. The intro
+// skeleton is 7 lines on a phone and 3 from 601px (CSS introSkeleton): the
+// most common lengths across the 14 topics, measured at 390 (6 to 9 lines)
+// and 1280 (3 to 4).
+const LIST_SKELETON_CARDS = 6
+const INTRO_SKELETON_LINES = 7
 
 function rememberedState() {
   try {
@@ -79,6 +91,16 @@ export default function TopicPage() {
 
   // Cold-load the topic payload so the page renders content on first paint
   // (crawlable). Re-runs when the slug changes.
+  const [topicAttempt, setTopicAttempt] = useState(0)
+  // Focus targets once a retry or the last "Load more" removes its button:
+  // the page heading after a topic retry, the count line (or the error's
+  // heading) after the list reloads or grows.
+  const containerRef = useRef(null)
+  const listFocusTarget = () => containerRef.current?.querySelector('p[role=status], [role=alert] h2')
+  const armTopicFocus = useFocusAfterLoad(status !== 'loading', () => containerRef.current?.querySelector('h1'))
+  const armListFocus = useFocusAfterLoad(listStatus !== 'loading', listFocusTarget)
+  const armMoreFocus = useFocusAfterLoad(!loadingMore, listFocusTarget)
+  const retryTopic = useCallback(() => { armTopicFocus(); setTopicAttempt((a) => a + 1) }, [armTopicFocus])
   useEffect(() => {
     let cancelled = false
     setStatus('loading')
@@ -95,13 +117,15 @@ export default function TopicPage() {
       })
       .catch(() => { if (!cancelled) setStatus('error') })
     return () => { cancelled = true }
-  }, [slug])
+  }, [slug, topicAttempt])
 
   // Fill the list whenever the filters change. Default filters reuse the topic
   // payload (no second request); anything else asks the browse endpoint.
   const loadFirstPage = useCallback(() => {
     if (status !== 'ready' || !data) return
     abortRef.current?.abort()
+    // An aborted "Load more" never clears its own flag.
+    setLoadingMore(false)
     setLoadMoreFailed(false)
     if (isDefaultFilters(filters)) {
       setList({
@@ -177,6 +201,14 @@ export default function TopicPage() {
     setSearchParams(params, { replace: true })
   }
 
+  // The phone filter panel's "N bills match" line.
+  async function countForFilters(draft, signal) {
+    const res = await fetch(browseUrl({ level, topic: slug, sort: draft.sort, stage: draft.stage }, 0), { signal })
+    if (!res.ok) return null
+    const json = await res.json()
+    return { value: json.total ?? (json.bills || []).length, noun: 'bill' }
+  }
+
   function chooseCongress() {
     setChoosingState(false)
     updateFilters({ level: 'US' })
@@ -214,168 +246,153 @@ export default function TopicPage() {
     }
   }, [status, data])
 
-  if (status === 'loading') {
-    return (
-      <main className={styles.page}>
-        <div className={styles.center}><div className={styles.spinner} /></div>
-      </main>
-    )
-  }
-
-  if (status === 'notfound') {
-    return (
-      <main className={styles.page}>
-        <div className={styles.center}>
-          <h1>Topic not found</h1>
-          <p>We don't have a page for that topic yet.</p>
-          <Link to="/topics" className={styles.link}>Browse all topics</Link>
-        </div>
-      </main>
-    )
-  }
-
-  if (status === 'error' || !data) {
-    return (
-      <main className={styles.page}>
-        <div className={styles.center}>
-          <h1>Something went wrong</h1>
-          <p>We couldn't load this topic. Please try again.</p>
-          <Link to="/topics" className={styles.link}>Browse all topics</Link>
-        </div>
-      </main>
-    )
-  }
-
-  const { topic } = data
+  const ready = status === 'ready' && data
+  const topic = ready ? data.topic : null
   const stateMode = level !== 'US' || choosingState
   const where = levelPhrase(level)
   const stateName = level !== 'US' ? stateNameFor(level) : ''
   const scopeSentence = level === 'US'
     ? 'Here is what is moving in Congress right now, explained in plain language.'
     : `Here is what is moving in the ${stateName} legislature right now, explained in plain language.`
-  const introText = `${topic.introBody ?? topic.intro} ${topic.introBody ? scopeSentence : ''}`.trim()
+  const introText = topic ? `${topic.introBody ?? topic.intro} ${topic.introBody ? scopeSentence : ''}`.trim() : ''
   const visibleStages = BROWSE_STAGES.filter((s) => !s.stateOnly || level !== 'US')
   const filtersActive = sort !== 'important' || stage !== 'all'
   const { bills, total, hasMore } = list
+  // The list is settled once it, and any page being added, has landed.
+  const listSettled = ready && listStatus !== 'loading' && !loadingMore
+  // Skeleton cards stand in for the next page while it loads, so the button
+  // and footer move when the press lands, not when the data does.
+  const moreSkeletons = loadingMore ? Math.max(1, Math.min(BROWSE_PAGE_SIZE, (total ?? 0) - bills.length)) : 0
+
+  if (status === 'notfound' || status === 'error') {
+    return (
+      <main className={styles.page}>
+        <div className={styles.container} ref={containerRef}>
+          <Breadcrumb current={status === 'notfound' ? 'Not found' : null} />
+          {status === 'notfound' ? (
+            <EmptyState
+              headingLevel={1}
+              title="Topic not found"
+              body="We don’t have a page for that topic yet. Every topic we cover is on the topics page."
+              action={<Button variant="secondary" to="/topics">Browse all topics</Button>}
+            />
+          ) : (
+            <ErrorState
+              headingLevel={1}
+              title="This topic didn’t load"
+              body="Check your connection and try again."
+              onRetry={retryTopic}
+            />
+          )}
+        </div>
+      </main>
+    )
+  }
 
   return (
     <main className={styles.page}>
-      <div className={styles.container}>
-        <nav className={styles.breadcrumb} aria-label="Breadcrumb">
-          <Link to="/">Home</Link>
-          <span className={styles.breadcrumbSep}>/</span>
-          <Link to="/topics">Topics</Link>
-          <span className={styles.breadcrumbSep}>/</span>
-          <span className={styles.breadcrumbCurrent}>{topic.navLabel}</span>
-        </nav>
+      <div className={styles.container} ref={containerRef}>
+        <Breadcrumb current={topic ? sentenceCase(topic.navLabel) : undefined} />
 
-        <header className={styles.hero}>
-          <h1>{topic.title}</h1>
-          <p className={styles.intro}>{introText}</p>
-        </header>
+        {topic ? (
+          <header className={styles.hero}>
+            <h1>{sentenceCase(topic.title)}</h1>
+            <p className={styles.intro}>{introText}</p>
+          </header>
+        ) : (
+          <header className={styles.hero}>
+            <h1 className={styles.srOnly}>Loading topic</h1>
+            <div aria-hidden="true">
+              <span className={styles.titleSkeleton}><Skeleton width="55%" /></span>
+              <span className={styles.introSkeleton}><Skeleton lines={INTRO_SKELETON_LINES} /></span>
+            </div>
+          </header>
+        )}
 
-        {/* Congress vs state switch. Always visible so every list says whose
-            bills it holds. */}
-        <div className={styles.levelSwitch}>
-          <SegmentedControl
-            label="Whose bills to show"
-            value={stateMode ? 'state' : 'us'}
-            onChange={(v) => (v === 'us' ? chooseCongress() : chooseStateMode())}
-            options={[
+        {/* Congress vs state switch, sort and stage. Always visible so every
+            list says whose bills it holds. */}
+        <FilterBar
+          level={{
+            label: 'Whose bills to show',
+            value: stateMode ? 'state' : 'us',
+            onChange: (v) => (v === 'us' ? chooseCongress() : chooseStateMode()),
+            options: [
               { value: 'us', label: 'U.S. Congress' },
               { value: 'state', label: 'State legislature' },
-            ]}
-          />
-          {stateMode && (
-            <select
-              className={styles.select}
-              aria-label="Choose a state"
-              value={level !== 'US' ? level : ''}
-              onChange={(e) => pickState(e.target.value)}
-            >
-              <option value="" disabled>Choose a state</option>
-              {US_STATES.map((s) => (
-                <option key={s.code} value={s.code}>{s.name}</option>
-              ))}
-            </select>
-          )}
-        </div>
+            ],
+          }}
+          state={stateMode ? {
+            label: 'Choose a state',
+            value: level !== 'US' ? level : '',
+            options: US_STATES,
+            placeholder: 'Choose a state',
+            placeholderDisabled: true,
+            onChange: pickState,
+          } : null}
+          showFilters={!(choosingState && level === 'US')}
+          sort={{ value: sort, options: BROWSE_SORTS, onChange: (v) => updateFilters({ sort: v }) }}
+          stage={{ value: stage, options: visibleStages, onChange: (v) => updateFilters({ stage: v }) }}
+          defaults={{ sort: 'important', stage: 'all' }}
+          onApply={(d) => updateFilters({ sort: d.sort, stage: d.stage })}
+          countFor={countForFilters}
+        />
 
         {choosingState && level === 'US' ? (
           <EmptyState
             icon="pin"
             title="Pick a state"
-            body={`Choose a state above to see ${topic.navLabel.toLowerCase()} bills in its legislature.`}
+            body={`Choose a state above to see ${(topic?.navLabel || 'these').toLowerCase()} bills in its legislature.`}
           />
         ) : (
           <>
-            <div className={styles.filterBar}>
-              <div className={styles.stageChips} role="group" aria-label="Filter by stage">
-                {visibleStages.map((s) => (
-                  <Chip
-                    key={s.value}
-                    selected={stage === s.value}
-                    onClick={() => updateFilters({ stage: s.value })}
-                  >
-                    {s.label}
-                  </Chip>
-                ))}
+            {(!ready || listStatus === 'loading') && (
+              <div role="status">
+                <span className={styles.srOnly}>Loading bills</span>
+                <p className={styles.countLabel} aria-hidden="true"><Skeleton width="40%" /></p>
+                <div className={styles.billList} aria-hidden="true">
+                  {Array.from({ length: LIST_SKELETON_CARDS }, (_, i) => <BrowseBillCardSkeleton key={i} row />)}
+                </div>
               </div>
-              <label className={styles.sortLabel}>
-                <span>Sort</span>
-                <select
-                  className={styles.select}
-                  value={sort}
-                  onChange={(e) => updateFilters({ sort: e.target.value })}
-                >
-                  {BROWSE_SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-                </select>
-              </label>
-            </div>
-
-            {listStatus === 'loading' && (
-              <div className={styles.listLoading}><div className={styles.spinner} /></div>
             )}
 
-            {listStatus === 'error' && (
+            {ready && listStatus === 'error' && (
               <ErrorState
-                title="We couldn't load these bills"
+                title="These bills didn’t load"
                 body="Check your connection and try again."
-                onRetry={loadFirstPage}
+                onRetry={() => { armListFocus(); loadFirstPage() }}
               />
             )}
 
-            {listStatus === 'ready' && bills.length > 0 && (
+            {ready && listStatus === 'ready' && bills.length > 0 && (
               <>
-                <p className={styles.countLabel} aria-live="polite">
+                <p className={styles.countLabel} role="status" aria-live="polite">
                   {total != null && total > bills.length
-                    ? `Showing ${bills.length} of ${total.toLocaleString()} bills in ${where}`
-                    : `${bills.length} ${bills.length === 1 ? 'bill' : 'bills'} in ${where}`}
+                    ? `Showing ${formatCount(bills.length)} of ${countNoun(total, 'bill')} in ${where}`
+                    : `${countNoun(bills.length, 'bill')} in ${where}`}
                 </p>
                 <div className={styles.billList}>
                   {bills.map((bill) => (
                     <BrowseBillCard key={bill.id} bill={bill} />
                   ))}
+                  {Array.from({ length: moreSkeletons }, (_, i) => <BrowseBillCardSkeleton key={`more-${i}`} row />)}
                 </div>
 
                 {hasMore && (
-                  <div className={styles.loadMoreWrap}>
-                    <Button variant="secondary" loading={loadingMore} onClick={handleLoadMore}>
-                      Load more bills
-                    </Button>
-                    {loadMoreFailed && (
-                      <p className={styles.loadMoreError} role="alert">That didn't load. Try again.</p>
-                    )}
-                  </div>
+                  <LoadMore
+                    label="Load more bills"
+                    loading={loadingMore}
+                    failed={loadMoreFailed}
+                    onLoadMore={() => { armMoreFocus(); handleLoadMore() }}
+                  />
                 )}
               </>
             )}
 
-            {listStatus === 'ready' && bills.length === 0 && (
+            {ready && listStatus === 'ready' && bills.length === 0 && (
               filtersActive ? (
                 <EmptyState
                   title="No bills match these filters"
-                  body={`No ${topic.navLabel.toLowerCase()} bills in ${where} match these filters.`}
+                  body={`No ${topic.navLabel.toLowerCase()} bills in ${where} are at this stage. Pick another stage, or clear the filters.`}
                   action={(
                     <Button variant="secondary" onClick={() => updateFilters({ sort: 'important', stage: 'all' })}>
                       Clear filters
@@ -393,11 +410,31 @@ export default function TopicPage() {
           </>
         )}
 
-        <p className={styles.footerNote}>
-          CapitolKey explains real legislation in plain language, without taking a side.{' '}
-          <Link to="/topics" className={styles.link}>See all topics</Link>
-        </p>
+        {/* Held back until the list has landed: it sits under the list, so
+            showing it earlier would push it down as cards arrive. */}
+        {listSettled && (
+          <p className={styles.footerNote}>
+            CapitolKey explains real legislation in plain language, without taking a side.{' '}
+            <Link to="/topics" className={styles.link}>See all topics</Link>
+          </p>
+        )}
       </div>
     </main>
+  )
+}
+
+// Home / Topics / current. `current` undefined: a skeleton while the topic
+// loads; null: no current page (the topic failed to load).
+function Breadcrumb({ current }) {
+  return (
+    <nav className={styles.breadcrumb} aria-label="Breadcrumb">
+      <Link to="/">Home</Link>
+      <span className={styles.breadcrumbSep} aria-hidden="true">/</span>
+      <Link to="/topics">Topics</Link>
+      {current !== null && <span className={styles.breadcrumbSep} aria-hidden="true">/</span>}
+      {current === undefined
+        ? <span className={styles.breadcrumbSkeleton}><Skeleton width="100%" /></span>
+        : current && <span className={styles.breadcrumbCurrent} aria-current="page">{current}</span>}
+    </nav>
   )
 }

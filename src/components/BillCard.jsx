@@ -12,7 +12,7 @@ import { nameBillTitle } from '../lib/viewTransition'
 import { splitActionText } from '../lib/actionLinks'
 import { relevanceTone } from '../lib/relevance'
 import { describeLatestAction } from '../lib/actionDate'
-import { Button, Icon } from './ui'
+import { Button, Icon, Skeleton } from './ui'
 import styles from './BillCard.module.css'
 import { formatBillNumber } from '../lib/pageMeta'
 
@@ -177,7 +177,7 @@ export default memo(function BillCard({ bill, analysis, isBookmarked = false, on
             {formatBillNumber(bill.type, bill.number)}{bill.isStateBill ? ` · ${stateNameFor(bill.state) || bill.state} legislature` : ` · ${bill.congress}th Congress`}
           </span>
         </div>
-        <span className={`${styles.chamber} ${bill.originChamber === 'House' ? styles.chamberHouse : bill.originChamber === 'Senate' ? styles.chamberSenate : ''}`}>
+        <span className={styles.chamber}>
           {bill.originChamber || 'Congress'}
         </span>
       </div>
@@ -232,16 +232,16 @@ export default memo(function BillCard({ bill, analysis, isBookmarked = false, on
       {/* Analysis — personalizing in progress */}
       {isLoading && !personalizationFailed && personalizing && (
         <div className={styles.analyzing}>
-          <div className={styles.analyzeSpinner} />
-          <span>Personalizing for you...</span>
+          <span>Personalizing for you…</span>
+          <Skeleton lines={3} className={styles.analyzeLines} />
         </div>
       )}
 
       {/* Analysis — auto-personalizing (Results page only: no onPersonalize prop) */}
       {isLoading && !personalizationFailed && !onPersonalize && (
         <div className={styles.analyzing}>
-          <div className={styles.analyzeSpinner} />
-          <span>Personalizing for you...</span>
+          <span>Personalizing for you…</span>
+          <Skeleton lines={3} className={styles.analyzeLines} />
         </div>
       )}
 

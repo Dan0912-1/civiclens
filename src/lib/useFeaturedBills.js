@@ -3,9 +3,13 @@ import { getApiBase } from './api'
 import useSkeletonTiming from './useSkeletonTiming'
 
 // GET /api/featured, fetched once for Home: the hero shows the first bill and
-// "Moving this week" the rest. The backend ranks the `curated_bills` table,
-// which a daily job (6:00 UTC, api/server.js refreshCuratedBills) fills with
-// recently updated bills from Congress.gov.
+// "Moving this week" the rest. A daily job (6:00 UTC, api/server.js
+// refreshCuratedBills) upserts the 50 most recently updated bills from
+// Congress.gov into the `curated_bills` table (rows are kept, not pruned).
+// /api/featured (api/server.js buildFeaturedBills) reads up to 120 of them
+// whose latest action falls in the last 14 days, newest action first, sorts
+// them by civic score (a stable sort, so ties stay newest-action first) and
+// takes three, from different topics where it can.
 //
 // `status` already includes the Phase 3 skeleton timing, so every reader
 // (hero, section, Home's layout) switches at the same moment:
@@ -47,9 +51,4 @@ export default function useFeaturedBills() {
     skeletonVisible: skeleton.visible,
     retry,
   }
-}
-
-// Whether the hero holds a card (while loading, its space is held).
-export function heroHasBill(featured) {
-  return featured.status === 'loading' || featured.bills.length > 0
 }

@@ -1,0 +1,98 @@
+/* Ruled list of topic links (Home and /topics). Each row is ruled above,
+   and the list closes with a rule. */
+.list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: 1px solid var(--border);
+}
+
+@media (min-width: 720px) {
+  .cols2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cols3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.item {
+  border-top: 1px solid var(--border);
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-lg);
+  height: 100%;
+  padding: var(--space-2) var(--space-1);
+  color: var(--text-primary);
+  text-decoration: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .link:hover {
+    background: var(--parchment-4);
+  }
+  .link:hover .arrow {
+    color: var(--navy);
+  }
+}
+
+.link:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 2px var(--focus-gap), 0 0 0 4px var(--focus-ring);
+}
+
+.icon {
+  flex-shrink: 0;
+  color: var(--navy);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.label {
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: 600;
+}
+
+/* One sentence. It wraps on a phone rather than being cut off. */
+.description {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+.arrow {
+  flex-shrink: 0;
+  color: var(--brass-11);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+/* Skeleton rows on the same line pitch as the real ones. */
+.skeletonRow {
+  padding-right: var(--space-5);
+}
+
+.skeletonLabel {
+  height: var(--leading-base);
+  padding: var(--space-1) 0;
+}
+
+.skeletonDescription {
+  height: var(--leading-sm);
+}
