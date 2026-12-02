@@ -202,25 +202,8 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
     return () => clearTimeout(id)
   }, [])
 
-  // A new question lands just above the question box, which is pinned to
-  // the bottom of the screen once there's a thread (.composerSticky). The
-  // answer's space then sits fully in view, and anything that follows it in
-  // the page (the box's natural place, the rules, the rest of the bill page)
-  // is below the screen, so a long answer growing moves nothing the student
-  // can see.
-  useEffect(() => {
-    if (turns.length === turnCountRef.current) return
-    turnCountRef.current = turns.length
-    const turn = lastTurnRef.current
-    if (!turn) return
-    // A short screen (iPhone SE with Safari's bars) can't fit the turn above
-    // the bar under the nav: then the question goes to the top instead
-    // (scroll-margin-top clears the nav).
-    const bar = composerRef.current?.offsetHeight || 0
-    const fits = turn.offsetHeight + bar <= window.innerHeight - NAV_CLEARANCE
-    turn.scrollIntoView({ block: fits ? 'end' : 'start', behavior: scrollBehavior() })
-  }, [turns.length])
-
+  // Declared before the scroll below: effects run in order, so on the first
+  // question the padding is in place when the new turn is scrolled to.
   // While the bar is pinned, the page keeps its height clear at the bottom
   // whenever it scrolls something into view (tabbing through a long answer,
   // scrollIntoView above), so nothing focused ends up under it. Follows the
@@ -236,6 +219,26 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
     observer?.observe(bar)
     return () => { observer?.disconnect(); root.style.scrollPaddingBottom = '' }
   }, [pinned])
+
+  // A new question lands just above the question box, which is pinned to
+  // the bottom of the screen once there's a thread (.composerSticky). The
+  // answer's space then sits fully in view, and anything that follows it in
+  // the page (the box's natural place, the rules, the rest of the bill page)
+  // is below the screen, so a long answer growing moves nothing the student
+  // can see. A short answer gives back the rest of the loading space, so the
+  // box rises to meet it: a small jump, accepted.
+  useEffect(() => {
+    if (turns.length === turnCountRef.current) return
+    turnCountRef.current = turns.length
+    const turn = lastTurnRef.current
+    if (!turn) return
+    // A short screen (iPhone SE with Safari's bars) can't fit the turn above
+    // the bar under the nav: then the question goes to the top instead
+    // (scroll-margin-top clears the nav).
+    const bar = composerRef.current?.offsetHeight || 0
+    const fits = turn.offsetHeight + bar <= window.innerHeight - NAV_CLEARANCE
+    turn.scrollIntoView({ block: fits ? 'end' : 'start', behavior: scrollBehavior() })
+  }, [turns.length])
 
   // The rate limit lifts on its own: Try again comes back then. Nothing is
   // re-sent automatically.
@@ -476,13 +479,13 @@ export default function BillQA({ bill, analysis, user, onOpenFullText, sourceUrl
             <li key={t.id} ref={t === last ? lastTurnRef : null} className={styles.turn}>
               <p className={styles.question} data-question={t.id} tabIndex={-1}><span className={styles.srOnly}>You asked: </span>{t.q}</p>
 
-              {/* The newest answer (and any answer loading, a retry
-                  included) holds about a short answer's space while it loads
-                  and after it lands, so a short reply never pulls the page
-                  up; a longer one grows down from it, under the pinned
-                  question box. Earlier answers let go of it when the next
-                  question is asked. Pending: still lines, no shimmer. */}
-              <div className={`${styles.answerBody} ${t === last || t.status === 'pending' ? styles.answerReserve : ''}`}>
+              {/* A loading answer (a retry included) holds about a short
+                  answer's space. The answer renders without it: the class
+                  goes in the same render as the answer, no timer and no
+                  height transition. A short answer then sits at its own
+                  height (a small, accepted jump); a longer one grows down
+                  under the pinned question box. Still lines, no shimmer. */}
+              <div className={`${styles.answerBody} ${t.status === 'pending' ? styles.answerReserve : ''}`}>
                 {t.status === 'pending' && (
                   <div className={styles.pending} role="status">
                     <p className={styles.pendingText}>Reading the bill…</p>

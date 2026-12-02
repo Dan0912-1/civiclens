@@ -11,16 +11,17 @@
   margin-bottom: var(--space-6);
   /* Clears the sticky nav when jumped to via #ask. */
   scroll-margin-top: 80px;
-  /* The space the newest answer holds, while it loads and after it lands:
-     about a short real answer (one or two
-     sentences, follow-ups and the flag row). Real HR 11117 replies measured
-     326-396px at 390 and 212-292px at 1280 for a one-sentence answer, the
-     election refusal and not-in-bill. A short reply or a refusal then
-     lands without pulling the page up, and a long answer grows down from
-     there. Holding the median (690px on a phone)
-     made every short reply shrink the page by hundreds of pixels. 13 lines
-     (312px) here, 16 (384px) on phones, below. */
-  --answer-reserve: calc(13 * var(--leading-base));
+  /* The space a loading answer holds: about a short real answer (one or
+     two sentences, follow-ups and the flag row). Real HR 11117 replies
+     measured 326-396px at 390 and 212-292px at 1280 for a one-sentence
+     answer, the election refusal and not-in-bill. Released when the answer
+     renders (min-height back to auto, no transition): a short answer sits
+     at its own height, a long one grows down from here. Holding the median
+     (690px on a phone) made every short reply shrink the page by hundreds
+     of pixels. 9 lines (216px) here, the one-sentence and refusal height
+     at 1280, so those land with almost no jump; 16 (384px) on phones,
+     below. */
+  --answer-reserve: calc(9 * var(--leading-base));
   /* The question box: one line (its line box, padding and border), growing
      to six lines before it scrolls. The Ask button matches the one line. */
   --composer-min: calc(var(--leading-base) + 2 * var(--space-3) + 2px);
