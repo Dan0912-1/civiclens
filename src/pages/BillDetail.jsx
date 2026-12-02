@@ -26,7 +26,8 @@ import { describeLatestAction } from '../lib/actionDate'
 import { formatBillText } from '../lib/billText'
 import { officialSummaryExcerpt } from '../lib/billSummary'
 import { billSources, describeSource } from '../lib/billSources'
-import { SKELETON_SHOW_DELAY_MS, SKELETON_MIN_VISIBLE_MS } from '../lib/routeLoader'
+import useSkeletonTiming from '../lib/useSkeletonTiming'
+import BillDate from '../components/BillDate'
 import { Button, Card, EmptyState, ErrorState, Icon, IconButton, Skeleton, Tag } from '../components/ui'
 import OfficialLink from '../components/OfficialLink'
 import styles from './BillDetail.module.css'
@@ -52,43 +53,6 @@ function relevanceClass(score) {
   if (score >= 7) return 'relevance_high'
   if (score >= 4) return 'relevance_mid'
   return 'relevance_low'
-}
-
-// Dates arrive as ISO days ("2026-11-27"). Shown as "Nov 27, 2026", read in
-// UTC so the day never shifts; the value itself is never changed (it stays in
-// dateTime). Anything that isn't an ISO day is shown exactly as given.
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
-const DAY_FORMAT = new Intl.DateTimeFormat('en-US', {
-  month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
-})
-
-function BillDate({ value }) {
-  const raw = String(value ?? '')
-  const day = raw.slice(0, 10)
-  if (!ISO_DAY.test(day)) return raw || null
-  const [y, m, d] = day.split('-').map(Number)
-  return <time dateTime={day}>{DAY_FORMAT.format(new Date(Date.UTC(y, m - 1, d)))}</time>
-}
-
-// The Phase 3 skeleton timing, for skeletons inside the page: a skeleton
-// appears only after SKELETON_SHOW_DELAY_MS (a fast response swaps straight
-// in) and, once shown, stays SKELETON_MIN_VISIBLE_MS (no one-frame blink).
-// `pending` keeps the skeleton's space while waiting; `visible` shows it.
-function useSkeletonTiming(active) {
-  const [visible, setVisible] = useState(false)
-  const shownAtRef = useRef(0)
-  useEffect(() => {
-    if (active) {
-      if (visible) return
-      const timer = setTimeout(() => { shownAtRef.current = performance.now(); setVisible(true) }, SKELETON_SHOW_DELAY_MS)
-      return () => clearTimeout(timer)
-    }
-    if (!visible) return
-    const left = Math.max(0, shownAtRef.current + SKELETON_MIN_VISIBLE_MS - performance.now())
-    const timer = setTimeout(() => setVisible(false), left)
-    return () => clearTimeout(timer)
-  }, [active, visible])
-  return { pending: active || visible, visible }
 }
 
 /**
@@ -1017,8 +981,10 @@ export default function BillDetail() {
   return (
     <main className={styles.page}>
       <div className={styles.container}>
+        {/* Named for where it goes: a card on Home, a topic page or Search
+            passes its own page as returnTo. */}
         <Button variant="quiet" iconStart="arrowLeft" className={styles.backBtn} onClick={() => navigate(returnTo)}>
-          Back to results
+          {returnTo.startsWith('/results') ? 'Back to results' : 'Back'}
         </Button>
 
         {gcrAssignmentId && (

@@ -9,7 +9,7 @@ import { getApiBase } from '../lib/api'
 import { trackInteraction } from '../lib/interactions'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import BillCard from '../components/BillCard.jsx'
-import BrowseBillCard from '../components/BrowseBillCard.jsx'
+import BrowseBillCard, { BrowseBillCardSkeleton } from '../components/BrowseBillCard.jsx'
 import { BROWSE_SORTS, BROWSE_STAGES, isBrowseSort, validStage, browseUrl, loadTopics } from '../lib/browse'
 import { levelPhrase } from '../lib/usStates'
 import {
@@ -628,13 +628,7 @@ export default function Search() {
 
               {browseStatus === 'loading' && (
                 <div className={styles.loadingGrid} aria-busy="true">
-                  {[...Array(4)].map((_, i) => (
-                    <Card key={i} variant="plain" padding="md" aria-hidden="true">
-                      <Skeleton width="35%" />
-                      <Skeleton width="85%" height="var(--leading-lg)" style={{ margin: 'var(--space-3) 0' }} />
-                      <Skeleton lines={2} />
-                    </Card>
-                  ))}
+                  {[...Array(4)].map((_, i) => <BrowseBillCardSkeleton key={i} />)}
                 </div>
               )}
 

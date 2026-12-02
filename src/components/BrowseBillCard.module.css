@@ -1,23 +1,12 @@
-/* Compact bill card for browse lists (topic pages, Search's browse mode).
-   Moved from TopicPage.module.css. */
+/* The one bill card for lists (Home, topic pages, Search's browse mode).
+   ui/Card (ruled, interactive) draws the surface, the navy top rule, the
+   hover and the press; this file only lays out what is inside. */
 
 .billCard {
-  display: block;
-  background: var(--white);
-  border: 1px solid var(--border);
-  border-left: 2px solid var(--amber);
-  border-radius: var(--radius-card);
-  padding: var(--space-5);
-  text-decoration: none;
-  color: inherit;
-  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
-}
-
-@media (hover: hover) {
-  .billCard:hover {
-    border-left-color: var(--navy);
-    box-shadow: var(--shadow-sm);
-  }
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  text-align: left;
 }
 
 .billMeta {
@@ -25,44 +14,145 @@
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-2);
   align-items: center;
+  min-height: var(--leading-base);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   color: var(--text-muted);
-  margin-bottom: var(--space-2);
+}
+
+/* Jurisdiction tag: who the bill belongs to, first. */
+.levelTag {
+  font-weight: 700;
 }
 
 .billLabel {
-  color: var(--amber-dark);
+  composes: tabular from '../styles/numeric.module.css';
+  color: var(--text-primary);
   font-weight: 600;
 }
 
-.metaDot {
-  color: var(--border);
+/* Status and date: one unit that wraps whole. The dot between them is
+   drawn, and only when both are there. */
+.when {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
 }
 
-.statusBadge {
-  color: var(--senate-text);
+.status + .date::before {
+  content: '·';
+  margin-right: var(--space-2);
+  color: var(--text-muted);
+}
+
+/* Neutral: a stage is not a party, so no House red or Senate blue. */
+.status {
+  color: var(--text-secondary);
+}
+
+.date {
+  composes: tabular from '../styles/numeric.module.css';
+  white-space: nowrap;
 }
 
 .billTitle {
   font-family: var(--font-display);
   font-size: var(--text-md);
   font-weight: 700;
-  line-height: 1.35;
+  line-height: var(--leading-base);
   color: var(--navy);
   letter-spacing: -0.01em;
-  margin: 0 0 var(--space-2);
+  text-transform: none;
+  margin: 0;
+}
+
+/* Official titles run past 200 characters; three lines keeps rows even. */
+.billTitleText {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* On phones the real meta row wraps: tag and number, then status and date. */
+.skeletonMeta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.skeletonMeta > span {
+  height: var(--leading-base);
+  padding: var(--space-1) 0;
+}
+
+.skeletonMetaWrap {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .skeletonMetaWrap {
+    display: block;
+  }
+}
+
+.skeletonTitle {
+  display: block;
+}
+
+/* Skeleton text lines on the real 24px line pitch, so a three-line title
+   skeleton is exactly as tall as a three-line title. */
+.skeletonLines > span {
+  gap: 0;
+}
+
+.skeletonLines > span > span {
+  height: var(--leading-base);
+  padding: var(--space-1) 0;
+}
+
+/* Stretched link: the title's link covers the whole card. */
+.billLink {
+  color: inherit;
+  text-decoration: none;
+}
+
+.billLink::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+/* Focus: the ring goes round the whole card (the stretched area), in the
+   same gap + ring as every other control. */
+.billLink:focus-visible {
+  outline: none;
+}
+
+.billLink:focus-visible::after {
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 2px var(--focus-gap), 0 0 0 4px var(--focus-ring);
+  /* cover the card's own 1px border and 2px top rule */
+  inset: -2px -1px -1px;
 }
 
 .billSummary {
   font-family: var(--font-serif);
   font-size: var(--text-base);
-  line-height: 1.6;
+  line-height: var(--leading-base);
   color: var(--text-secondary);
   margin: 0;
 }
 
-/* Jurisdiction tag: who the bill belongs to, first. */
-.levelTag {
-  font-weight: 700;
+/* Home's cards hold a latest-action line that can run past 300 characters;
+   three lines keeps the row even. Browse summaries are already cut to 240. */
+.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }

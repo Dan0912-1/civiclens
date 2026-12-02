@@ -2,124 +2,33 @@ import { useState, useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { loadProfile } from '../lib/userProfile'
-import FeaturedBills from '../components/FeaturedBills'
-import { Button, Card, Chip, Field, Icon, Input } from '../components/ui'
+import FeaturedBills, { HeroBill } from '../components/FeaturedBills'
+import useFeaturedBills, { heroHasBill } from '../lib/useFeaturedBills'
+import { Button, Chip, Field, Icon, Input } from '../components/ui'
 import styles from './Home.module.css'
 
-const SEARCH_CHIPS = ['Student Loans', 'Climate', 'Healthcare', 'Immigration', 'Education', 'Housing']
-
-const DEMO_BILLS = [
-  {
-    tag: 'Education', tagColor: 'var(--tag-education)', tagBg: 'transparent',
-    chamber: 'House',
-    title: 'H.R. 2847: Student Loan Refinancing Act',
-    summary: 'Reduces federal student loan interest to 4.5% for borrowers in qualifying income brackets. Estimated fiscal impact: $12.3B over 10 years.',
-    relevance: 9,
-    chips: ['119th Congress', 'Cost Estimate Attached', 'Ways & Means'],
-  },
-  {
-    tag: 'Healthcare', tagColor: 'var(--tag-healthcare)', tagBg: 'transparent',
-    chamber: 'Senate',
-    title: 'CT HB 6941: School Mental Health Services',
-    summary: 'Mandates a licensed counselor on-site in every Connecticut public school. Appropriates $48M from the General Fund for FY26.',
-    relevance: 8,
-    chips: ['CT Gen. Assembly', 'Public Health Cmte', 'Reported'],
-  },
-  {
-    tag: 'Economy', tagColor: 'var(--tag-economy)', tagBg: 'transparent',
-    chamber: 'House',
-    title: 'H.R. 603: Raise the Wage Act',
-    summary: 'Increases federal minimum wage to $17.00/hr by 2028 in phased increments. Applies to employers with 15+ FTE.',
-    relevance: 9,
-    chips: ['119th Congress', 'Edu. & Workforce', 'In Committee'],
-  },
-]
+const SEARCH_CHIPS = ['Student loans', 'Climate', 'Healthcare', 'Immigration', 'Education', 'Housing']
 
 // Each topic's icon is <Icon name={id} /> (src/components/ui/Icon.jsx).
 const TOPICS = [
   { id: 'education',   label: 'Education' },
   { id: 'environment', label: 'Environment' },
-  { id: 'economy',     label: 'Economy & Jobs' },
+  { id: 'economy',     label: 'Economy & jobs' },
   { id: 'healthcare',  label: 'Healthcare' },
-  { id: 'technology',  label: 'Tech & Privacy' },
+  { id: 'technology',  label: 'Tech & privacy' },
   { id: 'housing',     label: 'Housing' },
   { id: 'immigration', label: 'Immigration' },
-  { id: 'civil_rights',label: 'Civil Rights' },
+  { id: 'civil_rights',label: 'Civil rights' },
   { id: 'community',   label: 'Community' },
 ]
-
-// The animated demo card owns its own state so the 40ms typewriter tick
-// re-renders ONLY this subtree. It used to live in Home itself, which made
-// the entire homepage (FeaturedBills included) re-render on every typed
-// character, indefinitely.
-function HeroDemo() {
-  const [billIndex, setBillIndex] = useState(0)
-  const [fading, setFading] = useState(false)
-
-  const bill = DEMO_BILLS[billIndex]
-
-  // The card used to type its title a character at a time and hide the
-  // summary until typing finished, so a screenshot, a crawler or a screen
-  // reader caught "H.R. |" over an empty body (QA). The whole card renders
-  // at once now; the examples just cross-fade, and not at all for readers
-  // who ask for reduced motion.
-  useEffect(() => {
-    let reduced = false
-    try { reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch { /* old browsers */ }
-    if (reduced) return
-    let fadeTimer
-    const timer = setTimeout(() => {
-      setFading(true)
-      fadeTimer = setTimeout(() => {
-        setBillIndex(prev => (prev + 1) % DEMO_BILLS.length)
-        setFading(false)
-      }, 400)
-    }, 9000)
-    return () => { clearTimeout(timer); clearTimeout(fadeTimer) }
-  }, [billIndex])
-
-  return (
-    <div className={styles.heroDemo}>
-      <div className={styles.profileChips}>
-        {bill.chips.map((c, i) => (
-          <span key={i} className={styles.chip}>{c}</span>
-        ))}
-      </div>
-      <div className={`${styles.demoCard} ${fading ? styles.demoCardFading : ''}`}>
-        <div className={styles.demoCardHeader}>
-          <div className={styles.demoTag} style={{ background: bill.tagBg, color: bill.tagColor }}>
-            {bill.tag}
-          </div>
-          <span className={styles.demoExample}>Example</span>
-          <span className={`${styles.demoChamberPill} ${bill.chamber === 'House' ? styles.chamberHouse : styles.chamberSenate}`}>
-            {bill.chamber}
-          </span>
-        </div>
-        <div className={styles.demoTitle}>
-          {bill.title}
-        </div>
-        <div className={styles.demoSummary}>
-          {bill.summary}
-        </div>
-        <div className={styles.demoRelevance}>
-          <span className={styles.relevanceDot} />
-          Relevance: {bill.relevance}/10
-        </div>
-      </div>
-      <div className={styles.demoDots}>
-        {DEMO_BILLS.map((_, i) => (
-          <span key={i} className={`${styles.dot} ${i === billIndex ? styles.dotActive : ''}`} />
-        ))}
-      </div>
-    </div>
-  )
-}
 
 export default function Home() {
   const navigate = useNavigate()
   const { user } = useAuth()
   const [searchQuery, setSearchQuery] = useState('')
   const [searchError, setSearchError] = useState('')
+  // One fetch for the hero's bill and "Moving this week".
+  const featured = useFeaturedBills()
   // Treat a logged-in user OR an anonymous sessionStorage profile as "returning"
   // so the hero CTA re-labels from "Get Started" → "See my bills" and skips the
   // questionnaire. Read once at mount; the CTA doesn't need reactive updates.
@@ -188,59 +97,62 @@ export default function Home() {
   return (
     <main className={styles.home}>
 
-      {/* Hero */}
+      {/* Hero. The card is the first real bill from /api/featured; with no
+          bill to show, the hero is text only. */}
       <section className={styles.heroWrap}>
-        <div className={styles.hero}>
-        <div className={styles.heroText}>
-          {/* Testers didn't find Ask CapitolKey from the homepage: the "how it
-              works" step sits near the bottom. This is above the fold. */}
-          <Link className={styles.newPill} to="/search?ask=1">
-            <span className={styles.newPillTag}>New</span>
-            <span>Ask CapitolKey questions about any bill</span>
-            <span aria-hidden="true">→</span>
-          </Link>
-          <span className={styles.eyebrow}>Your Laws, Your Future</span>
-          <h1 className={styles.headline}>
-            What Laws Are<br />
-            <span className={styles.accent}>Shaping Your Life</span>?
-          </h1>
-          <p className={styles.subhead}>
-            Real bills, explained for your life. Track legislation in
-            Congress and your state legislature in plain language, see how
-            it affects you personally, and ask questions about any bill.
-            Nonpartisan. Built by a student.
-          </p>
-          <div className={styles.ctaRow}>
-            <Button variant="primary" size="lg" to={exploreHref} className={styles.cta}>
-              {hasExistingProfile ? 'See my bills' : 'Get started'}
-            </Button>
-            <Button variant="secondary" size="lg" to={searchHref} className={styles.cta}>
-              Search bills
-            </Button>
+        <div className={`${styles.hero} ${heroHasBill(featured) ? '' : styles.heroTextOnly}`}>
+          <div className={styles.heroText}>
+            <h1 className={styles.headline}>
+              {/* Two lines in every font: without the break the fallback
+                  font wraps differently and the hero jumps when Playfair
+                  loads. */}
+              What laws are<br />
+              <span className={styles.accent}>shaping your life</span>?
+            </h1>
+            <p className={styles.subhead}>
+              Real bills, explained for your life. Track legislation in
+              Congress and your state legislature in plain language, see how
+              it affects you personally, and ask questions about any bill.
+              Nonpartisan. Built by a student.
+            </p>
+            <div className={styles.ctaRow}>
+              <Button variant="primary" size="lg" to={exploreHref} className={styles.cta}>
+                {hasExistingProfile ? 'See my bills' : 'Get started'}
+              </Button>
+              <Button variant="secondary" size="lg" to={searchHref} className={styles.cta}>
+                Search bills
+              </Button>
+            </div>
+            {/* Testers didn't find Ask CapitolKey from the homepage, so it
+                sits above the fold as a plain link. */}
+            <p className={styles.askLine}>
+              <Link className={styles.askLink} to="/search?ask=1">
+                Ask about any bill
+                <Icon name="arrowRight" size={16} />
+              </Link>
+            </p>
+            {/* No separators: once the strip wraps, a separator gets
+                stranded at the end of a line. The gap carries it. "Daily":
+                bills are refreshed by daily jobs (api/server.js crons). */}
+            <ul className={styles.trustStrip}>
+              <li>Congress.gov</li>
+              <li>State legislatures</li>
+              <li>Nonpartisan</li>
+              <li>Updated daily</li>
+            </ul>
           </div>
-          {/* No interpunct separators between these: once the strip wraps
-              (it does below ~1100px, and on every phone) a separator gets
-              stranded at the end of a line. The row gap carries the
-              separation instead. */}
-          <div className={styles.trustStrip}>
-            <span>Congress.gov</span>
-            <span>State Legislatures</span>
-            <span>Nonpartisan</span>
-            <span>Updated Daily</span>
-          </div>
-        </div>
 
-        <HeroDemo />
+          <HeroBill featured={featured} />
         </div>
       </section>
 
-      {/* Moving this week — live bills from Congress.gov, refreshed hourly */}
-      <FeaturedBills />
+      {/* Moving this week: the rest of /api/featured */}
+      <FeaturedBills featured={featured} showProfileHint={!hasExistingProfile} />
 
       {/* Search */}
-      <section className={styles.searchSection}>
-        <h2 className={styles.searchHeading}>Search Bills</h2>
-        <p className={styles.searchSub}>Find bills by keyword, topic, bill number, or sponsor.</p>
+      <section className={styles.searchSection} aria-labelledby="search-heading">
+        <h2 id="search-heading" className={styles.sectionHeading}>Search bills</h2>
+        <p className={styles.searchSub}>Find bills by keyword, topic, bill number or sponsor.</p>
         <form className={styles.searchForm} onSubmit={handleSearch} noValidate>
           <Field label="Search bills" hideLabel error={searchError} className={styles.searchField}>
             <Input
@@ -267,65 +179,32 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Topic cards */}
-      <section className={styles.topics}>
-        <h2 className={styles.topicsHeading}>Explore by Topic</h2>
-        <div className={styles.topicScroll}>
+      {/* Topics: a ruled list of links */}
+      <section className={styles.topics} aria-labelledby="topics-heading">
+        <h2 id="topics-heading" className={styles.sectionHeading}>Explore by topic</h2>
+        <ul className={styles.topicList}>
           {TOPICS.map(t => (
-            <Card
-              as={Link}
-              key={t.id}
-              variant="ruled"
-              padding="none"
-              className={styles.topicCard}
-              to={`/topics/${t.id.replace(/_/g, '-')}`}
-            >
-              <Icon name={t.id} size={24} className={styles.topicIcon} />
-              <span className={styles.topicLabel}>{t.label}</span>
-            </Card>
+            <li key={t.id}>
+              <Link className={styles.topicLink} to={`/topics/${t.id.replace(/_/g, '-')}`}>
+                <Icon name={t.id} size={20} className={styles.topicIcon} />
+                <span className={styles.topicLabel}>{t.label}</span>
+                <Icon name="arrowRight" size={16} className={styles.topicArrow} />
+              </Link>
+            </li>
           ))}
-        </div>
+        </ul>
       </section>
 
-      {/* How it works — condensed timeline */}
-      <section className={styles.timeline}>
-        <div className={styles.timelineSteps}>
-          <div className={styles.timelineStep}>
-            <div className={styles.timelineDot}>01</div>
-            <div className={styles.timelineLabel}>Set Up Your Feed</div>
-            <div className={styles.timelineSub}>Your state &amp; interests</div>
-          </div>
-          <div className={styles.timelineLine} />
-          <div className={styles.timelineStep}>
-            <div className={styles.timelineDot}>02</div>
-            <div className={styles.timelineLabel}>Get Matched Bills</div>
-            <div className={styles.timelineSub}>Federal + state bills</div>
-          </div>
-          <div className={styles.timelineLine} />
-          <div className={styles.timelineStep}>
-            <div className={styles.timelineDot}>03</div>
-            <div className={styles.timelineLabel}>See Your Impact</div>
-            <div className={styles.timelineSub}>Plain-language analysis</div>
-          </div>
-          <div className={styles.timelineLine} />
-          <div className={styles.timelineStep}>
-            <div className={styles.timelineDot}>04</div>
-            <div className={styles.timelineLabel}>Ask Questions</div>
-            <div className={styles.timelineSub}>Answered from the bill</div>
-          </div>
-        </div>
-      </section>
-
-      {/* CTA */}
-      <section className={styles.ctaSection}>
-        <h2>Start tracking bills that affect you.</h2>
-        <p>
+      {/* Closing band */}
+      <section className={styles.ctaSection} aria-labelledby="closing-heading">
+        <h2 id="closing-heading" className={styles.ctaHeading}>Start tracking bills that affect you</h2>
+        <p className={styles.ctaText}>
           {hasExistingProfile
-            ? 'Welcome back. Jump back into your feed — or update your answers in Settings.'
+            ? 'Welcome back. Jump back into your feed, or update your answers in Settings.'
             : 'No account needed. Set your state and interests to get started.'}
         </p>
-        {/* One primary per view: the hero's "Get started" is the primary;
-            this band repeats it as a secondary. */}
+        {/* One primary per view: the hero's button is the primary; this band
+            repeats it as a secondary. */}
         <Button variant="secondary" inverse size="lg" to={exploreHref}>
           {hasExistingProfile ? 'See my bills' : 'Get started'}
         </Button>

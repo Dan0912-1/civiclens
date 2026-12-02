@@ -25,23 +25,11 @@
   animation: modalIn var(--dur-dialog-in) var(--ease-out) both;
 }
 
+/* Holds the 44px IconButton in the corner. */
 .closeBtn {
   position: absolute;
-  top: var(--space-4);
-  right: var(--space-4);
-  font-size: var(--text-lg);
-  color: var(--text-muted);
-  line-height: 1;
-  background: none;
-  border: none;
-  cursor: pointer;
-  transition: color var(--dur-base) var(--ease-out), transform var(--dur-press) var(--ease-out);
-}
-
-@media (hover: hover) {
-  .closeBtn:hover {
-    color: var(--navy);
-  }
+  top: var(--space-3);
+  right: var(--space-3);
 }
 
 .heading {
@@ -52,6 +40,7 @@
   color: var(--navy);
   letter-spacing: -0.02em;
   margin-bottom: var(--space-1);
+  padding-right: var(--hit-target);
 }
 
 .sub {

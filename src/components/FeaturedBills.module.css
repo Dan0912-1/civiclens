@@ -1,318 +1,188 @@
-/* ─── Moving This Week section ─── */
+/* ─── Moving this week ─── */
 .moving {
-  padding: var(--space-8) var(--space-6) var(--space-7);
+  padding: var(--space-7) var(--space-6);
   max-width: 1200px;
   margin: 0 auto;
 }
 
 .movingHead {
   display: flex;
-  align-items: flex-end;
+  align-items: baseline;
   justify-content: space-between;
-  margin-bottom: var(--space-6);
   flex-wrap: wrap;
-  gap: var(--space-3);
+  gap: var(--space-1) var(--space-4);
+  margin-bottom: var(--space-5);
 }
 
+/* A section heading, not a label: overrides the global uppercase h2. */
 .movingTitle {
   font-family: var(--font-display);
-  font-size: var(--text-2xl);
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
   font-weight: 700;
+  letter-spacing: -0.01em;
+  text-transform: none;
   color: var(--navy);
-  letter-spacing: -0.02em;
-  line-height: var(--leading-2xl);
 }
 
-.movingTitle em {
-  font-style: normal;
-  color: var(--navy);
-  border-bottom: 2px solid var(--amber);
-  padding-bottom: 1px;
-  background: none;
-  -webkit-text-fill-color: currentColor;
-}
-
-.movingMeta {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: 500;
-  color: var(--text-muted);
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.pulse {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--status-active);
-  animation: pulse 2s infinite;
-}
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.5; transform: scale(1.2); }
-}
-
-/* ─── Bill Grid ─── */
-.billGrid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--space-5);
-}
-
-.billCard {
-  /* Card (ruled, interactive) draws the surface, top rule and hover. */
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  text-align: left;
-}
-
-
-
-
-/* Stretched link: the title's link covers the whole card. */
-.billLink {
-  color: inherit;
-  text-decoration: none;
-}
-
-.billLink::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-}
-
-/* Focus: the ring goes round the whole card (the link's stretched area),
-   in the same gap + ring as every other control. The card no longer clips
-   (overflow: hidden is gone), so the ring is never cut off. */
-.billLink:focus-visible {
+.movingTitle:focus:not(:focus-visible) {
   outline: none;
 }
 
-.billLink:focus-visible::after {
-  outline: 2px solid transparent;
-  box-shadow: 0 0 0 2px var(--focus-gap), 0 0 0 4px var(--focus-ring);
-  /* cover the card's own 1px border (and the 2px top rule) */
-  inset: -2px -1px -1px;
-}
-
-
-.billCardTop {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-
-
-
-
-
-
-.billId {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
+/* Rendered while loading too (empty), so it never adds a line later. */
+.movingMeta {
+  min-height: var(--leading-sm);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--text-muted);
-  font-weight: 500;
-  letter-spacing: 0.05em;
 }
 
-/* Official bill titles run past 200 characters and latest-action text past
-   300, which stretched all three cards to whatever the longest one needed
-   (614px at 1440px wide, worse as the columns narrow). Clamping both keeps
-   the row a predictable height no matter which bills the ranker picks. */
-.billTitle {
-  font-family: var(--font-display);
-  font-size: var(--text-md);
-  font-weight: 700;
-  color: var(--navy);
-  line-height: var(--leading-base);
-  letter-spacing: -0.02em;
-  margin: 0;
+/* Phones: the meta line always sits on its own line under the heading, so
+   "Updated …" arriving can't wrap the row. */
+@media (max-width: 600px) {
+  .movingHead {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
-.billTitleText {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.impactLine {
-  font-family: var(--font-serif);
-  font-size: var(--text-base);
-  color: var(--text-secondary);
-  line-height: var(--leading-base);
-  padding-left: var(--space-3);
-  border-left: 2px solid var(--amber);
-}
-
-.actionText {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.impactLine strong {
-  color: var(--navy);
-  font-weight: 700;
-  background: none;
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
   padding: 0;
-}
-
-.ifPasses {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: var(--brass-11);
-  margin-bottom: var(--space-2);
-}
-
-.actionDate {
-  color: var(--text-muted);
-  font-weight: 500;
-}
-
-.billFooter {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border-light);
-  margin-top: auto;
-  gap: var(--space-2);
-}
-
-.relevanceWrap {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  flex: 1;
-  max-width: 160px;
-}
-
-.relevanceLabel {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-}
-
-.relevanceBarWrap {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.relevanceBar {
-  flex: 1;
-  height: 2px;
-  background: var(--border);
-  border-radius: 0;
+  margin: -1px;
   overflow: hidden;
-}
-
-.relevanceFill {
-  height: 100%;
-  border-radius: 0;
-  /* brass-10: 3.46:1 against the --border track (brass-9 was 2.52:1) */
-  background: var(--brass-10);
-}
-
-.relevanceScore {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: 600;
-  color: var(--navy);
-}
-
-.readMore {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--brass-11);
+  clip: rect(0, 0, 0, 0);
   white-space: nowrap;
+  border: 0;
 }
 
-@media (hover: hover) {
-  .billCard:hover .readMore {
-    color: var(--navy);
-  }
+.updated {
+  composes: tabular from '../styles/numeric.module.css';
 }
 
-.profileHint {
-  /* Above the card's stretched link so it gets its own clicks. */
-  position: relative;
-  z-index: 1;
-  display: block;
-  text-align: center;
-  text-decoration: none;
-  background: transparent;
-  color: var(--brass-11);
-  border: 1px dashed var(--amber);
-  border-radius: var(--radius-control);
-  padding: var(--space-2) var(--space-3);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: 600;
-  cursor: pointer;
-  margin-top: var(--space-1);
-  transition: background-color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
+/* The hero holds the first bill; this grid holds the other two. */
+.billGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
 }
 
-@media (hover: hover) {
-  .profileHint:hover {
-    background: var(--parchment-4);
-    border-color: var(--amber-dark);
-    color: var(--brass-12);  /* stays above 4.5:1 on parchment-4 */
-  }
+/* One bill beside the hero's: it gets the row. */
+.billGridOne {
+  grid-template-columns: minmax(0, 1fr);
 }
 
-
-
-
-
-/* ─── Tablet + mobile ─── */
-/* The section always renders exactly 3 bills (backend returns top3), so a
-   2-column tablet layout stranded the third card alone in row 2. Below the
-   3-across breakpoint go straight to a single column — full-width rows read
-   as a list, which is what 3 items want at that width. */
 @media (max-width: 900px) {
   .billGrid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
   }
   .moving {
     padding: var(--space-7) var(--space-5);
   }
 }
 
-/* Reduced motion: loops hold still (see src/index.css). */
-@media (prefers-reduced-motion: reduce) {
-  .pulse { animation: none; }
+/* Skeleton space held, unseen, for its first 150ms (Phase 3 timing). */
+.waiting {
+  visibility: hidden;
+}
+
+/* ─── Civic impact score (card footer) ─── */
+.score {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--leading-sm);
+  margin-top: auto;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-light);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+
+.scoreLabel {
+  white-space: nowrap;
+}
+
+.scoreBar {
+  flex: 1;
+  max-width: calc(var(--space-8) * 2);
+  height: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.scoreFill {
+  display: block;
+  height: 100%;
+  /* brass-10: 3.46:1 against the --border track */
+  background: var(--brass-10);
+}
+
+.scoreValue {
+  composes: tabular from '../styles/numeric.module.css';
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* ─── Profile hint (one line under the grid) ─── */
+.profileHint {
+  margin-top: var(--space-4);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.profileHintLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--hit-target);
+  color: var(--brass-11);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--brass-7);
+  text-underline-offset: var(--space-1);
+  transition: text-decoration-color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .profileHintLink:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
+/* Same height as the hint: its 16px margin less the grid gap, plus 44px. */
+.profileHintSpace {
+  grid-column: 1 / -1;
+  height: var(--hit-target);
+  margin-top: calc(var(--space-4) - var(--space-5));
+}
+
+@media (max-width: 900px) {
+  .profileHintSpace {
+    margin-top: 0;
+  }
+}
+
+/* ─── Hero card ─── */
+.hero {
+  display: flex;
+  flex-direction: column-reverse;
+  min-width: 0;
+}
+
+/* The h2 over the hero card, drawn as a caption under it. Overrides the
+   global uppercase h2. */
+.heroCaption {
+  margin-top: var(--space-2);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text-muted);
 }
