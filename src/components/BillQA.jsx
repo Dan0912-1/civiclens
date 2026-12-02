@@ -5,6 +5,7 @@ import { resolveProfile, isPersonalizable } from '../lib/userProfile'
 import { phCapture } from '../lib/posthog'
 import { haptic } from '../lib/haptics'
 import Button from './ui/Button.jsx'
+import Icon from './ui/Icon.jsx'
 import styles from './BillQA.module.css'
 
 const API_BASE = getApiBase()
@@ -286,8 +287,7 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
     <section id="ask" ref={sectionRef} className={styles.qa} aria-labelledby={headingId}>
       <header className={styles.header}>
         <div className={styles.headerText}>
-          <span className={styles.eyebrow}>Ask CapitolKey</span>
-          <h3 id={headingId} className={styles.heading}>Questions about this bill?</h3>
+          <h2 id={headingId} className={styles.heading}>Questions about this bill?</h2>
           <p className={styles.lede}>
             Answers are drawn from the bill&apos;s own text, in plain language. CapitolKey doesn&apos;t take sides.
           </p>
@@ -376,13 +376,13 @@ export default function BillQA({ bill, analysis, user, onOpenFullText }) {
                       {t.link && (
                         <p className={styles.learnMore}>
                           Learn more:{' '}
-                          <a href={t.link.url} target="_blank" rel="noopener noreferrer">{t.link.label} ↗</a>
+                          <a href={t.link.url} target="_blank" rel="noopener noreferrer">{t.link.label}<Icon name="external" size={14} className={styles.inlineIcon} /></a>
                         </p>
                       )}
 
                       {t.kind === 'not_in_bill' && onOpenFullText && (
                         <button type="button" className={styles.linkBtn} onClick={onOpenFullText}>
-                          Search the full text yourself →
+                          Search the full text yourself<Icon name="arrowRight" size={14} className={styles.inlineIcon} />
                         </button>
                       )}
 

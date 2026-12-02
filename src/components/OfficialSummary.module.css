@@ -4,8 +4,13 @@
   background: var(--white);
   border: 1px solid var(--border);
   border-top: 2px solid var(--navy);
+  border-radius: var(--radius-card);
   padding: var(--space-6);
   margin-bottom: var(--space-6);
+}
+
+@media (max-width: 600px) {
+  .section { padding: var(--space-5); }
 }
 
 .header {
@@ -17,54 +22,99 @@
   margin-bottom: var(--space-4);
 }
 
+/* A section heading, not a label: the global h2 is uppercase, so reset it. */
 .heading {
   margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-transform: none;
   color: var(--navy);
 }
 
 .source {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--text-muted);
+}
+
+/* Phones: the source label sits under the heading. Side by side, it fit on
+   one row in the fallback font and wrapped once Playfair loaded, pushing
+   the whole excerpt down (CLS 0.098 at 390 on HR 2347). Stacked, the row
+   count never depends on the font. */
+@media (max-width: 600px) {
+  .header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 .text {
+  max-width: 68ch;
   margin: 0;
   font-family: var(--font-serif);
   font-size: var(--text-base);
-  line-height: 1.65;
+  line-height: var(--leading-base);
   color: var(--text-secondary);
 }
 
+/* Quiet button: pull its label in line with the text above. */
 .more {
-  composes: hitTarget from '../styles/hitTarget.module.css';
-  margin-top: var(--space-4);
-  padding: var(--space-1) 0;
-  background: none;
-  border: 0;
-  font-family: var(--font-body);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--navy);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
+  margin: var(--space-3) 0 0 calc(-1 * var(--space-4));
 }
 
-@media (hover: hover) {
-  .more:hover { color: var(--brass-10); }
+/* ── Skeleton (OfficialSummarySkeleton) ──────────────────────────── */
+.waiting {
+  visibility: hidden;
 }
 
-.empty {
-  margin: 0;
-  font-size: var(--text-base);
-  line-height: 1.5;
-  color: var(--text-muted);
+/* Bars drawn inside a text line's box, like Skeleton's text lines. Two
+   classes, so this outranks the `background` shorthand in Skeleton's own
+   .skeleton rule whatever order the stylesheets load in. */
+.header .skeletonSource,
+.section .skeletonMore {
+  box-sizing: border-box;
+  background-clip: content-box;
+}
+
+.header .skeletonSource {
+  padding: 4px 0;
+}
+
+/* Lines at the excerpt's own pitch (--leading-base), not Skeleton's. */
+.skeletonText > span {
+  gap: 0;
+}
+
+.skeletonText > span > span {
+  box-sizing: border-box;
+  height: var(--leading-base);
+  padding: 6px 0;
+}
+
+/* One set of lines per width, each with its own short last line. */
+.skeletonLinesWide {
+  display: none;
+}
+
+@media (min-width: 601px) {
+  .skeletonLinesPhone {
+    display: none;
+  }
+  .skeletonLinesWide {
+    display: block;
+  }
+}
+
+/* Where the "read the full summary" link goes: the quiet button's height. */
+.section .skeletonMore {
+  margin-top: var(--space-3);
+  padding: 12px 0;
+}
+
+/* A compact empty state inside the card (State.module.css centers it). */
+.section .empty {
+  padding: var(--space-2) 0 var(--space-1);
 }

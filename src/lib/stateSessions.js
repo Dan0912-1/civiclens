@@ -82,7 +82,7 @@ export const STATE_SESSIONS = {
   WY: { status: 'adjourned', adjournedOn: '2026-03-11', nextConvenes: '2027-01' },
 }
 
-const STATE_NAMES = {
+export const STATE_NAMES = {
   AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California',
   CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia',
   HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa',

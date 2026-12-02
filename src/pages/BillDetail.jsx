@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { billPageTitle, billPageDescription, setPageMeta, formatBillNumber } from '../lib/pageMeta'
 import { useAuth } from '../context/AuthContext'
@@ -19,55 +19,76 @@ import { makeBillId, makeCongressBillId, sameBillId } from '../lib/billId'
 import { billHref, congressGovUrl, congressGovTextUrl, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from '../components/RepsPanel'
 import BillQA from '../components/BillQA'
-import OfficialSummary from '../components/OfficialSummary'
+import OfficialSummary, { OfficialSummarySkeleton } from '../components/OfficialSummary'
 import { stageToDot, stageLabels, outcomeLabels, billWithDetailStage } from '../lib/billStage'
 import { isReadBillAction, splitActionText } from '../lib/actionLinks'
 import { describeLatestAction } from '../lib/actionDate'
 import { formatBillText } from '../lib/billText'
 import { officialSummaryExcerpt } from '../lib/billSummary'
-import { Button, Card, Icon, Skeleton, Tag } from '../components/ui'
+import { billSources, describeSource } from '../lib/billSources'
+import { SKELETON_SHOW_DELAY_MS, SKELETON_MIN_VISIBLE_MS } from '../lib/routeLoader'
+import { Button, Card, EmptyState, ErrorState, Icon, IconButton, Skeleton, Tag } from '../components/ui'
+import OfficialLink from '../components/OfficialLink'
 import styles from './BillDetail.module.css'
 
 const API_BASE = getApiBase()
 
-async function openInAppBrowser(url) {
-  try {
-    const { Capacitor } = await import('@capacitor/core')
-    if (Capacitor.isNativePlatform()) {
-      const { Browser } = await import('@capacitor/browser')
-      await Browser.open({ url, presentationStyle: 'popover' })
-      return
+// Topic tag text color: a class per topic (the --tag-* tokens in
+// src/index.css). Topic hues, not party hues.
+const TOPIC_CLASS = {
+  Education:      'topic_education',
+  Healthcare:     'topic_healthcare',
+  Economy:        'topic_economy',
+  Environment:    'topic_environment',
+  Technology:     'topic_technology',
+  Housing:        'topic_housing',
+  'Civil Rights': 'topic_civil_rights',
+  Immigration:    'topic_immigration',
+  Community:      'topic_community',
+  Other:          'topic_other',
+}
+
+function relevanceClass(score) {
+  if (score >= 7) return 'relevance_high'
+  if (score >= 4) return 'relevance_mid'
+  return 'relevance_low'
+}
+
+// Dates arrive as ISO days ("2026-11-27"). Shown as "Nov 27, 2026", read in
+// UTC so the day never shifts; the value itself is never changed (it stays in
+// dateTime). Anything that isn't an ISO day is shown exactly as given.
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
+const DAY_FORMAT = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+})
+
+function BillDate({ value }) {
+  const raw = String(value ?? '')
+  const day = raw.slice(0, 10)
+  if (!ISO_DAY.test(day)) return raw || null
+  const [y, m, d] = day.split('-').map(Number)
+  return <time dateTime={day}>{DAY_FORMAT.format(new Date(Date.UTC(y, m - 1, d)))}</time>
+}
+
+// The Phase 3 skeleton timing, for skeletons inside the page: a skeleton
+// appears only after SKELETON_SHOW_DELAY_MS (a fast response swaps straight
+// in) and, once shown, stays SKELETON_MIN_VISIBLE_MS (no one-frame blink).
+// `pending` keeps the skeleton's space while waiting; `visible` shows it.
+function useSkeletonTiming(active) {
+  const [visible, setVisible] = useState(false)
+  const shownAtRef = useRef(0)
+  useEffect(() => {
+    if (active) {
+      if (visible) return
+      const timer = setTimeout(() => { shownAtRef.current = performance.now(); setVisible(true) }, SKELETON_SHOW_DELAY_MS)
+      return () => clearTimeout(timer)
     }
-  } catch {}
-  // Fallback for web
-  window.open(url, '_blank', 'noopener,noreferrer')
-}
-
-// Topic tag text colors (the --tag-* tokens), keyed by TAG_COLORS' names.
-const TAG_TEXT = {
-  blue: 'var(--tag-education)',
-  green: 'var(--tag-healthcare)',
-  purple: 'var(--tag-economy)',
-  teal: 'var(--tag-environment)',
-  red: 'var(--tag-technology)',
-  orange: 'var(--tag-housing)',
-  violet: 'var(--tag-civil_rights)',
-  amber: 'var(--tag-immigration)',
-  slate: 'var(--tag-community)',
-  gray: 'var(--tag-other)',
-}
-
-const TAG_COLORS = {
-  Education:     'blue',
-  Healthcare:    'green',
-  Economy:       'purple',
-  Environment:   'teal',
-  Technology:    'red',
-  Housing:       'orange',
-  'Civil Rights':'violet',
-  Immigration:   'amber',
-  Community:     'slate',
-  Other:         'gray',
+    if (!visible) return
+    const left = Math.max(0, shownAtRef.current + SKELETON_MIN_VISIBLE_MS - performance.now())
+    const timer = setTimeout(() => setVisible(false), left)
+    return () => clearTimeout(timer)
+  }, [active, visible])
+  return { pending: active || visible, visible }
 }
 
 /**
@@ -141,6 +162,22 @@ const PERSONALIZE_ATTEMPT_TIMEOUT_MS = 20000
 const DETAIL_FETCH_TIMEOUT_MS = 15000
 const PERSONALIZE_SLOW_MS = 8000
 const PROFILE_LOOKUP_TIMEOUT_MS = 8000
+// Close the reader anyway if its exit animation never reports an end
+// (ui/Dialog uses the same bound).
+const READER_EXIT_FALLBACK_MS = 400
+
+// The Bill progress card while it loads: heading, the row of dots, and the
+// stage line under them (phones) or the labels under each dot (wider).
+function ProgressSkeleton({ className = '' }) {
+  return (
+    <Card variant="ruled" className={`${styles.progressSection} ${className}`} aria-hidden="true">
+      <Skeleton width="35%" height="var(--leading-lg)" className={styles.skeletonHeading} />
+      <Skeleton height="12px" className={styles.skeletonDots} />
+      <Skeleton width="40%" height="var(--leading-xs)" className={styles.skeletonStage} />
+      <Skeleton width="40%" height="var(--leading-xs)" className={styles.skeletonStage} />
+    </Card>
+  )
+}
 
 export default function BillDetail() {
   // This component backs two routes:
@@ -218,8 +255,18 @@ export default function BillDetail() {
   const [fullTextLoading, setFullTextLoading] = useState(false)
   const [fullTextUnavailable, setFullTextUnavailable] = useState(false)
   const [fullTextOpen, setFullTextOpen] = useState(false)
+  // The reader's exit is playing (ui/Dialog's pattern): it unmounts when the
+  // exit animation ends.
+  const [readerClosing, setReaderClosing] = useState(false)
+  // Whatever opened the reader ("Read full text", or the Ask section), so
+  // focus goes back there; and whether a route change closed it, in which
+  // case focus isn't moved at all (it would scroll the new bill).
+  const readerOpenerRef = useRef(null)
+  const readerResetRef = useRef(false)
   const [showDeletedText, setShowDeletedText] = useState(false)
   const [repsOpen, setRepsOpen] = useState(false)
+  // Bumped by the error state's "Try again" to re-run the detail fetch.
+  const [detailAttempt, setDetailAttempt] = useState(0)
 
   // Reset per-bill state whenever the route params change so navigating from
   // Bill A → Bill B doesn't show stale A data for a frame.
@@ -240,7 +287,9 @@ export default function BillDetail() {
     setFullText(null)
     setFullTextLoading(false)
     setFullTextUnavailable(false)
+    if (fullTextOpen) readerResetRef.current = true
     setFullTextOpen(false)
+    setReaderClosing(false)
     setShowDeletedText(false)
     setRepsOpen(false)
     // intentionally excluding passedBill/passedAnalysis — they're read as
@@ -261,7 +310,7 @@ export default function BillDetail() {
     function handleReaderKeyDown(event) {
       if (event.key === 'Escape') {
         event.preventDefault()
-        setFullTextOpen(false)
+        setReaderClosing(true)
         return
       }
       if (event.key !== 'Tab' || !billTextDialogRef.current) return
@@ -284,9 +333,38 @@ export default function BillDetail() {
     return () => {
       document.body.style.overflow = previousOverflow
       document.removeEventListener('keydown', handleReaderKeyDown)
-      billTextTriggerRef.current?.focus()
+      if (readerResetRef.current) {
+        readerResetRef.current = false
+        return
+      }
+      const opener = readerOpenerRef.current
+      const target = opener?.isConnected && opener !== document.body ? opener : billTextTriggerRef.current
+      target?.focus({ preventScroll: true })
     }
   }, [fullTextOpen])
+
+  // Closing plays the exit (faster than the enter, Phase 3 dialog tokens; see
+  // ui/Dialog), then unmounts the reader, which returns focus to its trigger
+  // through the effect above. A fallback timer closes it if animationend
+  // never fires (animations off, element gone).
+  useEffect(() => {
+    if (!readerClosing) return
+    const el = billTextDialogRef.current
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      setReaderClosing(false)
+      setFullTextOpen(false)
+    }
+    const onEnd = event => { if (event.target === el) finish() }
+    el?.addEventListener('animationend', onEnd)
+    const timer = setTimeout(finish, READER_EXIT_FALLBACK_MS)
+    return () => {
+      el?.removeEventListener('animationend', onEnd)
+      clearTimeout(timer)
+    }
+  }, [readerClosing])
 
   // Track view_detail interaction once we have analysis (for topic_tag)
   useEffect(() => {
@@ -446,10 +524,15 @@ export default function BillDetail() {
   // Congress.gov or the state legislature. This keeps the reading flow in the
   // app instead of bouncing users out to a third-party site.
   async function handleOpenFullText() {
+    readerOpenerRef.current = document.activeElement
     if (fullText || fullTextUnavailable) {
       setFullTextOpen(true)
       return
     }
+    // The text for this route only: a response that lands after the student
+    // moved to another bill is dropped.
+    const routeId = currentRouteIdRef.current
+    const isCurrent = () => currentRouteIdRef.current === routeId
     setFullTextOpen(true)
     setFullTextLoading(true)
     setFullTextUnavailable(false)
@@ -461,8 +544,10 @@ export default function BillDetail() {
         ? `${API_BASE}/api/bill/${congress}/${type}/${number}/text?legiscan_id=${legiscanId}`
         : `${API_BASE}/api/bill/${congress}/${type}/${number}/text`
       const resp = await fetch(url, { signal: AbortSignal.timeout(15000) })
+      if (!isCurrent()) return
       if (resp.ok) {
         const data = await resp.json()
+        if (!isCurrent()) return
         if (data?.text) {
           setFullText({ text: data.text, wordCount: data.wordCount || 0, version: data.version || '' })
         } else {
@@ -474,9 +559,9 @@ export default function BillDetail() {
         setFullTextUnavailable(true)
       }
     } catch {
-      setFullTextUnavailable(true)
+      if (isCurrent()) setFullTextUnavailable(true)
     } finally {
-      setFullTextLoading(false)
+      if (isCurrent()) setFullTextLoading(false)
     }
   }
 
@@ -636,7 +721,13 @@ export default function BillDetail() {
     run()
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [congress, type, number, state, session])
+  }, [congress, type, number, state, session, detailAttempt])
+
+  function retryDetail() {
+    setError('')
+    setLoading(true)
+    setDetailAttempt(n => n + 1)
+  }
 
   // Personalization. QA saw "Personalizing this bill for you..." for 45+
   // seconds on HR 2347's first load. Two causes: a request had no retry and
@@ -754,7 +845,7 @@ export default function BillDetail() {
     return () => window.removeEventListener('ck:app-resumed', onResume)
   }, [bill, analysis, personalizationError, noProfile])
 
-  const tagColor = TAG_COLORS[analysis?.topic_tag] || 'gray'
+  const topicClass = styles[TOPIC_CLASS[analysis?.topic_tag] || 'topic_other']
   // The teacher asked students to submit deliberately rather than being graded
   // the moment the page finishes loading.
   const gcrManual = !!gcrAssignmentId && gcrMeta?.autoSubmit === false
@@ -816,35 +907,37 @@ export default function BillDetail() {
     const title = s.role ? `${s.role}. ` : ''
     return seat ? `${title}${name} (${seat})` : `${title}${name}`
   }).filter(Boolean).join(', ')
-  // Build a human-readable bill URL. LegiScan URLs (from passedBill/detail) are
-  // already good. The fallback constructs a Congress.gov or LegiScan URL. Filter
-  // out any API-style URLs (e.g. api.congress.gov) that aren't meant for users.
+  // The bill's own page, as the API gave it. API-style URLs (api.congress.gov)
+  // aren't pages a student can read. No URL is guessed here: the old fallback
+  // built a LegiScan address from this year's date and a congress.gov search,
+  // and a link the source didn't give us is a link we can't vouch for.
   const rawUrl = passedBill?.url || detail?.url || ''
   const isApiUrl = rawUrl.includes('api.congress.gov') || rawUrl.includes('api.legiscan.com')
-  const billUrl = (rawUrl && !isApiUrl) ? rawUrl : (
-    (passedBill?.isStateBill || bill?.isStateBill)
-      // Session year guess for the LegiScan fallback URL (was hardcoded 2026,
-      // which would go stale every January). LegiScan redirects to the right
-      // session page when the year is close, and detail/url usually wins
-      // before this fallback is used at all.
-      ? `https://legiscan.com/${passedBill?.state || bill?.state}/bill/${type.toUpperCase()}${number}/${new Date().getFullYear()}`
-      // Covers all eight federal types. The old inline ternary treated
-      // everything that wasn't s/hr/sjres as a house joint resolution, so
-      // every hres, sres, hconres and sconres linked to the wrong document.
-      : congressGovUrl(congress, type, number)
-        || `https://www.congress.gov/search?q=${encodeURIComponent(`${type.toUpperCase()} ${number}`)}`
-  )
+  const givenUrl = (rawUrl && !isApiUrl) ? rawUrl : null
+  // congress.gov's page for a federal bill (congressGovUrl maps the eight
+  // federal types exactly and returns null for anything else).
+  const federalPage = isStateBillPage ? null : congressGovUrl(congress, type, number)
 
-  // Where "read the text" links go when we can't serve the text in-app. The
-  // bill's landing page is NOT that place: congress.gov opens on the Summary
-  // tab and LegiScan on an overview, leaving the student to spot a "Text" tab
-  // and click it a second time. The API hands us a URL that opens on the
-  // document itself — congress.gov's /text tab federally, and the state
-  // legislature's own copy of the bill for state bills.
+  // Where the reader's "Original" link goes. The bill's landing page is NOT
+  // that place: congress.gov opens on the Summary tab and LegiScan on an
+  // overview. The API hands us a URL that opens on the document itself —
+  // congress.gov's /text tab federally, and the state legislature's own copy
+  // of the bill for state bills.
   const billTextUrl = detail?.textUrl
-    || (isStateRoute || passedBill?.isStateBill || bill?.isStateBill
-      ? billUrl
-      : congressGovTextUrl(congress, type, number) || billUrl)
+    || (isStateBillPage ? givenUrl : (congressGovTextUrl(congress, type, number) || givenUrl))
+    || null
+
+  // Official sources, named by the site each URL is on (Congress.gov, the
+  // state legislature, or a data provider such as LegiScan).
+  const sourceStateCode = isStateBillPage ? headerState : ''
+  // The reader's link, named by its site: a data provider is never called the
+  // original source.
+  const readerSource = billTextUrl ? describeSource(billTextUrl, { stateCode: sourceStateCode }) : null
+  const sources = billSources([federalPage, givenUrl, detail?.textUrl], { stateCode: sourceStateCode })
+  // Where "read the full summary" and the empty summary point: the bill's own
+  // page when we have one.
+  const billPageSource = billSources([federalPage, givenUrl], { stateCode: sourceStateCode })[0]
+    || sources[0] || null
   const civicActions = analysis?.civic_actions?.filter(action => !isReadBillAction(action)) || []
   const fullTextBlocks = fullText ? formatBillText(fullText.text) : []
   // Congress marks a whole provision as removed; states strike words inside an
@@ -873,23 +966,29 @@ export default function BillDetail() {
     [detail, summaryTitle],
   )
 
-  if (loading && !bill) {
+  // Skeletons with the Phase 3 timing: the whole page on a deep link (no bill
+  // yet), the summary card when the bill came from the feed.
+  const pageSkeleton = useSkeletonTiming(loading && !bill && !error)
+  // Only when the bill is already on screen (tapped in the feed): a deep link
+  // has the page skeleton above, and two timers would end a frame apart.
+  const summarySkeleton = useSkeletonTiming(loading && !detail && Boolean(bill))
+
+  if (pageSkeleton.pending) {
+    // Mirrors the page: back link, bill number, title, status line, then the
+    // summary and progress cards. Space is held from the first frame; the
+    // shimmer itself waits 150ms (useSkeletonTiming).
     return (
-      <main className={styles.page}>
-        <div className={styles.container}>
-          <div className={styles.skeletonHeader} aria-hidden="true">
-            <Skeleton width="120px" height="var(--control-md)" style={{ marginBottom: 'var(--space-6)' }} />
-            <Skeleton width="30%" />
-            <Skeleton width="90%" height="var(--leading-2xl)" style={{ margin: 'var(--space-3) 0' }} />
-            <Skeleton width="60%" />
+      <main className={styles.page} aria-busy="true" aria-label="Loading bill">
+        <div className={`${styles.container} ${pageSkeleton.visible ? '' : styles.skeletonWaiting}`} aria-hidden="true">
+          <Skeleton width="140px" height="var(--control-md)" className={styles.skeletonBack} />
+          <div className={styles.header}>
+            <Skeleton width="92%" height="var(--leading-2xl)" className={styles.skeletonTitleLine} />
+            <Skeleton width="70%" height="var(--leading-2xl)" className={styles.skeletonTitleLine} />
+            <Skeleton width="60%" className={styles.skeletonStatus} />
+            <Skeleton width="45%" className={styles.skeletonMeta} />
           </div>
-          <Card variant="ruled" className={styles.skeletonCard} aria-hidden="true">
-            <Skeleton width="70%" height="var(--leading-lg)" style={{ marginBottom: 'var(--space-4)' }} />
-            <Skeleton lines={3} />
-          </Card>
-          <Card variant="ruled" className={styles.skeletonCard} aria-hidden="true">
-            <Skeleton lines={2} />
-          </Card>
+          <OfficialSummarySkeleton />
+          <ProgressSkeleton />
         </div>
       </main>
     )
@@ -899,10 +998,17 @@ export default function BillDetail() {
     return (
       <main className={styles.page}>
         <div className={styles.container}>
-          <p className={styles.error}>{error}</p>
-          <Button variant="quiet" iconStart="arrowLeft" className={styles.backBtn} onClick={() => navigate(returnTo)}>
-            Go back
-          </Button>
+          <ErrorState
+            headingLevel={1}
+            title="This bill didn’t load"
+            body={error}
+            onRetry={retryDetail}
+          />
+          <div className={styles.errorBack}>
+            <Button variant="quiet" iconStart="arrowLeft" onClick={() => navigate(returnTo)}>
+              Go back
+            </Button>
+          </div>
         </div>
       </main>
     )
@@ -1002,62 +1108,61 @@ export default function BillDetail() {
         )}
 
         <div className={styles.header}>
-          <div className={styles.headerMeta}>
-            {analysis && (
-              <Tag tone="navy" style={{ color: TAG_TEXT[tagColor] }}>
-                {analysis.topic_tag}
-              </Tag>
-            )}
-            <span className={styles.billId}>
-              {billHeaderLabel}
-            </span>
-            <Tag tone="neutral">
-              {bill?.originChamber || detail?.originChamber || 'Congress'}
-            </Tag>
-          </div>
           <h1 className={styles.title}>{displayTitle}</h1>
           {headerAction && (() => {
             // A future date is an effective date or a scheduled event, not the last action.
             const action = describeLatestAction(headerAction.text, headerAction.date)
             return (
               <p className={styles.action}>
-                <strong>{action.label}:</strong> {action.text}
-                {action.date && <span className={styles.date}> · {action.date}</span>}
+                <span className={styles.actionLabel}>{action.label}:</span> {action.text}
+                {action.date && <> · <span className={styles.date}><BillDate value={action.date} /></span></>}
               </p>
             )
           })()}
-          {/* Ask CapitolKey sits below the analysis (or the profile prompt),
-              which put it about two screens down for a first-time visitor.
-              This keeps it one tap from the top. */}
-          {bill && (
-            <Button
-              variant="secondary"
-              iconStart="question"
-              className={styles.askJump}
-              onClick={() => {
-                const section = document.getElementById('ask')
-                if (!section) return
-                section.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                section.querySelector('textarea')?.focus({ preventScroll: true })
-              }}
-            >
-              Ask a question about this bill
-            </Button>
-          )}
+          {/* Which bill, after the title rather than as a label over it. The
+              chamber stays neutral: no House red or Senate blue here. */}
+          <div className={styles.headerMeta}>
+            <span className={styles.billId}>
+              {billHeaderLabel}
+            </span>
+            <Tag tone="neutral">
+              {bill?.originChamber || detail?.originChamber || 'Congress'}
+            </Tag>
+            {analysis && (
+              <Tag tone="navy" className={topicClass}>
+                {analysis.topic_tag}
+              </Tag>
+            )}
+          </div>
         </div>
 
         {/* What this bill does: the official summary, no profile needed.
-            Space is held while the detail request loads so nothing jumps. */}
-        {loading && !detail ? (
-          <Card variant="plain" className={styles.skeletonCard} aria-hidden="true">
-            <Skeleton width="35%" style={{ marginBottom: 'var(--space-3)' }} />
-            <Skeleton lines={4} />
-          </Card>
+            While the detail request loads (a bill tapped in the feed), the
+            summary card and, when the bill has a stage, the progress card
+            hold their typical space so nothing below jumps. */}
+        {summarySkeleton.pending ? (
+          <>
+            <OfficialSummarySkeleton
+              visible={summarySkeleton.visible}
+              role="status"
+              aria-label="Loading the official summary"
+            />
+            {stageToDot(bill?.statusStage) > 0 && (
+              <ProgressSkeleton className={summarySkeleton.visible ? '' : styles.skeletonWaiting} />
+            )}
+          </>
+        ) : error && !detail ? (
+          <ErrorState
+            title="The bill’s details didn’t load"
+            body={error}
+            onRetry={retryDetail}
+            className={styles.inlineError}
+          />
         ) : detail ? (
           <OfficialSummary
             summary={officialSummary}
             isStateBill={isStateBillPage}
-            onReadMore={() => openInAppBrowser(billUrl)}
+            source={billPageSource}
           />
         ) : null}
 
@@ -1065,7 +1170,10 @@ export default function BillDetail() {
             Event IDs are not ordinal (6 is Failed, not "after 5"), so the
             mapping is explicit. Vetoed/failed/signed share dot 5 with a
             label that reflects the terminal state. */}
-        {stageToDot(detail?.statusStage) > 0 && (() => {
+        {/* Waits for the summary skeleton to go (it can hold 300ms after the
+            details arrive), so the progress skeleton and this card swap in
+            the same frame instead of stacking. */}
+        {!summarySkeleton.pending && stageToDot(detail?.statusStage) > 0 && (() => {
           const current = stageToDot(detail.statusStage)
           const labels = stageLabels(detail.statusStage, detail.originChamber || type, stageVersions)
           const eventToStage = {
@@ -1079,37 +1187,39 @@ export default function BillDetail() {
             7: 5, // Override → enacted
             8: 5, // Signed / chaptered
           }
+          const currentDate = detail.progress?.find(p => eventToStage[p.event] === current)?.date
           return (
             <Card as="section" variant="ruled" className={styles.progressSection} aria-labelledby="bill-progress-heading">
-              <h3 id="bill-progress-heading" className={styles.progressHeading}>Bill progress</h3>
-              <div className={styles.progressBar}>
+              <h2 id="bill-progress-heading" className={styles.sectionHeading}>Bill progress</h2>
+              <ol className={styles.progressBar}>
                 {labels.map((label, i) => {
                   const stage = i + 1
                   const reached = current >= stage
                   const isCurrent = current === stage
                   const progressDate = detail.progress?.find(p => eventToStage[p.event] === stage)?.date
                   return (
-                    <div key={label} className={`${styles.progressStep} ${reached ? styles.progressReached : ''} ${isCurrent ? styles.progressCurrent : ''}`}>
-                      <div className={styles.progressDot} />
-                      {i < 4 && <div className={styles.progressLine} />}
+                    <li
+                      key={label}
+                      className={`${styles.progressStep} ${reached ? styles.progressReached : ''} ${isCurrent ? styles.progressCurrent : ''}`}
+                      aria-current={isCurrent ? 'step' : undefined}
+                    >
+                      <span className={styles.progressDot} aria-hidden="true" />
+                      {i < 4 && <span className={styles.progressLine} aria-hidden="true" />}
                       <span className={styles.progressLabel}>{label}</span>
                       {reached && progressDate && (
-                        <span className={styles.progressDate}>{progressDate}</span>
+                        <span className={styles.progressDate}><BillDate value={progressDate} /></span>
                       )}
-                    </div>
+                    </li>
                   )
                 })}
-              </div>
+              </ol>
               {/* Phones: one line naming the current stage under the dots;
                   the per-step labels above are visually hidden there
                   (still read by screen readers), since five of them can't
                   fit 390px without wrapping or colliding. */}
               <p className={styles.progressNow} aria-hidden="true">
                 {labels[current - 1]}
-                {(() => {
-                  const d = detail.progress?.find(p => eventToStage[p.event] === current)?.date
-                  return d ? ` · ${d}` : ''
-                })()}
+                {currentDate && <> · <BillDate value={currentDate} /></>}
               </p>
               {/* Passed in different versions (HR 2347): say who still has
                   to agree, so "Passed both" doesn't read as "at the
@@ -1137,21 +1247,15 @@ export default function BillDetail() {
                       <div key={i} className={`${styles.historyItem} ${h.importance ? styles.historyMajor : ''}`}>
                         <div className={styles.historyDot} />
                         <div className={styles.historyContent}>
-                          <span className={styles.historyDate}>{h.date}{h.chamber ? ` · ${h.chamber}` : ''}</span>
+                          <span className={styles.historyDate}><BillDate value={h.date} />{h.chamber ? ` · ${h.chamber}` : ''}</span>
                           <span className={styles.historyAction}>{h.action}</span>
                         </div>
                       </div>
                     ))}
-                    {detail.history.length > 20 && (
-                      <Button
-                        variant="quiet"
-                        size="sm"
-                        iconEnd="external"
-                        className={styles.historyMore}
-                        onClick={() => openInAppBrowser(billUrl)}
-                      >
-                        View all on LegiScan
-                      </Button>
+                    {detail.history.length > 20 && billPageSource && (
+                      <OfficialLink href={billPageSource.href} variant="quiet" className={styles.historyMore}>
+                        All {detail.history.length} actions on {billPageSource.label}
+                      </OfficialLink>
                     )}
                   </div>
                 )}
@@ -1161,137 +1265,137 @@ export default function BillDetail() {
           )
         })()}
 
-        {/* Personalized analysis */}
-        {analysis ? (
-          <Card variant="ruled" className={styles.analysisSection}>
-            <div className={`${styles.headline} ${styles[`headline_${tagColor}`]}`}>
-              {analysis.headline}
-            </div>
+        {/* What it means for you: the personalized analysis, or what stands
+            in for it. Everything above works without a profile; this is the
+            additive part. */}
+        <Card as="section" variant="ruled" className={styles.meaningSection} aria-labelledby="meaning-heading">
+          <h2 id="meaning-heading" className={styles.sectionHeading}>What it means for you</h2>
+          {analysis ? (
+            <>
+              <p className={styles.headline}>{analysis.headline}</p>
 
-            <div className={styles.relevanceRow}>
-              <div className={styles.relevanceBar}>
-                <div
-                  className={styles.relevanceFill}
-                  style={{
-                    width: `${Math.round((analysis.relevance / 10) * 100)}%`,
-                    background: relevanceTone(analysis.relevance).fill
-                  }}
-                />
+              <div className={styles.relevanceRow}>
+                <div className={styles.relevanceBar} aria-hidden="true">
+                  <div
+                    className={`${styles.relevanceFill} ${styles[relevanceClass(analysis.relevance)]}`}
+                    style={{ width: `${Math.round((analysis.relevance / 10) * 100)}%` }}
+                  />
+                </div>
+                <span className={`${styles.relevanceLabel} ${styles[relevanceClass(analysis.relevance)]}`}>
+                  {relevanceTone(analysis.relevance).label}
+                  {' '}<span className={styles.relevanceScore}>({analysis.relevance}/10)</span>
+                </span>
               </div>
-              <span className={styles.relevanceLabel} style={{ color: relevanceTone(analysis.relevance).text }}>
-                {relevanceTone(analysis.relevance).label}
-                {' '}({analysis.relevance}/10)
-              </span>
-            </div>
 
-            <p className={styles.summary}>{analysis.summary}</p>
+              <p className={styles.summary}>{analysis.summary}</p>
 
-            <div className={styles.scenarios}>
-              <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}>{outcomeLabels(detail?.statusStage || bill?.statusStage, stageVersions).passes}</div>
-                <p>{analysis.if_it_passes}</p>
-              </div>
-              <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}>{outcomeLabels(detail?.statusStage || bill?.statusStage, stageVersions).fails}</div>
-                <p>{analysis.if_it_fails}</p>
-              </div>
-            </div>
-
-            {civicActions.length > 0 && (
-              <div className={styles.actionsSection}>
-                <h3 className={styles.actionsHeading}>Take action</h3>
-                <div className={styles.actionsGrid}>
-                  {civicActions.map((a, i) => {
-                    // A "find your rep" link is answered in-app rather than
-                    // handed off: we know the student's state, and the panel
-                    // can name the actual member from their ZIP. The URL is
-                    // dropped from the prose (along with the "at"/"via" that
-                    // introduced it) and replaced by the button below.
-                    const parts = splitActionText(a.how)
-                    const hasFinder = parts.some(p => p.href && isRepFinderUrl(p.href))
-                    const shown = hasFinder
-                      ? dropLinks(parts, isRepFinderUrl)
-                      : dropLinks(parts, () => false)
-                    return (
-                    <div key={i} className={styles.actionCard}>
-                      <div className={styles.actionTitle}>{a.action}</div>
-                      <p className={styles.actionHow}>{
-                        shown.map((part, j) =>
-                          part.href
-                            ? <span key={j}><a href={part.href} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--brass-11)', textDecoration: 'underline' }}>{part.text}</a>{part.trailing}</span>
-                            : part.text
-                        )
-                      }</p>
-                      <div className={styles.actionMeta}>
-                        {hasFinder && (
-                          <Button variant="secondary" iconEnd="arrowRight" className={styles.actionRepBtn} onClick={() => setRepsOpen(true)}>
-                            Contact your lawmakers
-                          </Button>
-                        )}
-                        {a.time && <span className={styles.actionTime}>~{a.time}</span>}
-                      </div>
-                    </div>
-                    )
-                  })}
+              <div className={styles.scenarios}>
+                <div className={styles.scenario}>
+                  <h3 className={styles.scenarioLabel}>{outcomeLabels(detail?.statusStage || bill?.statusStage, stageVersions).passes}</h3>
+                  <p>{analysis.if_it_passes}</p>
+                </div>
+                <div className={styles.scenario}>
+                  <h3 className={styles.scenarioLabel}>{outcomeLabels(detail?.statusStage || bill?.statusStage, stageVersions).fails}</h3>
+                  <p>{analysis.if_it_fails}</p>
                 </div>
               </div>
-            )}
 
-            <div className={styles.sourceAttribution}>
-              Powered by AI analysis of {analysis.sources?.length > 0
-                ? analysis.sources.join(' and ')
-                : 'bill data from our database'}
+              {civicActions.length > 0 && (
+                <div className={styles.actionsSection}>
+                  <h3 className={styles.actionsHeading}>Take action</h3>
+                  <div className={styles.actionsGrid}>
+                    {civicActions.map((a, i) => {
+                      // A "find your rep" link is answered in-app rather than
+                      // handed off: we know the student's state, and the panel
+                      // can name the actual member from their ZIP. The URL is
+                      // dropped from the prose (along with the "at"/"via" that
+                      // introduced it) and replaced by the button below.
+                      const parts = splitActionText(a.how)
+                      const hasFinder = parts.some(p => p.href && isRepFinderUrl(p.href))
+                      const shown = hasFinder
+                        ? dropLinks(parts, isRepFinderUrl)
+                        : dropLinks(parts, () => false)
+                      return (
+                      <div key={i} className={styles.actionCard}>
+                        <div className={styles.actionTitle}>{a.action}</div>
+                        <p className={styles.actionHow}>{
+                          shown.map((part, j) =>
+                            part.href
+                              ? <span key={j}><a href={part.href} target="_blank" rel="noopener noreferrer" className={styles.actionLink}>{part.text}</a>{part.trailing}</span>
+                              : part.text
+                          )
+                        }</p>
+                        <div className={styles.actionMeta}>
+                          {hasFinder && (
+                            <Button variant="secondary" iconEnd="arrowRight" className={styles.actionRepBtn} onClick={() => setRepsOpen(true)}>
+                              Contact your lawmakers
+                            </Button>
+                          )}
+                          {a.time && <span className={styles.actionTime}>~{a.time}</span>}
+                        </div>
+                      </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <p className={styles.sourceAttribution}>
+                Powered by AI analysis of {analysis.sources?.length > 0
+                  ? analysis.sources.join(' and ')
+                  : 'bill data from our database'}
+              </p>
+            </>
+          ) : personalizationError ? (
+            <div className={styles.meaningState} role="status">
+              <p>
+                We couldn&apos;t write your personal summary just now. Everything
+                else on this page works without it.
+              </p>
+              <Button
+                variant="secondary"
+                iconStart="refresh"
+                className={styles.meaningAction}
+                onClick={() => retryPersonalization()}
+              >
+                Try again
+              </Button>
             </div>
-          </Card>
-        ) : personalizationError ? (
-          <Card variant="plain" className={styles.loadingAnalysis} role="status">
-            <span>
-              Your personal summary is taking longer than usual. The bill&apos;s
-              details, progress and full text are below, and you can still ask
-              questions about it.
-            </span>
-            <Button
-              variant="secondary"
-              iconStart="refresh"
-              className={styles.retryBtn}
-              onClick={() => retryPersonalization()}
-            >
-              Try again
-            </Button>
-          </Card>
-        ) : noProfile ? (
-          <Card variant="plain" className={styles.loadingAnalysis}>
-            <span>Want this explained for you? Add your state and interests.</span>
-            {/* One primary per view: an assignment banner's button outranks this. */}
-            <Button
-              variant={assignmentId || gcrAssignmentId ? 'secondary' : 'primary'}
-              className={styles.retryBtn}
-              onClick={() => navigate('/profile', {
-                state: {
-                  returnTo: location.pathname,
-                  returnState: {
-                    bill: bill || passedBill,
-                    returnTo,
-                    assignment: assignmentId,
-                    classroom: assignmentClassroomId,
-                    assignmentInstructions,
+          ) : noProfile ? (
+            <div className={styles.meaningState}>
+              <p className={styles.meaningPrompt}>From your state, age and interests.</p>
+              {/* One primary per view: an assignment banner's button outranks this. */}
+              <Button
+                variant={assignmentId || gcrAssignmentId ? 'secondary' : 'primary'}
+                className={styles.meaningAction}
+                onClick={() => navigate('/profile', {
+                  state: {
+                    returnTo: location.pathname,
+                    returnState: {
+                      bill: bill || passedBill,
+                      returnTo,
+                      assignment: assignmentId,
+                      classroom: assignmentClassroomId,
+                      assignmentInstructions,
+                    },
                   },
-                },
-              })}
-            >
-              Complete your profile
-            </Button>
-          </Card>
-        ) : (
-          <Card variant="plain" className={styles.loadingAnalysis} role="status">
-            <div className={styles.spinner} />
-            <span>
-              {personalizeSlow
-                ? 'Still working on your personal summary. Long bills take a little longer.'
-                : 'Personalizing this bill for you...'}
-            </span>
-          </Card>
-        )}
+                })}
+              >
+                Complete your profile
+              </Button>
+            </div>
+          ) : (
+            <div className={styles.meaningPending} role="status">
+              <Skeleton width="80%" height="var(--leading-md)" />
+              <Skeleton lines={3} />
+              <p className={styles.meaningPendingNote}>
+                {personalizeSlow
+                  ? 'Still working on your personal summary. Long bills take a little longer.'
+                  : 'Personalizing this bill for you…'}
+              </p>
+            </div>
+          )}
+        </Card>
 
         {/* Follow-up questions. Works without a profile or a finished
             analysis; both just make answers more specific when present.
@@ -1319,35 +1423,104 @@ export default function BillDetail() {
           />
         )}
 
-        {/* One canonical entrance to an immersive document reader. */}
-        <section className={styles.billTextSection} aria-labelledby="bill-text-card-heading">
-          <span className={styles.billTextIcon} aria-hidden="true">
-            <Icon name="document" size={24} />
-          </span>
-          <span className={styles.billTextCardCopy}>
-            <span className={styles.billTextEyebrow}>Official source document</span>
-            <h3 id="bill-text-card-heading" className={styles.billTextHeading}>Read the full bill</h3>
-            <span className={styles.billTextDescription}>
-              Open a focused, readable copy without leaving CapitolKey.
+        {/* Bill metadata from detail API. A state bill with nothing on file
+            (no sponsor, dates or committees) gets no empty card. */}
+        {detail && (sponsorLine || detail.cosponsors?.count > 0 || detail.policyArea?.name
+          || detail.introducedDate || detail.committees?.names?.length > 0 || detail.committees?.count > 0) && (
+          <Card as="section" variant="ruled" className={styles.metaSection} aria-labelledby="bill-details-heading">
+            <h2 id="bill-details-heading" className={styles.sectionHeading}>Bill details</h2>
+            <dl className={styles.metaGrid}>
+              {sponsorLine && (
+                <div className={styles.metaItem}>
+                  <dt className={styles.metaLabel}>
+                    {leadSponsors.length > 1 ? 'Sponsors' : 'Sponsor'}
+                  </dt>
+                  <dd className={styles.metaValue}>{sponsorLine}</dd>
+                </div>
+              )}
+              {detail.cosponsors?.count > 0 && (
+                <div className={styles.metaItem}>
+                  <dt className={styles.metaLabel}>Cosponsors</dt>
+                  <dd className={styles.metaValue}>{detail.cosponsors.count}</dd>
+                </div>
+              )}
+              {detail.policyArea?.name && (
+                <div className={styles.metaItem}>
+                  <dt className={styles.metaLabel}>Policy area</dt>
+                  <dd className={styles.metaValue}>{detail.policyArea.name}</dd>
+                </div>
+              )}
+              {detail.introducedDate && (
+                <div className={styles.metaItem}>
+                  <dt className={styles.metaLabel}>Introduced</dt>
+                  <dd className={styles.metaValue}><BillDate value={detail.introducedDate} /></dd>
+                </div>
+              )}
+              {(detail.committees?.names?.length > 0 || detail.committees?.count > 0) && (
+                <div className={styles.metaItem}>
+                  <dt className={styles.metaLabel}>{(detail.committees.names?.length || detail.committees.count) === 1 ? 'Committee' : 'Committees'}</dt>
+                  <dd className={styles.metaValue}>
+                    {detail.committees.names?.length
+                      ? detail.committees.names.join('; ')
+                      : `${detail.committees.count} ${detail.committees.count === 1 ? 'committee' : 'committees'}`}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </Card>
+        )}
+
+        {/* Official sources: the bill itself, in-app, and the official record
+            on its own site. A data provider (LegiScan, Open States) is named
+            as one, never as the legislature. */}
+        <Card as="section" variant="ruled" className={styles.sourcesSection} aria-labelledby="sources-heading">
+          <h2 id="sources-heading" className={styles.sectionHeading}>Official sources</h2>
+          <div className={styles.billTextRow}>
+            <span className={styles.billTextIcon} aria-hidden="true">
+              <Icon name="document" size={24} />
             </span>
-          </span>
-          <Button
-            ref={billTextTriggerRef}
-            variant="secondary"
-            iconEnd="arrowRight"
-            className={styles.billTextLaunchButton}
-            onClick={handleOpenFullText}
-            aria-haspopup="dialog"
-          >
-            Read full text
-          </Button>
-        </section>
+            <div className={styles.billTextCardCopy}>
+              <h3 id="bill-text-card-heading" className={styles.billTextHeading}>Read the full bill</h3>
+              <p className={styles.billTextDescription}>
+                Opens the bill’s text here, when we have a copy.
+              </p>
+            </div>
+            <Button
+              ref={billTextTriggerRef}
+              variant="secondary"
+              iconEnd="arrowRight"
+              className={styles.billTextLaunchButton}
+              onClick={handleOpenFullText}
+              aria-haspopup="dialog"
+            >
+              Read full text
+            </Button>
+          </div>
+          {sources.length > 0 && (
+            <ul className={styles.sourceList}>
+              {sources.map(source => (
+                <li key={source.href} className={styles.sourceItem}>
+                  <OfficialLink href={source.href} className={styles.sourceLink}>
+                    {source.label}
+                  </OfficialLink>
+                  <span className={styles.sourceNote}>
+                    {source.kind === 'provider'
+                      ? 'Data provider'
+                      : source.kind === 'other'
+                        ? 'Linked from the bill’s record'
+                        : source.href === detail?.textUrl ? 'Official bill text' : 'Official bill page'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
 
         {fullTextOpen && (
           <div
-            className={styles.billTextBackdrop}
+            className={`${styles.billTextBackdrop} ${readerClosing ? styles.billTextClosing : ''}`}
             onMouseDown={event => {
-              if (event.target === event.currentTarget) setFullTextOpen(false)
+              if (event.target === event.currentTarget) setReaderClosing(true)
             }}
           >
             <section
@@ -1360,32 +1533,34 @@ export default function BillDetail() {
             >
               <header className={styles.billTextReaderHeader}>
                 <div className={styles.billTextReaderTitleGroup}>
-                  <span className={styles.billTextReaderEyebrow}>Official source document</span>
                   <h2 id="bill-text-reader-title">Full bill text</h2>
                   <p id="bill-text-reader-description">
                     {displayTitle} · {type.toUpperCase()} {number}
                   </p>
                 </div>
                 <div className={styles.billTextReaderActions}>
-                  <button
-                    className={styles.billTextOriginalButton}
-                    onClick={() => openInAppBrowser(billTextUrl)}
-                  >
-                    Original source ↗
-                  </button>
-                  <button
+                  {readerSource && (
+                    <OfficialLink
+                      href={readerSource.href}
+                      variant="quiet"
+                      inverse
+                      className={styles.billTextOriginalButton}
+                    >
+                      {readerSource.shortLabel}
+                    </OfficialLink>
+                  )}
+                  <IconButton
                     ref={billTextCloseRef}
-                    className={styles.billTextCloseButton}
-                    onClick={() => setFullTextOpen(false)}
-                    aria-label="Close full bill text reader"
-                  >
-                    <span>Close</span>
-                    <span className={styles.billTextCloseIcon} aria-hidden="true">×</span>
-                  </button>
+                    icon="close"
+                    variant="quiet"
+                    inverse
+                    label="Close full bill text reader"
+                    onClick={() => setReaderClosing(true)}
+                  />
                 </div>
               </header>
 
-              <div className={styles.billTextReaderScroll} aria-live="polite">
+              <div className={styles.billTextReaderScroll}>
                 {fullText ? (
                   <>
                     <div className={styles.billTextReaderMeta}>
@@ -1403,13 +1578,14 @@ export default function BillDetail() {
                               : 'Removed language is hidden for easier reading.'}
                           </span>
                         </div>
-                        <button
+                        <Button
+                          variant="secondary"
                           className={styles.billTextChangeButton}
                           onClick={() => setShowDeletedText(show => !show)}
                           aria-pressed={showDeletedText}
                         >
                           {showDeletedText ? 'Hide removed text' : 'Show removed text'}
-                        </button>
+                        </Button>
                       </div>
                     )}
 
@@ -1421,71 +1597,35 @@ export default function BillDetail() {
                     </article>
                   </>
                 ) : fullTextUnavailable ? (
-                  <div className={styles.billTextUnavailable}>
-                    <span className={styles.billTextUnavailableIcon} aria-hidden="true">!</span>
-                    <h3>We don’t have a readable copy yet</h3>
-                    <p>The original source still has the complete bill text.</p>
-                    <button onClick={() => openInAppBrowser(billTextUrl)}>
-                      Read on the original source ↗
-                    </button>
-                  </div>
+                  <EmptyState
+                    icon="document"
+                    headingLevel={3}
+                    className={styles.billTextUnavailable}
+                    title="We don’t have a readable copy yet"
+                    body={!readerSource
+                      ? 'There is no copy of the bill text to link to yet.'
+                      : readerSource.kind === 'provider'
+                        ? `Try the bill’s page on ${readerSource.label}, a data provider.`
+                        : `Try the bill on ${readerSource.label}.`}
+                    action={readerSource && (
+                      <OfficialLink href={readerSource.href} variant="primary">
+                        Open on {readerSource.label}
+                      </OfficialLink>
+                    )}
+                  />
                 ) : (
-                  <div className={styles.billTextSkeleton}>
-                    <div className={styles.spinner} />
-                    <div>
-                      <strong>Preparing the bill text</strong>
-                      <span>This usually takes just a moment.</span>
+                  <div className={styles.billTextLoading} role="status">
+                    <p className={styles.billTextLoadingNote}>Preparing the bill text…</p>
+                    <div className={styles.billTextBody} aria-hidden="true">
+                      <Skeleton width="50%" className={styles.billTextLoadingLine} />
+                      <Skeleton lines={4} className={styles.billTextLoadingLine} />
+                      <Skeleton lines={5} />
                     </div>
                   </div>
                 )}
               </div>
             </section>
           </div>
-        )}
-
-        {/* Bill metadata from detail API */}
-        {detail && (
-          <Card as="section" variant="ruled" className={styles.metaSection} aria-labelledby="bill-details-heading">
-            <h3 id="bill-details-heading" className={styles.metaHeading}>Bill details</h3>
-            <div className={styles.metaGrid}>
-              {sponsorLine && (
-                <div className={styles.metaItem}>
-                  <span className={styles.metaLabel}>
-                    {leadSponsors.length > 1 ? 'Sponsors' : 'Sponsor'}
-                  </span>
-                  <span className={styles.metaValue}>{sponsorLine}</span>
-                </div>
-              )}
-              {detail.cosponsors?.count > 0 && (
-                <div className={styles.metaItem}>
-                  <span className={styles.metaLabel}>Cosponsors</span>
-                  <span className={styles.metaValue}>{detail.cosponsors.count}</span>
-                </div>
-              )}
-              {detail.policyArea?.name && (
-                <div className={styles.metaItem}>
-                  <span className={styles.metaLabel}>Policy area</span>
-                  <span className={styles.metaValue}>{detail.policyArea.name}</span>
-                </div>
-              )}
-              {detail.introducedDate && (
-                <div className={styles.metaItem}>
-                  <span className={styles.metaLabel}>Introduced</span>
-                  <span className={styles.metaValue}>{detail.introducedDate}</span>
-                </div>
-              )}
-              {(detail.committees?.names?.length > 0 || detail.committees?.count > 0) && (
-                <div className={styles.metaItem}>
-                  <span className={styles.metaLabel}>{(detail.committees.names?.length || detail.committees.count) === 1 ? 'Committee' : 'Committees'}</span>
-                  <span className={styles.metaValue}>
-                    {detail.committees.names?.length
-                      ? detail.committees.names.join('; ')
-                      : `${detail.committees.count} ${detail.committees.count === 1 ? 'committee' : 'committees'}`}
-                  </span>
-                </div>
-              )}
-            </div>
-          </Card>
         )}
 
         <div className={styles.footer}>
@@ -1568,7 +1708,7 @@ export default function BillDetail() {
                       Assign in Google Classroom
                     </button>
                     {assignLoading ? (
-                      <div className={styles.assignItem} style={{ color: 'var(--text-muted)' }}>Loading your classes...</div>
+                      <div className={`${styles.assignItem} ${styles.assignItemMuted}`}>Loading your classes...</div>
                     ) : assignClassrooms.length > 0 && (
                       assignClassrooms.map(c => (
                         <button

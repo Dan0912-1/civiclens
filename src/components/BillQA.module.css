@@ -1,6 +1,6 @@
 /* Ask about this bill: follow-up Q&A on the bill detail page.
    Same institutional language as the analysis card: hairline borders,
-   mono eyebrows, serif reading text, brass accents. */
+   sentence-case headings, serif reading text, brass accents. */
 
 .qa {
   background: var(--white);
@@ -28,16 +28,6 @@
   min-width: 0;
 }
 
-.eyebrow {
-  color: var(--amber-dark);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
 .heading {
   margin: 0;
   color: var(--navy);
@@ -45,6 +35,9 @@
   font-size: var(--text-lg);
   font-weight: 700;
   line-height: var(--leading-lg);
+  letter-spacing: -0.01em;
+  /* An h2 (the global h2 is an uppercase label): a heading here. */
+  text-transform: none;
 }
 
 .lede {
@@ -246,12 +239,10 @@
 .tradeoffHeading {
   margin-bottom: var(--space-2);
   color: var(--navy);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: 700;
 }
 
 .tradeoffCol ul {
@@ -288,6 +279,12 @@
   text-underline-offset: 3px;
 }
 
+/* The external and arrow icons that end a text link sit on the text's line. */
+.inlineIcon {
+  margin-left: var(--space-1);
+  vertical-align: -2px;
+}
+
 .quote {
   margin: var(--space-4) 0 0;
   padding: var(--space-4) var(--space-4) var(--space-4) var(--space-5);
@@ -298,12 +295,10 @@
 .quoteLabel {
   margin-bottom: var(--space-1);
   color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   font-weight: 600;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
 }
 
 .quoteText {
