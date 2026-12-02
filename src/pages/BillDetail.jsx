@@ -162,6 +162,9 @@ const PERSONALIZE_ATTEMPT_TIMEOUT_MS = 20000
 const DETAIL_FETCH_TIMEOUT_MS = 15000
 const PERSONALIZE_SLOW_MS = 8000
 const PROFILE_LOOKUP_TIMEOUT_MS = 8000
+// Close the reader anyway if its exit animation never reports an end
+// (ui/Dialog uses the same bound).
+const READER_EXIT_FALLBACK_MS = 400
 
 export default function BillDetail() {
   // This component backs two routes:
@@ -239,6 +242,9 @@ export default function BillDetail() {
   const [fullTextLoading, setFullTextLoading] = useState(false)
   const [fullTextUnavailable, setFullTextUnavailable] = useState(false)
   const [fullTextOpen, setFullTextOpen] = useState(false)
+  // The reader's exit is playing (ui/Dialog's pattern): it unmounts when the
+  // exit animation ends.
+  const [readerClosing, setReaderClosing] = useState(false)
   const [showDeletedText, setShowDeletedText] = useState(false)
   const [repsOpen, setRepsOpen] = useState(false)
   // Bumped by the error state's "Try again" to re-run the detail fetch.
@@ -264,6 +270,7 @@ export default function BillDetail() {
     setFullTextLoading(false)
     setFullTextUnavailable(false)
     setFullTextOpen(false)
+    setReaderClosing(false)
     setShowDeletedText(false)
     setRepsOpen(false)
     // intentionally excluding passedBill/passedAnalysis — they're read as
@@ -284,7 +291,7 @@ export default function BillDetail() {
     function handleReaderKeyDown(event) {
       if (event.key === 'Escape') {
         event.preventDefault()
-        setFullTextOpen(false)
+        setReaderClosing(true)
         return
       }
       if (event.key !== 'Tab' || !billTextDialogRef.current) return
@@ -310,6 +317,29 @@ export default function BillDetail() {
       billTextTriggerRef.current?.focus()
     }
   }, [fullTextOpen])
+
+  // Closing plays the exit (faster than the enter, Phase 3 dialog tokens; see
+  // ui/Dialog), then unmounts the reader, which returns focus to its trigger
+  // through the effect above. A fallback timer closes it if animationend
+  // never fires (animations off, element gone).
+  useEffect(() => {
+    if (!readerClosing) return
+    const el = billTextDialogRef.current
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      setReaderClosing(false)
+      setFullTextOpen(false)
+    }
+    const onEnd = event => { if (event.target === el) finish() }
+    el?.addEventListener('animationend', onEnd)
+    const timer = setTimeout(finish, READER_EXIT_FALLBACK_MS)
+    return () => {
+      el?.removeEventListener('animationend', onEnd)
+      clearTimeout(timer)
+    }
+  }, [readerClosing])
 
   // Track view_detail interaction once we have analysis (for topic_tag)
   useEffect(() => {
@@ -1442,9 +1472,9 @@ export default function BillDetail() {
 
         {fullTextOpen && (
           <div
-            className={styles.billTextBackdrop}
+            className={`${styles.billTextBackdrop} ${readerClosing ? styles.billTextClosing : ''}`}
             onMouseDown={event => {
-              if (event.target === event.currentTarget) setFullTextOpen(false)
+              if (event.target === event.currentTarget) setReaderClosing(true)
             }}
           >
             <section
@@ -1479,7 +1509,7 @@ export default function BillDetail() {
                     variant="quiet"
                     inverse
                     label="Close full bill text reader"
-                    onClick={() => setFullTextOpen(false)}
+                    onClick={() => setReaderClosing(true)}
                   />
                 </div>
               </header>

@@ -623,7 +623,7 @@
   padding: var(--space-5);
   background: var(--navy-a11);
   backdrop-filter: blur(3px);
-  animation: billReaderFadeIn var(--dur-fast) var(--ease-out) both;
+  animation: billReaderFadeIn var(--dur-dialog-in) var(--ease-out) both;
 }
 
 .billTextReader {
@@ -636,7 +636,7 @@
   background: var(--parchment-3);
   border: 1px solid var(--white-a5);
   box-shadow: 0 24px 72px var(--navy-a9);
-  animation: billReaderEnter var(--dur-base) var(--ease-out) both;
+  animation: billReaderEnter var(--dur-dialog-in) var(--ease-out) both;
 }
 
 .billTextReaderHeader {
@@ -949,14 +949,37 @@
   text-transform: uppercase;
 }
 
+/* Closing: ui/Dialog's exit. Faster than the enter (--dur-dialog-out on
+   --ease-standard), then BillDetail.jsx unmounts the reader on animationend.
+   No clicks land on it while it leaves. */
+.billTextBackdrop.billTextClosing {
+  pointer-events: none;
+  animation: billReaderFadeOut var(--dur-dialog-out) var(--ease-standard) both;
+}
+
+.billTextClosing .billTextReader {
+  animation: billReaderExit var(--dur-dialog-out) var(--ease-standard) both;
+}
+
 @keyframes billReaderFadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 
+@keyframes billReaderFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* The same scale and fade as ui/Dialog (dialogIn / dialogOut). */
 @keyframes billReaderEnter {
-  from { opacity: 0; transform: translateY(12px) scale(0.99); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes billReaderExit {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: scale(0.97); }
 }
 
 @media (max-width: 620px) {
@@ -1328,5 +1351,9 @@
   @keyframes billReaderEnter {
     from { opacity: 0; }
     to   { opacity: 1; }
+  }
+  @keyframes billReaderExit {
+    from { opacity: 1; }
+    to   { opacity: 0; }
   }
 }
