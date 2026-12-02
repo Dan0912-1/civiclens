@@ -9,6 +9,9 @@ import { getApiBase } from '../lib/api'
 import { trackInteraction } from '../lib/interactions'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import BillCard from '../components/BillCard.jsx'
+import BrowseBillCard from '../components/BrowseBillCard.jsx'
+import { BROWSE_SORTS, BROWSE_STAGES, isBrowseSort, validStage, browseUrl, loadTopics } from '../lib/browse'
+import { levelPhrase } from '../lib/usStates'
 import {
   Button, Card, Chip, EmptyState, ErrorState, Field, Input, SegmentedControl, Skeleton,
 } from '../components/ui'
@@ -105,9 +108,31 @@ export default function Search() {
     const fromUrl = String(searchParams.get('state') || '').toUpperCase()
     return US_STATES.some(s => s.code === fromUrl) ? fromUrl : (profile?.state || '')
   })
-  function searchParamsFor(q, tab, stateCode = selectedState || profile?.state || '') {
-    return tab === 'state' && stateCode ? { q, tab, state: stateCode } : { q, tab }
+  // Browse filters live in the URL too (?tab=state&state=CT&topic=housing&stage=law&sort=recent)
+  // so a filtered list can be shared. With no keyword the page browses every
+  // bill we track; with a keyword and no browse filter it runs the relevance
+  // search; a keyword plus a topic, stage or sort narrows the browse list.
+  const topicFilter = searchParams.get('topic') || ''
+  const sortFilter = isBrowseSort(searchParams.get('sort')) ? searchParams.get('sort') : ''
+  const stageParamRaw = searchParams.get('stage') || 'all'
+  function searchParamsFor(q, tab, stateCode = selectedState || profile?.state || '', filters = {}) {
+    const f = { topic: topicFilter, stage: stageParamRaw, sort: sortFilter, ...filters }
+    const out = {}
+    if (q) out.q = q
+    out.tab = tab
+    if (tab === 'state' && stateCode) out.state = stateCode
+    if (f.topic) out.topic = f.topic
+    if (f.stage && f.stage !== 'all') out.stage = f.stage
+    if (f.sort) out.sort = f.sort
+    return out
   }
+
+  const [topics, setTopics] = useState([])
+  useEffect(() => {
+    let cancelled = false
+    loadTopics().then((t) => { if (!cancelled) setTopics(t) })
+    return () => { cancelled = true }
+  }, [])
 
   // Personalization state
   const [analyses, setAnalyses] = useState({})
@@ -135,6 +160,90 @@ export default function Search() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stateParam])
 
+  // ── Browse mode (our own bill database; see api/billBrowse.js) ──
+  const levelCode = activeTab === 'state' ? (selectedState || profile?.state || '') : 'US'
+  const stageFilter = validStage(stageParamRaw, levelCode || 'STATE')
+  const useBrowse = !activeQuery || !!topicFilter || stageFilter !== 'all' || !!sortFilter
+  const browseFilters = {
+    level: levelCode,
+    topic: topicFilter,
+    stage: stageFilter,
+    sort: sortFilter || 'important',
+    chamber: chamberFilter,
+    q: activeQuery,
+  }
+  const browseKey = JSON.stringify(browseFilters)
+  const [browse, setBrowse] = useState({ bills: [], total: null, hasMore: false, nextOffset: 0 })
+  const [browseStatus, setBrowseStatus] = useState('idle') // idle | loading | ready | error
+  const [browseLoadingMore, setBrowseLoadingMore] = useState(false)
+  const browseAbortRef = useRef(null)
+
+  const loadBrowseFirstPage = useCallback(() => {
+    browseAbortRef.current?.abort()
+    if (!useBrowse || !levelCode) {
+      setBrowseStatus('idle')
+      return
+    }
+    const controller = new AbortController()
+    browseAbortRef.current = controller
+    setBrowseStatus('loading')
+    fetch(browseUrl(browseFilters, 0), { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('browse failed'))))
+      .then((json) => {
+        if (controller.signal.aborted) return
+        setBrowse({
+          bills: json.bills || [],
+          total: json.total ?? (json.bills || []).length,
+          hasMore: !!json.hasMore,
+          nextOffset: json.nextOffset ?? 0,
+        })
+        setBrowseStatus('ready')
+      })
+      .catch(() => { if (!controller.signal.aborted) setBrowseStatus('error') })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [useBrowse, browseKey])
+
+  useEffect(() => {
+    loadBrowseFirstPage()
+    return () => browseAbortRef.current?.abort()
+  }, [loadBrowseFirstPage])
+
+  async function handleBrowseLoadMore() {
+    if (browseLoadingMore || !browse.hasMore) return
+    browseAbortRef.current?.abort()
+    const controller = new AbortController()
+    browseAbortRef.current = controller
+    setBrowseLoadingMore(true)
+    try {
+      const res = await fetch(browseUrl(browseFilters, browse.nextOffset), { signal: controller.signal })
+      if (!res.ok) throw new Error('browse failed')
+      const json = await res.json()
+      if (controller.signal.aborted) return
+      setBrowse((prev) => {
+        const seen = new Set(prev.bills.map((b) => b.id))
+        return {
+          bills: [...prev.bills, ...(json.bills || []).filter((b) => !seen.has(b.id))],
+          total: prev.total,
+          hasMore: !!json.hasMore,
+          nextOffset: json.nextOffset ?? prev.nextOffset,
+        }
+      })
+    } catch {
+      if (!controller.signal.aborted) setBrowseStatus('error')
+    } finally {
+      if (!controller.signal.aborted) setBrowseLoadingMore(false)
+    }
+  }
+
+  function setBrowseFilter(next) {
+    setSearchParams(searchParamsFor(activeQuery, activeTab, undefined, next), { replace: true })
+  }
+
+  function clearBrowseFilters() {
+    setChamberFilter('All')
+    setSearchParams(searchParamsFor(activeQuery, activeTab, undefined, { topic: '', stage: 'all', sort: '' }), { replace: true })
+  }
+
   // Single AbortController shared by EVERY fetch path (URL-driven effect,
   // load-more, retry, state-select). Each new search aborts the previous one,
   // so a quick state-A → state-B switch can't land A's results last. The
@@ -142,7 +251,12 @@ export default function Search() {
   const abortRef = useRef(null)
 
   useEffect(() => {
-    if (!activeQuery) return
+    if (!activeQuery || useBrowse) {
+      abortRef.current?.abort()
+      setLoading(false)
+      if (activeQuery) setInputValue(activeQuery)
+      return
+    }
     if (activeTab === 'state' && !(selectedState || profile?.state)) {
       abortRef.current?.abort()
       setBills([])
@@ -156,7 +270,7 @@ export default function Search() {
     fetchResults(activeQuery, 1, true, activeTab)
     return () => abortRef.current?.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeQuery, activeTab, selectedState, profile?.state])
+  }, [activeQuery, activeTab, selectedState, profile?.state, useBrowse])
 
   async function fetchResults(query, pageNum, reset = false, tab = activeTab, stateOverride) {
     abortRef.current?.abort()
@@ -229,9 +343,7 @@ export default function Search() {
   function handleTabSwitch(tab) {
     setActiveTab(tab)
     setChamberFilter('All')
-    if (activeQuery) {
-      setSearchParams(searchParamsFor(activeQuery, tab))
-    }
+    setSearchParams(searchParamsFor(activeQuery, tab, undefined, { stage: validStage(stageParamRaw, tab === 'state' ? 'STATE' : 'US') }))
   }
 
   function handleChipClick(topic) {
@@ -358,7 +470,7 @@ export default function Search() {
 
         <div className={styles.header}>
           <h1 className={styles.heading}>Search Bills</h1>
-          <p className={styles.subhead}>Search federal and state legislation by keyword, topic, or bill number.</p>
+          <p className={styles.subhead}>Search by keyword or bill number, or browse every bill by topic, stage, and latest action.</p>
         </div>
 
         {askMode && (
@@ -418,7 +530,7 @@ export default function Search() {
                   const code = e.target.value
                   setSelectedState(code)
                   setChamberFilter('All')
-                  if (activeQuery) setSearchParams(searchParamsFor(activeQuery, 'state', code), { replace: true })
+                  setSearchParams(searchParamsFor(activeQuery, 'state', code), { replace: true })
                 }}
               >
                 <option value="">Select a state</option>
@@ -442,8 +554,131 @@ export default function Search() {
               </Chip>
             ))}
           </div>
+          <div className={styles.browseControls}>
+            <label className={styles.selectLabel}>
+              <span>Topic</span>
+              <select
+                className={styles.stateSelect}
+                value={topicFilter}
+                onChange={(e) => setBrowseFilter({ topic: e.target.value })}
+              >
+                <option value="">All topics</option>
+                {topics.map((t) => <option key={t.slug} value={t.slug}>{t.navLabel}</option>)}
+              </select>
+            </label>
+            <label className={styles.selectLabel}>
+              <span>Sort</span>
+              <select
+                className={styles.stateSelect}
+                value={sortFilter || (activeQuery ? 'relevance' : 'important')}
+                onChange={(e) => {
+                  const v = e.target.value
+                  setBrowseFilter({ sort: v === 'relevance' || (v === 'important' && !activeQuery) ? '' : v })
+                }}
+              >
+                {activeQuery && <option value="relevance">Best match</option>}
+                {BROWSE_SORTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className={styles.stageBar} role="group" aria-label="Stage">
+            {BROWSE_STAGES.filter((st) => !st.stateOnly || activeTab === 'state').map((st) => (
+              <Chip
+                key={st.value}
+                selected={stageFilter === st.value}
+                onClick={() => setBrowseFilter({ stage: st.value })}
+              >
+                {st.label}
+              </Chip>
+            ))}
+          </div>
         </div>
 
+        {/* ── Browse results (no keyword, or a keyword narrowed by topic/stage/sort) ── */}
+        {useBrowse && (
+          activeTab === 'state' && !levelCode ? (
+            <EmptyState
+              title="Select a state"
+              body="Choose a legislature from the menu above to browse its bills."
+            />
+          ) : (
+            <>
+              {!activeQuery && (
+                <div className={styles.suggestionRow}>
+                  <span className={styles.suggestionLead}>Popular searches</span>
+                  {SUGGESTION_CHIPS.map(chip => (
+                    <Chip key={chip} onClick={() => handleChipClick(chip)}>{chip}</Chip>
+                  ))}
+                </div>
+              )}
+
+              {activeQuery && (
+                <p className={styles.modeNote}>
+                  With a topic, stage, or sort picked, we match &ldquo;{activeQuery}&rdquo; against bill titles in the
+                  bills we track, so you may see fewer results than the full search.{' '}
+                  <button
+                    type="button"
+                    className={styles.modeNoteLink}
+                    onClick={() => setBrowseFilter({ topic: '', stage: 'all', sort: '' })}
+                  >
+                    Back to full search
+                  </button>
+                </p>
+              )}
+
+              {browseStatus === 'loading' && (
+                <div className={styles.loadingGrid} aria-busy="true">
+                  {[...Array(4)].map((_, i) => (
+                    <Card key={i} variant="plain" padding="md" aria-hidden="true">
+                      <Skeleton width="35%" />
+                      <Skeleton width="85%" height="var(--leading-lg)" style={{ margin: 'var(--space-3) 0' }} />
+                      <Skeleton lines={2} />
+                    </Card>
+                  ))}
+                </div>
+              )}
+
+              {browseStatus === 'error' && (
+                <ErrorState
+                  title="These bills didn't load"
+                  body="Check your connection and try again."
+                  onRetry={loadBrowseFirstPage}
+                />
+              )}
+
+              {browseStatus === 'ready' && browse.bills.length > 0 && (
+                <>
+                  <div className={styles.meta} role="status" aria-live="polite">
+                    {browse.total != null && browse.total > browse.bills.length
+                      ? `Showing ${browse.bills.length} of ${browse.total.toLocaleString()} bills`
+                      : `${browse.bills.length} ${browse.bills.length === 1 ? 'bill' : 'bills'}`}
+                    {activeQuery ? ` matching "${activeQuery}"` : ''} in {levelPhrase(levelCode)}
+                  </div>
+                  <div className={styles.browseList}>
+                    {browse.bills.map((bill) => <BrowseBillCard key={bill.id} bill={bill} />)}
+                  </div>
+                  {browse.hasMore && (
+                    <div className={styles.loadMoreWrap}>
+                      <Button variant="secondary" onClick={handleBrowseLoadMore} loading={browseLoadingMore}>
+                        Load more bills
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {browseStatus === 'ready' && browse.bills.length === 0 && (
+                <EmptyState
+                  title="No bills match"
+                  body={`Nothing in ${levelPhrase(levelCode)} matches ${activeQuery ? `"${activeQuery}" with ` : ''}these filters.`}
+                  action={<Button variant="secondary" onClick={clearBrowseFilters}>Clear filters</Button>}
+                />
+              )}
+            </>
+          )
+        )}
+
+        {!useBrowse && (<>
         {/* Profile hint */}
         {!profile && hasSearched && bills.length > 0 && (
           <div className={styles.profileHint}>
@@ -550,6 +785,8 @@ export default function Search() {
             </EmptyState>
           )
         )}
+
+        </>)}
 
         <div className={styles.disclaimer}>
           <strong>CapitolKey is strictly nonpartisan.</strong> We explain impact, not position.
