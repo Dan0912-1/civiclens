@@ -40,6 +40,17 @@
   color: var(--text-muted);
 }
 
+/* Phones: the source label sits under the heading. Side by side, it fit on
+   one row in the fallback font and wrapped once Playfair loaded, pushing
+   the whole excerpt down (CLS 0.098 at 390 on HR 2347). Stacked, the row
+   count never depends on the font. */
+@media (max-width: 600px) {
+  .header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
 .text {
   max-width: 68ch;
   margin: 0;
@@ -52,6 +63,55 @@
 /* Quiet button: pull its label in line with the text above. */
 .more {
   margin: var(--space-3) 0 0 calc(-1 * var(--space-4));
+}
+
+/* ── Skeleton (OfficialSummarySkeleton) ──────────────────────────── */
+.waiting {
+  visibility: hidden;
+}
+
+/* Bars drawn inside a text line's box, like Skeleton's text lines. Two
+   classes, so this outranks the `background` shorthand in Skeleton's own
+   .skeleton rule whatever order the stylesheets load in. */
+.header .skeletonSource,
+.section .skeletonMore {
+  box-sizing: border-box;
+  background-clip: content-box;
+}
+
+.header .skeletonSource {
+  padding: 4px 0;
+}
+
+/* Lines at the excerpt's own pitch (--leading-base), not Skeleton's. */
+.skeletonText > span {
+  gap: 0;
+}
+
+.skeletonText > span > span {
+  box-sizing: border-box;
+  height: var(--leading-base);
+  padding: 6px 0;
+}
+
+/* One set of lines per width, each with its own short last line. */
+.skeletonLinesWide {
+  display: none;
+}
+
+@media (min-width: 601px) {
+  .skeletonLinesPhone {
+    display: none;
+  }
+  .skeletonLinesWide {
+    display: block;
+  }
+}
+
+/* Where the "read the full summary" link goes: the quiet button's height. */
+.section .skeletonMore {
+  margin-top: var(--space-3);
+  padding: 12px 0;
 }
 
 /* A compact empty state inside the card (State.module.css centers it). */

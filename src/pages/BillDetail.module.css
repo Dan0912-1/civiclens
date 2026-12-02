@@ -1122,8 +1122,33 @@
   margin-bottom: var(--space-5);
 }
 
-.skeletonCard {
-  margin-bottom: var(--space-6);
+/* Progress: dots, then the stage line(s). Real card: a label and a date
+   under each dot (wider), or one stage line under the row (phones). The
+   margins add up to a card with no history toggle or stage note, which is
+   every federal bill today; a state bill with LegiScan history grows by the
+   toggle (about 50px) when it lands. */
+.skeletonDots {
+  margin-bottom: var(--space-2);
+}
+
+.skeletonStage {
+  margin: 0 auto 2px;
+}
+
+.skeletonStage + .skeletonStage {
+  margin-bottom: var(--space-5);
+}
+
+@media (max-width: 560px) {
+  .skeletonDots {
+    margin-bottom: var(--space-3);
+  }
+  .skeletonStage {
+    margin-bottom: var(--space-5);
+  }
+  .skeletonStage + .skeletonStage {
+    display: none;
+  }
 }
 
 /* Bill metadata */

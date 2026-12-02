@@ -19,7 +19,7 @@ import { makeBillId, makeCongressBillId, sameBillId } from '../lib/billId'
 import { billHref, congressGovUrl, congressGovTextUrl, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from '../components/RepsPanel'
 import BillQA from '../components/BillQA'
-import OfficialSummary from '../components/OfficialSummary'
+import OfficialSummary, { OfficialSummarySkeleton } from '../components/OfficialSummary'
 import { stageToDot, stageLabels, outcomeLabels, billWithDetailStage } from '../lib/billStage'
 import { isReadBillAction, splitActionText } from '../lib/actionLinks'
 import { describeLatestAction } from '../lib/actionDate'
@@ -165,6 +165,19 @@ const PROFILE_LOOKUP_TIMEOUT_MS = 8000
 // Close the reader anyway if its exit animation never reports an end
 // (ui/Dialog uses the same bound).
 const READER_EXIT_FALLBACK_MS = 400
+
+// The Bill progress card while it loads: heading, the row of dots, and the
+// stage line under them (phones) or the labels under each dot (wider).
+function ProgressSkeleton({ className = '' }) {
+  return (
+    <Card variant="ruled" className={`${styles.progressSection} ${className}`} aria-hidden="true">
+      <Skeleton width="35%" height="var(--leading-lg)" className={styles.skeletonHeading} />
+      <Skeleton height="12px" className={styles.skeletonDots} />
+      <Skeleton width="40%" height="var(--leading-xs)" className={styles.skeletonStage} />
+      <Skeleton width="40%" height="var(--leading-xs)" className={styles.skeletonStage} />
+    </Card>
+  )
+}
 
 export default function BillDetail() {
   // This component backs two routes:
@@ -956,7 +969,9 @@ export default function BillDetail() {
   // Skeletons with the Phase 3 timing: the whole page on a deep link (no bill
   // yet), the summary card when the bill came from the feed.
   const pageSkeleton = useSkeletonTiming(loading && !bill && !error)
-  const summarySkeleton = useSkeletonTiming(loading && !detail)
+  // Only when the bill is already on screen (tapped in the feed): a deep link
+  // has the page skeleton above, and two timers would end a frame apart.
+  const summarySkeleton = useSkeletonTiming(loading && !detail && Boolean(bill))
 
   if (pageSkeleton.pending) {
     // Mirrors the page: back link, bill number, title, status line, then the
@@ -972,14 +987,8 @@ export default function BillDetail() {
             <Skeleton width="60%" className={styles.skeletonStatus} />
             <Skeleton width="45%" className={styles.skeletonMeta} />
           </div>
-          <Card variant="ruled" className={styles.skeletonCard}>
-            <Skeleton width="45%" height="var(--leading-lg)" className={styles.skeletonHeading} />
-            <Skeleton lines={3} />
-          </Card>
-          <Card variant="ruled" className={styles.skeletonCard}>
-            <Skeleton width="30%" height="var(--leading-lg)" className={styles.skeletonHeading} />
-            <Skeleton height="12px" />
-          </Card>
+          <OfficialSummarySkeleton />
+          <ProgressSkeleton />
         </div>
       </main>
     )
@@ -1128,17 +1137,20 @@ export default function BillDetail() {
         </div>
 
         {/* What this bill does: the official summary, no profile needed.
-            Space is held while the detail request loads so nothing jumps. */}
+            While the detail request loads (a bill tapped in the feed), the
+            summary card and, when the bill has a stage, the progress card
+            hold their typical space so nothing below jumps. */}
         {summarySkeleton.pending ? (
-          <Card
-            variant="ruled"
-            className={`${styles.skeletonCard} ${summarySkeleton.visible ? '' : styles.skeletonWaiting}`}
-            role="status"
-            aria-label="Loading the official summary"
-          >
-            <Skeleton width="45%" height="var(--leading-lg)" className={styles.skeletonHeading} />
-            <Skeleton lines={3} />
-          </Card>
+          <>
+            <OfficialSummarySkeleton
+              visible={summarySkeleton.visible}
+              role="status"
+              aria-label="Loading the official summary"
+            />
+            {stageToDot(bill?.statusStage) > 0 && (
+              <ProgressSkeleton className={summarySkeleton.visible ? '' : styles.skeletonWaiting} />
+            )}
+          </>
         ) : error && !detail ? (
           <ErrorState
             title="The bill’s details didn’t load"
@@ -1158,7 +1170,10 @@ export default function BillDetail() {
             Event IDs are not ordinal (6 is Failed, not "after 5"), so the
             mapping is explicit. Vetoed/failed/signed share dot 5 with a
             label that reflects the terminal state. */}
-        {stageToDot(detail?.statusStage) > 0 && (() => {
+        {/* Waits for the summary skeleton to go (it can hold 300ms after the
+            details arrive), so the progress skeleton and this card swap in
+            the same frame instead of stacking. */}
+        {!summarySkeleton.pending && stageToDot(detail?.statusStage) > 0 && (() => {
           const current = stageToDot(detail.statusStage)
           const labels = stageLabels(detail.statusStage, detail.originChamber || type, stageVersions)
           const eventToStage = {
