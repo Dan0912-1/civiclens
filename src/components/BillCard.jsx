@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import SharePostModal from './SharePostModal'
 import { makeBillId } from '../lib/billId'
+import { stateNameFor } from '../lib/usStates'
 import { billHref, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from './RepsPanel'
 import { stageToDot, stageLabels, outcomeLabels } from '../lib/billStage'
@@ -173,7 +174,7 @@ export default memo(function BillCard({ bill, analysis, isBookmarked = false, on
             <span className={styles.recommendReason}>{bill.recommendReason}</span>
           )}
           <span className={styles.billNum}>
-            {formatBillNumber(bill.type, bill.number)}{bill.isStateBill ? ` · ${bill.state}` : ` · ${bill.congress}th Congress`}
+            {formatBillNumber(bill.type, bill.number)}{bill.isStateBill ? ` · ${stateNameFor(bill.state) || bill.state} legislature` : ` · ${bill.congress}th Congress`}
           </span>
         </div>
         <span className={`${styles.chamber} ${bill.originChamber === 'House' ? styles.chamberHouse : bill.originChamber === 'Senate' ? styles.chamberSenate : ''}`}>

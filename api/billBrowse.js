@@ -1,0 +1,283 @@
+// Browse bills straight from our own `bills` table: filter by level (Congress
+// or one state), topic, stage, chamber and keyword, sort, and page with
+// "Load more". Powers the topic pages (/topics/:slug) and, later, browsing on
+// /search without a keyword.
+//
+// Everything here reads Supabase only. It never calls an upstream search
+// service, so browsing costs no third-party quota.
+//
+// Only feed_eligible rows are listed (the curated pool of substantive bills
+// with text), the same pool the personalized feed draws from, so a browse list
+// never fills up with post-office namings.
+
+import { parseBillNumberQuery } from './billSearch.js'
+import { US_STATE_NAMES, stateBillPath, sessionPhrase } from './stateBills.js'
+import { deriveStage } from './billStatus.js'
+import { stageDisplayLabel } from '../src/lib/billStage.js'
+
+export const BROWSE_PAGE_SIZE = 24
+const MAX_OFFSET = 2400 // 100 pages of 24; deeper than anyone scrolls
+
+export const BROWSE_SORTS = ['important', 'recent']
+
+// Student-facing stage groups -> stored status_stage values.
+export const BROWSE_STAGES = {
+  introduced: ['introduced'],
+  committee: ['in_committee'],
+  passed: ['passed_one', 'passed_both'],
+  law: ['enacted'],
+  stopped: ['failed', 'vetoed'],
+}
+
+export const BROWSE_CHAMBERS = ['House', 'Senate']
+
+const BROWSE_STAGE_LABELS = {
+  introduced: 'Introduced',
+  in_committee: 'In committee',
+  passed_one: 'Passed one chamber',
+  passed_both: 'Passed both chambers',
+  enacted: 'Signed into law',
+  vetoed: 'Vetoed',
+  failed: 'Did not pass',
+}
+
+const FEDERAL_TYPE_LABELS = {
+  hr: 'H.R.', s: 'S.',
+  hjres: 'H.J.Res.', sjres: 'S.J.Res.',
+  hconres: 'H.Con.Res.', sconres: 'S.Con.Res.',
+  hres: 'H.Res.', sres: 'S.Res.',
+}
+
+const SELECT_COLS = 'congress_bill_id, jurisdiction, session, bill_type, bill_number, title, description, crs_summary, status_stage, latest_action, latest_action_date, origin_chamber, topics, feed_priority_score, text_version'
+
+export const FEDERAL_LEVEL_LABEL = 'U.S. Congress'
+
+// 'US' / 'us' / '' -> 'US'; a known state code -> upper-cased code; else null.
+export function normalizeLevel(raw) {
+  const s = String(raw ?? '').trim().toUpperCase()
+  if (!s || s === 'US') return 'US'
+  return US_STATE_NAMES[s] ? s : null
+}
+
+export function levelLabel(level) {
+  return level === 'US' ? FEDERAL_LEVEL_LABEL : (US_STATE_NAMES[level] || level)
+}
+
+// Keep only characters that are safe inside a PostgREST or=() filter value and
+// meaningful for a bill search. Commas, parentheses, quotes and wildcards would
+// otherwise change the filter's structure.
+export function sanitizeKeyword(raw) {
+  return String(raw ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s'\-.]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100)
+}
+
+function ilikeTerm(term) {
+  // Double quotes let the value contain spaces and dots without being parsed
+  // as filter syntax. sanitizeKeyword already removed any quote characters.
+  return `"%${term.replace(/"/g, '')}%"`
+}
+
+function clampText(s, n) {
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim()
+  if (t.length <= n) return t
+  return t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…'
+}
+
+function congressOrdinalLabel(congress) {
+  const n = parseInt(congress, 10)
+  if (!Number.isInteger(n) || n <= 0) return ''
+  const mod100 = n % 100
+  const suffix = mod100 >= 11 && mod100 <= 13
+    ? 'th'
+    : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'
+  return `${n}${suffix} Congress`
+}
+
+// Shape one bills row (+ optional published explainer) into the card view the
+// topic page, the bot renderer and search all consume. Null when the row can't
+// produce a working link, so we never emit a URL that 404s.
+export function buildBillView(row, explainer) {
+  if (!row) return null
+  const isFederal = row.jurisdiction === 'US'
+  let path, billLabel, sessionLabel
+  if (isFederal) {
+    const m = /^(\d+)-([a-z]+)-(\d+)$/i.exec(String(row.congress_bill_id || '').trim())
+    if (!m) return null
+    const [, congress, type, number] = m
+    const lcType = type.toLowerCase()
+    path = `/bill/${congress}/${lcType}/${number}`
+    billLabel = `${FEDERAL_TYPE_LABELS[lcType] || lcType.toUpperCase()} ${number}`
+    sessionLabel = congressOrdinalLabel(congress)
+  } else {
+    path = stateBillPath(row)
+    if (!path) return null
+    billLabel = `${String(row.bill_type || '').toUpperCase()} ${row.bill_number}`
+    // Some sources store "2025-2026" as "20252026"; put the hyphen back for
+    // display only (the URL keeps the stored slug).
+    const session = String(row.session || '').replace(/^(\d{4})(\d{4})$/, '$1-$2')
+    sessionLabel = sessionPhrase(session)
+  }
+
+  const title = (row.title || '').trim() || billLabel
+  const stage = row.status_stage || row.latest_action
+    ? deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.origin_chamber || row.bill_type })
+    : ''
+  const summarySrc = (explainer?.summary || row.crs_summary || row.description || '').trim()
+  // State rows often repeat the title as the description; don't show it twice.
+  const summary = summarySrc && summarySrc.toLowerCase() !== title.toLowerCase()
+    ? clampText(summarySrc, 240)
+    : ''
+
+  return {
+    id: isFederal ? row.congress_bill_id : path,
+    path,
+    jurisdiction: row.jurisdiction,
+    jurisdictionLabel: levelLabel(row.jurisdiction),
+    billLabel,
+    // Kept under its old name for the topic bot renderer; also used for states.
+    congressLabel: sessionLabel,
+    title,
+    summary,
+    // Same stage as the app shows everywhere else (api/billStatus.js).
+    statusStage: stage,
+    // "Senate amendment pending in the House" for a bill passed in different
+    // versions (src/lib/billStage.js), else the usual stage label.
+    statusLabel: (stage && stageDisplayLabel(stage, { textVersion: row.text_version, latestAction: row.latest_action }, BROWSE_STAGE_LABELS)) || '',
+    chamber: row.origin_chamber || '',
+    latestActionDate: row.latest_action_date ? String(row.latest_action_date).slice(0, 10) : '',
+    topics: Array.isArray(row.topics) ? row.topics : [],
+    hasExplainer: !!explainer,
+  }
+}
+
+// Best-effort: published explainers keyed by congress_bill_id (federal only).
+// The table was applied by hand, so any error degrades to "no explainers".
+export async function fetchPublishedExplainers(supabase, billIds) {
+  const ids = billIds.filter(Boolean)
+  if (!supabase || !ids.length) return new Map()
+  try {
+    const { data, error } = await supabase
+      .from('bill_explainers')
+      .select('bill_id, summary')
+      .eq('status', 'published')
+      .in('bill_id', ids)
+    if (error) return new Map()
+    return new Map((data || []).map((r) => [r.bill_id, r]))
+  } catch {
+    return new Map()
+  }
+}
+
+// Validate and normalize raw query params. Returns { params } or { error }.
+export function parseBrowseParams(query = {}) {
+  const level = normalizeLevel(query.level)
+  if (!level) return { error: 'Invalid level' }
+
+  const sort = BROWSE_SORTS.includes(query.sort) ? query.sort : 'important'
+
+  const stage = query.stage && query.stage !== 'all' ? String(query.stage) : ''
+  if (stage && !BROWSE_STAGES[stage]) return { error: 'Invalid stage' }
+
+  const chamberRaw = query.chamber ? String(query.chamber) : ''
+  const chamber = BROWSE_CHAMBERS.find((c) => c.toLowerCase() === chamberRaw.toLowerCase()) || ''
+  if (chamberRaw && chamberRaw.toLowerCase() !== 'all' && !chamber) return { error: 'Invalid chamber' }
+
+  const q = sanitizeKeyword(query.q)
+
+  let offset = parseInt(query.offset, 10)
+  if (!Number.isInteger(offset) || offset < 0) offset = 0
+  if (offset > MAX_OFFSET) return { error: 'Offset too large' }
+
+  return { params: { level, sort, stage, chamber, q, offset } }
+}
+
+/**
+ * Run one browse page.
+ *
+ * @param supabase  service client
+ * @param params    output of parseBrowseParams
+ * @param topic     optional topic object ({ tags, keywords }) from topics.js
+ * @returns { bills, total, hasMore, nextOffset }
+ *   total is only computed on the first page (offset 0); later pages return
+ *   null and the client keeps the number it already has.
+ */
+export async function browseBills(supabase, params, topic = null) {
+  const { level, sort, stage, chamber, q, offset } = params
+  if (!supabase) return { bills: [], total: 0, hasMore: false, nextOffset: offset }
+
+  const wantCount = offset === 0
+  let query = supabase
+    .from('bills')
+    .select(SELECT_COLS, wantCount ? { count: 'exact' } : undefined)
+    .eq('jurisdiction', level)
+    .eq('feed_eligible', true)
+
+  if (level === 'US') query = query.not('congress_bill_id', 'is', null)
+  else query = query.not('session', 'is', null)
+
+  if (topic?.tags?.length) query = query.overlaps('topics', topic.tags)
+
+  // Alias topics ("Student Loans") only list bills that actually mention the
+  // subject; the broad tag alone would pad the list with unrelated bills.
+  if (topic?.keywords?.length) {
+    const ors = topic.keywords.flatMap((kw) => {
+      const t = ilikeTerm(sanitizeKeyword(kw))
+      return [`title.ilike.${t}`, `description.ilike.${t}`]
+    })
+    query = query.or(ors.join(','))
+  }
+
+  if (stage) query = query.in('status_stage', BROWSE_STAGES[stage])
+  if (chamber) query = query.eq('origin_chamber', chamber)
+
+  if (q) {
+    const billNum = parseBillNumberQuery(q, level)
+    if (billNum) {
+      query = query.eq('bill_type', billNum.type).eq('bill_number', billNum.number)
+    } else {
+      // Every word must appear in the title or description (AND across words).
+      const words = q.split(' ').filter((w) => w.length >= 2).slice(0, 6)
+      for (const w of words) {
+        const t = ilikeTerm(w)
+        query = query.or(`title.ilike.${t},description.ilike.${t}`)
+      }
+    }
+  }
+
+  if (sort === 'recent') {
+    query = query
+      .order('latest_action_date', { ascending: false, nullsFirst: false })
+      .order('feed_priority_score', { ascending: false, nullsFirst: false })
+  } else {
+    query = query
+      .order('feed_priority_score', { ascending: false, nullsFirst: false })
+      .order('latest_action_date', { ascending: false, nullsFirst: false })
+  }
+  // Stable tiebreak so pages never overlap or skip rows.
+  query = query.order('id', { ascending: true })
+
+  // Fetch one extra row to learn whether another page exists.
+  const { data, error, count } = await query.range(offset, offset + BROWSE_PAGE_SIZE)
+  if (error) throw new Error(`browse query failed: ${error.message}`)
+
+  const rows = data || []
+  const hasMore = rows.length > BROWSE_PAGE_SIZE
+  const pageRows = rows.slice(0, BROWSE_PAGE_SIZE)
+  const explainers = level === 'US'
+    ? await fetchPublishedExplainers(supabase, pageRows.map((r) => r.congress_bill_id))
+    : new Map()
+  const bills = pageRows
+    .map((r) => buildBillView(r, explainers.get(r.congress_bill_id)))
+    .filter(Boolean)
+
+  return {
+    bills,
+    total: wantCount ? (count ?? null) : null,
+    hasMore,
+    nextOffset: offset + pageRows.length,
+  }
+}

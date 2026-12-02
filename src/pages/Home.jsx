@@ -278,7 +278,7 @@ export default function Home() {
               variant="ruled"
               padding="none"
               className={styles.topicCard}
-              to={`/search?q=${encodeURIComponent(t.label)}`}
+              to={`/topics/${t.id.replace(/_/g, '-')}`}
             >
               <Icon name={t.id} size={24} className={styles.topicIcon} />
               <span className={styles.topicLabel}>{t.label}</span>
