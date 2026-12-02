@@ -132,10 +132,10 @@ export default function FeaturedBills() {
         <div className={styles.movingMeta}>
           <span className={styles.pulse} />
           {loading
-            ? 'Loading from Congress.gov…'
+            ? 'Loading…'
             : error
-            ? 'Congress.gov unavailable'
-            : `Updated ${relativeTime(rankedAt)} · Congress.gov`}
+            ? 'Couldn\'t load bills right now'
+            : `U.S. Congress · Updated ${relativeTime(rankedAt)}`}
         </div>
       </div>
 

@@ -1293,7 +1293,7 @@ registerBillRenderRoutes(app, { supabase, getCache, setCache, resolveFederalSumm
 // bot-only /render/topic/:slug with per-topic meta + JSON-LD + a crawlable bill
 // list. A Vercel rewrite routes bot user-agents for /topics/* to the renderer;
 // humans get the SPA via the catch-all. Topic URLs are also in the sitemap.
-registerTopicRoutes(app, { supabase, getCache, setCache })
+registerTopicRoutes(app, { supabase, getCache, setCache, limiter: legislationLimiter })
 
 // ─── SEO: per-bill Open Graph share-card images ─────────────────────────────
 // Serves /og/bill/* as a branded 1200x630 PNG so shared bill links unfurl

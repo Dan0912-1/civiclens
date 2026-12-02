@@ -15,20 +15,24 @@
 //                                  an empty SPA shell. A Vercel rewrite routes
 //                                  bot user-agents for /topics/* here.
 //
-// Bills are filtered to FEDERAL (jurisdiction='US', congress_bill_id present)
-// for the same reason sitemap.js excludes state bills: a bare /bill/:c/:t/:n
-// resolves from the path alone only for federal bills, so every link we emit is
-// crawlable and never soft-404s. feed_eligible=true restricts to the curated
-// "hot pool" (substantive bills with full text), so a topic page never lists
+//   - GET /api/bills/browse      → paged, filterable bill list (Congress or a
+//                                  state, stage, chamber, sort, keyword). The
+//                                  topic page's switch, filters and "Load more"
+//                                  use it; see billBrowse.js.
+//
+// The crawlable first page (JSON + bot HTML) is always Congress: a bare
+// /bill/:c/:t/:n link resolves from the path alone and that list is what we
+// want indexed. State lists are reachable through the page's switch.
+// feed_eligible=true restricts every list to the curated "hot pool"
+// (substantive bills with full text), so a topic page never lists
 // post-office-naming resolutions.
 
 import { SITE_URL } from './seoConfig.js'
-import { deriveStage } from './billStatus.js'
-import { stageDisplayLabel } from '../src/lib/billStage.js'
+import { browseBills, parseBrowseParams, levelLabel } from './billBrowse.js'
 
-const TOPIC_BILL_LIMIT = 24                 // bills shown per topic page
 const TOPIC_RENDER_TTL = 1000 * 60 * 60 * 6 // 6h — bill catalog changes slowly
 const TOPIC_API_TTL = 1000 * 60 * 60        // 1h for the JSON the SPA fetches
+const BROWSE_API_TTL = 1000 * 60 * 10      // 10m for paged browse results
 
 // Topic taxonomy. Core slugs map 1:1 to the interest taxonomy used everywhere
 // else (VALID_INTERESTS in server.js / APP_TOPICS in billRanker.js / the
@@ -158,22 +162,6 @@ const TOPICS = {
 
 const TOPIC_SLUGS = Object.keys(TOPICS)
 
-const TOPIC_BILL_TYPE_LABELS = {
-  hr: 'H.R.', s: 'S.',
-  hjres: 'H.J.Res.', sjres: 'S.J.Res.',
-  hconres: 'H.Con.Res.', sconres: 'S.Con.Res.',
-  hres: 'H.Res.', sres: 'S.Res.',
-}
-
-const TOPIC_STAGE_LABELS = {
-  introduced: 'Introduced',
-  in_committee: 'In committee',
-  passed_one: 'Passed one chamber',
-  passed_both: 'Passed both chambers',
-  enacted: 'Signed into law',
-  vetoed: 'Vetoed',
-}
-
 function topicEscapeHtml(s) {
   return String(s ?? '')
     .replace(/&/g, '&amp;')
@@ -181,13 +169,6 @@ function topicEscapeHtml(s) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
-}
-
-// Collapse whitespace and truncate on a word boundary with an ellipsis.
-function clampText(s, n) {
-  const t = String(s ?? '').replace(/\s+/g, ' ').trim()
-  if (t.length <= n) return t
-  return t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…'
 }
 
 function normalizeTopicSlug(slug) {
@@ -199,139 +180,34 @@ function getTopicBySlug(slug) {
   return TOPICS[key] ? { slug: key, ...TOPICS[key] } : null
 }
 
-// "119-hr-2847" -> { path: "/bill/119/hr/2847", billLabel: "H.R. 2847",
-// congressLabel: "119th Congress" }. Returns null for anything unparseable so a
-// malformed congress_bill_id never produces a broken link.
-function topicBillPath(congressBillId) {
-  if (!congressBillId) return null
-  const m = /^(\d+)-([a-z]+)-(\d+)$/i.exec(String(congressBillId).trim())
-  if (!m) return null
-  const [, congress, type, number] = m
-  const lcType = type.toLowerCase()
-  return {
-    path: `/bill/${congress}/${lcType}/${number}`,
-    billLabel: `${TOPIC_BILL_TYPE_LABELS[lcType] || lcType.toUpperCase()} ${number}`,
-    congressLabel: congressOrdinalLabel(congress),
-  }
+// Every intro ends with the same Congress-specific closing line. The SPA swaps
+// that line for one matching the Congress/state switch, so it gets the intro
+// without it; the bot page (always Congress) keeps the full text.
+const INTRO_SCOPE_SENTENCE = /\s*Here is what is moving in Congress right now, explained in plain language\.\s*$/
+function introBody(intro) {
+  return String(intro || '').replace(INTRO_SCOPE_SENTENCE, '')
 }
 
-function congressOrdinalLabel(congress) {
-  const n = parseInt(congress, 10)
-  if (!Number.isInteger(n) || n <= 0) return ''
-  const mod100 = n % 100
-  const suffix = mod100 >= 11 && mod100 <= 13
-    ? 'th'
-    : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'
-  return `${n}${suffix} Congress`
-}
-
-// Lowercased haystack from a bill row for keyword matching on alias topics.
-function billHaystack(row) {
-  return `${row.title || ''} ${row.crs_summary || ''} ${row.description || ''}`.toLowerCase()
-}
-
-// Pull the most relevant federal bills for a topic. Reliability over cleverness:
-// the bills.topics array is the primary signal; for alias topics we re-rank so
-// keyword matches surface first, but we never drop a tag-matching bill, so a
-// page is never empty when the tag has content.
-async function fetchTopicBills(supabase, topic, limit = TOPIC_BILL_LIMIT) {
-  if (!supabase) return []
-
-  const { data, error } = await supabase
-    .from('bills')
-    .select('congress_bill_id, bill_type, bill_number, title, description, crs_summary, status_stage, latest_action, latest_action_date, topics, feed_priority_score, text_version')
-    .eq('jurisdiction', 'US')
-    .eq('feed_eligible', true)
-    .not('congress_bill_id', 'is', null)
-    .overlaps('topics', topic.tags)
-    .order('feed_priority_score', { ascending: false, nullsFirst: false })
-    .order('latest_action_date', { ascending: false, nullsFirst: false })
-    .limit(limit * 3) // overfetch so the keyword re-rank has material to work with
-  if (error) {
-    console.error('[topics] bill query error:', error.message)
-    return []
-  }
-
-  let rows = data || []
-
-  // Alias topics: stable re-rank so keyword hits lead, ties broken by the
-  // existing feed/recency order the query already applied.
-  if (topic.keywords && topic.keywords.length) {
-    rows = rows
-      .map((row, i) => {
-        const hay = billHaystack(row)
-        const hits = topic.keywords.reduce((n, kw) => (hay.includes(kw) ? n + 1 : n), 0)
-        return { row, i, hits }
-      })
-      .sort((a, b) => (b.hits - a.hits) || (a.i - b.i))
-      .map((x) => x.row)
-  }
-
-  return rows.slice(0, limit)
-}
-
-// Best-effort: published explainers keyed by congress_bill_id. The table is
-// applied manually (supabase/create_bill_explainers.sql) like every other table
-// in this repo, so until it exists this returns an empty map instead of 500ing
-// the whole topic page.
-async function fetchPublishedExplainers(supabase, billIds) {
-  if (!supabase || !billIds.length) return new Map()
-  try {
-    const { data, error } = await supabase
-      .from('bill_explainers')
-      .select('bill_id, summary')
-      .eq('status', 'published')
-      .in('bill_id', billIds)
-    if (error) return new Map()
-    return new Map((data || []).map((r) => [r.bill_id, r]))
-  } catch {
-    return new Map()
-  }
-}
-
-// Shape a raw bill row + optional explainer into the view object the SPA and the
-// bot renderer both consume.
-function buildTopicBillView(row, explainer) {
-  const parsed = topicBillPath(row.congress_bill_id)
-  if (!parsed) return null
-  const summarySrc = (explainer?.summary || row.crs_summary || row.description || '').trim()
-  const stage = row.status_stage || row.latest_action ? deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.bill_type }) : ''
-  return {
-    id: row.congress_bill_id,
-    path: parsed.path,
-    billLabel: parsed.billLabel,
-    congressLabel: parsed.congressLabel,
-    title: (row.title || '').trim() || parsed.billLabel,
-    summary: summarySrc ? clampText(summarySrc, 240) : '',
-    // Same stage as the app shows everywhere else (api/billStatus.js).
-    statusStage: stage,
-    // "Senate amendment pending in the House" for a bill passed in different
-    // versions (src/lib/billStage.js), else the usual stage label.
-    statusLabel: (stage && stageDisplayLabel(stage, { textVersion: row.text_version, latestAction: row.latest_action }, TOPIC_STAGE_LABELS)) || '',
-    latestActionDate: row.latest_action_date ? String(row.latest_action_date).slice(0, 10) : '',
-    topics: Array.isArray(row.topics) ? row.topics : [],
-    hasExplainer: !!explainer,
-  }
-}
-
-// Assemble the full { topic, bills, count } payload for a slug.
+// Assemble the { topic, bills, total, hasMore, nextOffset } payload for a
+// slug. The bills are exactly page one of the default browse (Congress, most
+// important first), so "Load more" on the page continues this same list.
 async function buildTopicPayload(supabase, topic) {
-  const rows = await fetchTopicBills(supabase, topic)
-  const explainers = await fetchPublishedExplainers(supabase, rows.map((r) => r.congress_bill_id))
-  const bills = rows
-    .map((r) => buildTopicBillView(r, explainers.get(r.congress_bill_id)))
-    .filter(Boolean)
+  const { params } = parseBrowseParams({ level: 'US' })
+  const page = await browseBills(supabase, params, topic)
   return {
     topic: {
       slug: topic.slug,
       title: topic.title,
       navLabel: topic.navLabel,
       intro: topic.intro,
+      introBody: introBody(topic.intro),
       metaDescription: topic.metaDescription,
       canonical: `${SITE_URL}/topics/${topic.slug}`,
     },
-    bills,
-    count: bills.length,
+    level: 'US',
+    levelLabel: levelLabel('US'),
+    ...page,
+    count: page.bills.length,
   }
 }
 
@@ -454,8 +330,36 @@ ${TOPIC_SLUGS.map((s) => `  <li><a href="${SITE_URL}/topics/${s}">${topicEscapeH
 // Registers the topic routes. Dependencies injected so this stays decoupled
 // from server.js internals, exactly like registerSitemapRoutes /
 // registerBillRenderRoutes.
-export function registerTopicRoutes(app, { supabase, getCache, setCache }) {
+export function registerTopicRoutes(app, { supabase, getCache, setCache, limiter }) {
   if (!app) return
+
+  // Paged browse. `topic` is optional so /search can browse without one.
+  const browseMiddleware = limiter ? [limiter] : []
+  app.get('/api/bills/browse', ...browseMiddleware, async (req, res) => {
+    const { params, error } = parseBrowseParams(req.query)
+    if (error) return res.status(400).json({ error })
+
+    let topic = null
+    if (req.query.topic) {
+      topic = getTopicBySlug(req.query.topic)
+      if (!topic) return res.status(400).json({ error: 'Unknown topic' })
+    }
+
+    const cacheKey = `browse-${JSON.stringify([params, topic?.slug || ''])}`
+    try {
+      let payload = getCache(cacheKey)
+      if (!payload) {
+        const page = await browseBills(supabase, params, topic)
+        payload = { level: params.level, levelLabel: levelLabel(params.level), ...page }
+        setCache(cacheKey, payload, BROWSE_API_TTL)
+      }
+      res.set('Cache-Control', 'public, max-age=300, s-maxage=600')
+      res.json(payload)
+    } catch (e) {
+      console.error('[topics] browse error:', e.message)
+      res.status(500).json({ error: 'Could not load bills' })
+    }
+  })
 
   // List of topics — powers the /topics index hub and is handy for debugging.
   app.get('/api/topics', (req, res) => {
