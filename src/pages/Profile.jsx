@@ -1,64 +1,22 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useId } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { loadProfile, saveProfile, normalizeProfileAge } from '../lib/userProfile'
+import { useToast } from '../context/ToastContext'
+import { loadProfile, commitProfile, normalizeProfileAge } from '../lib/userProfile'
 import { phCapture } from '../lib/posthog'
-import { haptic } from '../lib/haptics'
+import { US_STATES } from '../lib/usStates'
 import AuthModal from '../components/AuthModal.jsx'
-import { Button, Icon } from '../components/ui'
+import { Button, Chip, Field, Icon, Input, SegmentedControl, Skeleton } from '../components/ui'
 import styles from './Profile.module.css'
 
-const US_STATES = [
-  { code: 'AL', name: 'Alabama' },
-  { code: 'AK', name: 'Alaska' },
-  { code: 'AZ', name: 'Arizona' },
-  { code: 'AR', name: 'Arkansas' },
-  { code: 'CA', name: 'California' },
-  { code: 'CO', name: 'Colorado' },
-  { code: 'CT', name: 'Connecticut' },
-  { code: 'DE', name: 'Delaware' },
-  { code: 'FL', name: 'Florida' },
-  { code: 'GA', name: 'Georgia' },
-  { code: 'HI', name: 'Hawaii' },
-  { code: 'ID', name: 'Idaho' },
-  { code: 'IL', name: 'Illinois' },
-  { code: 'IN', name: 'Indiana' },
-  { code: 'IA', name: 'Iowa' },
-  { code: 'KS', name: 'Kansas' },
-  { code: 'KY', name: 'Kentucky' },
-  { code: 'LA', name: 'Louisiana' },
-  { code: 'ME', name: 'Maine' },
-  { code: 'MD', name: 'Maryland' },
-  { code: 'MA', name: 'Massachusetts' },
-  { code: 'MI', name: 'Michigan' },
-  { code: 'MN', name: 'Minnesota' },
-  { code: 'MS', name: 'Mississippi' },
-  { code: 'MO', name: 'Missouri' },
-  { code: 'MT', name: 'Montana' },
-  { code: 'NE', name: 'Nebraska' },
-  { code: 'NV', name: 'Nevada' },
-  { code: 'NJ', name: 'New Jersey' },
-  { code: 'NM', name: 'New Mexico' },
-  { code: 'NY', name: 'New York' },
-  { code: 'NC', name: 'North Carolina' },
-  { code: 'ND', name: 'North Dakota' },
-  { code: 'OH', name: 'Ohio' },
-  { code: 'OK', name: 'Oklahoma' },
-  { code: 'OR', name: 'Oregon' },
-  { code: 'PA', name: 'Pennsylvania' },
-  { code: 'RI', name: 'Rhode Island' },
-  { code: 'SC', name: 'South Carolina' },
-  { code: 'SD', name: 'South Dakota' },
-  { code: 'TN', name: 'Tennessee' },
-  { code: 'TX', name: 'Texas' },
-  { code: 'UT', name: 'Utah' },
-  { code: 'VT', name: 'Vermont' },
-  { code: 'VA', name: 'Virginia' },
-  { code: 'WA', name: 'Washington' },
-  { code: 'WV', name: 'West Virginia' },
-  { code: 'WI', name: 'Wisconsin' },
-  { code: 'WY', name: 'Wyoming' },
-]
+// The shared list (lib/usStates) less New Hampshire: its legislature's site
+// blocks automated access to bill text (the note under the picker says so,
+// and api/stateBills.js excludes it). D.C. is now in the picker: the old
+// local list left it out, though the API accepts it and About lists D.C. as
+// covered.
+const PROFILE_STATES = US_STATES.filter(s => s.code !== 'NH')
+
+const STEPS = ['Basics', 'Your situation', 'Your interests']
 
 // Icons come from the id: <Icon name={id} /> (src/components/ui/Icon.jsx).
 const INTERESTS = [
@@ -121,7 +79,7 @@ const SUB_INTERESTS = {
 }
 
 // COPPA session-lock: if a user fails the age gate, block retries for 24 hours.
-// Prevents the "enter 12 → get blocked → change to 14" bypass that creates
+// Prevents the "enter 12, get blocked, change to 14" bypass that creates
 // documented "actual knowledge" of underage usage.
 const COPPA_LOCK_KEY = 'ck_coppa_restricted'
 const COPPA_LOCK_TTL = 24 * 60 * 60 * 1000 // 24 hours
@@ -147,45 +105,79 @@ function clearCoppaLock() {
   localStorage.removeItem(COPPA_LOCK_KEY)
 }
 
+
+function readStoredProfile() {
+  const base = {
+    state: '',
+    age: '',
+    grade: '',
+    employment: 'none',
+    familySituation: [],
+    interests: [],
+    subInterests: [],
+    career: '',
+    additionalContext: '',
+  }
+  const stored = sessionStorage.getItem('civicProfile')
+  if (!stored) return base
+  let parsed
+  try { parsed = JSON.parse(stored) } catch { return base }
+  // Backwards-compat migration: hasJob:bool to employment, familySituation:string to array
+  const employment = parsed.employment
+    ?? (parsed.hasJob === true ? 'part_time' : 'none')
+  const familySituation = Array.isArray(parsed.familySituation)
+    ? parsed.familySituation
+    : (parsed.familySituation ? [parsed.familySituation] : [])
+  return normalizeProfileAge({ ...base, ...parsed, employment, familySituation })
+}
+
+// An inline error under a group of chips (Field covers single controls).
+function GroupError({ id, children }) {
+  return (
+    <span id={id} className={styles.groupError} role="alert">
+      <Icon name="alert" size={16} />
+      {children}
+    </span>
+  )
+}
+
 export default function Profile() {
   const navigate = useNavigate()
   const location = useLocation()
-  const { user } = useAuth()
+  const { user, loading: authLoading } = useAuth()
+  const { showToast } = useToast()
   const [step, setStep] = useState(1)
   const returnTo = location.state?.returnTo || null
   const returnState = location.state?.returnState || null
   const isAssignmentReturn = !!returnState?.assignment
   const [coppaLocked, setCoppaLocked] = useState(isCoppaLocked)
-
-  const [profile, setProfile] = useState(() => {
-    const stored = sessionStorage.getItem('civicProfile')
-    const base = {
-      state: '',
-      age: '',
-      grade: '',
-      employment: 'none',
-      familySituation: [],
-      interests: [],
-      subInterests: [],
-      career: '',
-      additionalContext: '',
-    }
-    if (!stored) return base
-    let parsed
-    try { parsed = JSON.parse(stored) } catch { return base }
-    // Backwards-compat migration: hasJob:bool → employment, familySituation:string → array
-    const employment = parsed.employment
-      ?? (parsed.hasJob === true ? 'part_time' : 'none')
-    const familySituation = Array.isArray(parsed.familySituation)
-      ? parsed.familySituation
-      : (parsed.familySituation ? [parsed.familySituation] : [])
-    return normalizeProfileAge({ ...base, ...parsed, employment, familySituation })
-  })
-  const [error, setError] = useState('')
+  const [profile, setProfile] = useState(readStoredProfile)
+  // Field-level errors: { state, age, interests }. Each clears when its
+  // field changes.
+  const [errors, setErrors] = useState({})
   const [showAuth, setShowAuth] = useState(false)
+  // The signed-in user whose saved profile has been read into the form.
+  const [prefilledFor, setPrefilledFor] = useState(null)
+
+  const headingRef = useRef(null)
+  const stateRef = useRef(null)
+  const ageRef = useRef(null)
+  const coppaRef = useRef(null)
+  const interestsRef = useRef(null)
+  const ids = useId()
+  const interestsErrorId = `${ids}-interests-error`
+
+  // Until auth settles we don't know whether there's a saved profile to
+  // show, so step 1's fields hold as skeletons (same height) rather than
+  // flashing empty and then filling in.
+  const prefilling = authLoading || (!!user && prefilledFor !== user.id)
+
+  function update(patch, clear) {
+    setProfile(p => ({ ...p, ...patch }))
+    if (clear) setErrors(e => (e[clear] ? { ...e, [clear]: undefined } : e))
+  }
 
   function toggleInterest(id) {
-    haptic.selection()
     setProfile(prev => ({
       ...prev,
       interests: prev.interests.includes(id)
@@ -196,15 +188,24 @@ export default function Profile() {
         ? prev.subInterests.filter(si => !(SUB_INTERESTS[id] || []).includes(si))
         : prev.subInterests,
     }))
+    setErrors(e => (e.interests ? { ...e, interests: undefined } : e))
   }
 
   function toggleSubInterest(sub) {
-    haptic.selection()
     setProfile(prev => ({
       ...prev,
       subInterests: prev.subInterests.includes(sub)
         ? prev.subInterests.filter(s => s !== sub)
         : [...prev.subInterests, sub]
+    }))
+  }
+
+  function toggleFamily(value) {
+    setProfile(p => ({
+      ...p,
+      familySituation: p.familySituation.includes(value)
+        ? p.familySituation.filter(v => v !== value)
+        : [...p.familySituation, value],
     }))
   }
 
@@ -227,141 +228,193 @@ export default function Profile() {
     setCoppaLocked(false)
     ;(async () => {
       const saved = await loadProfile(user.id)
-      if (cancelled || !saved) return
-      setProfile(prev => normalizeProfileAge({ ...prev, ...saved }))
+      if (cancelled) return
+      if (saved) setProfile(prev => normalizeProfileAge({ ...prev, ...saved }))
+      setPrefilledFor(user.id)
     })()
     return () => { cancelled = true }
   }, [user])
 
-  function canAdvance() {
-    if (step === 1) return !coppaLocked && profile.state && ageValid && ageNum >= 13
-    if (step === 2) return true
-    if (step === 3) return profile.interests.length > 0
-    return true
+  // On a phone, the on-screen keyboard (or a select's wheel) shrinks the
+  // visual viewport. While it's up, the pinned Back / Next bar steps aside
+  // so it can never sit over the field being typed in. Zoom is factored
+  // out (a pinch also shrinks the visual viewport). A hardware keyboard
+  // never trips this, so Tab still reaches Next.
+  const [keyboardOpen, setKeyboardOpen] = useState(false)
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!vv) return
+    const check = () => setKeyboardOpen(window.innerHeight - vv.height * vv.scale > 150)
+    vv.addEventListener('resize', check)
+    check()
+    return () => vv.removeEventListener('resize', check)
+  }, [])
+
+  // A new step: back to the top, and focus its heading so a screen reader
+  // starts there (focus used to stay on Next). Not on first render.
+  const shownStep = useRef(step)
+  useEffect(() => {
+    if (shownStep.current === step) return
+    shownStep.current = step
+    window.scrollTo(0, 0)
+    headingRef.current?.focus({ preventScroll: true })
+  }, [step])
+
+  // Errors for the current step, in the order the fields appear.
+  function validate() {
+    const next = {}
+    if (step === 1) {
+      if (!profile.state) next.state = 'Select your state.'
+      if (profile.age === '') next.age = 'Enter your age.'
+      else if (!ageValid) next.age = 'Please enter a valid age.'
+    }
+    if (step === 3 && profile.interests.length === 0) {
+      next.interests = 'Pick at least one issue.'
+    }
+    return next
   }
 
-  async function handleNext() {
-    // Only apply the COPPA lock when the user attempts to advance past
-    // step 1 with an under-13 age. Running this on every keystroke would
-    // lock out users mid-typing (e.g. typing "2" before "20").
-    if (step === 1 && isUnder13 && !coppaLocked) {
-      setCoppaLock()
-      setCoppaLocked(true)
-      setError('You must be 13 or older to use CapitolKey.')
+  // After React commits the error, move focus to it.
+  function focusLater(ref) {
+    requestAnimationFrame(() => ref.current?.focus())
+  }
+
+  // The COPPA notice is role=alert, so it is announced as it appears;
+  // just make sure it's on screen. Focus stays where it was.
+  function revealCoppa() {
+    requestAnimationFrame(() => coppaRef.current?.scrollIntoView({ block: 'nearest' }))
+  }
+
+  function handleNext() {
+    if (prefilling) return
+    if (step === 1) {
+      // Only apply the COPPA lock when the user attempts to advance past
+      // step 1 with an under-13 age. Running this on every keystroke would
+      // lock out users mid-typing (e.g. typing "2" before "20").
+      if (isUnder13 && !coppaLocked) {
+        setCoppaLock()
+        setCoppaLocked(true)
+        setErrors({})
+        revealCoppa()
+        return
+      }
+      if (coppaLocked) {
+        revealCoppa()
+        return
+      }
+    }
+
+    const next = validate()
+    setErrors(next)
+    if (next.state) { focusLater(stateRef); return }
+    if (next.age) { focusLater(ageRef); return }
+    if (next.interests) { focusLater(interestsRef); return }
+
+    if (step < 3) {
+      setStep(s => s + 1)
       return
     }
 
-    if (!canAdvance()) {
-      if (step === 1 && coppaLocked) {
-        setError('Account creation is temporarily unavailable.')
-      } else if (step === 1 && profile.age && !ageValid) {
-        setError('Please enter a valid age.')
-      } else {
-        setError('Please fill in the required fields.')
-      }
-      return
-    }
-    setError('')
-    if (step < 3) {
-      setStep(s => s + 1)
-    } else {
-      // Save to sessionStorage and navigate. The Supabase write is
-      // fire-and-forget: awaiting it can wedge behind a navigator.locks
-      // auth lock (same hang class as sign-in — see commit 59c74b1), which
-      // made the "Show me my legislation" button appear dead. Results.jsx
-      // reads sessionStorage as a fallback, so cross-device sync is nice
-      // to have, not required to proceed.
-      const savedProfile = normalizeProfileAge(profile)
-      sessionStorage.setItem('civicProfile', JSON.stringify(savedProfile))
-      // Profile saved (the Supabase copy below is best-effort).
-      haptic.success()
-      // Still fire-and-forget (awaiting it can wedge, per above), but no
-      // longer silent: saveProfile reports whether the write landed, and a
-      // failure gets one retry. Before this, a dropped write left the profile
-      // in sessionStorage only — fine until the student opened a new tab,
-      // where the cloud fallback found nothing and asked them to start over.
-      if (user) {
-        saveProfile(user.id, savedProfile).then(ok => {
-          if (!ok) return saveProfile(user.id, savedProfile)
-          return true
-        }).then(ok => {
-          if (!ok) console.warn('[profile] could not persist to Supabase; kept in session only')
-        })
-      }
-      // Funnel step: onboarding complete. Counts only, no profile contents.
-      phCapture('profile_completed', { interest_count: profile.interests.length, has_account: !!user })
-      navigate(returnTo || '/results', returnState ? { state: returnState } : undefined)
-    }
+    // Saved to this tab at once; the account copy is best-effort and is
+    // not awaited (see commitProfile). If it doesn't land, say so.
+    const savedProfile = normalizeProfileAge(profile)
+    commitProfile(savedProfile, user?.id).then(({ cloud }) => {
+      if (cloud === false) showToast('Saved on this device only.', 'error')
+    })
+    // Funnel step: onboarding complete. Counts only, no profile contents.
+    phCapture('profile_completed', { interest_count: profile.interests.length, has_account: !!user })
+    navigate(returnTo || '/results', returnState ? { state: returnState } : undefined)
+  }
+
+  function handleBack() {
+    setErrors({})
+    setStep(s => s - 1)
   }
 
   return (
     <main className={styles.page}>
       <div className={styles.container}>
 
-        {/* Progress */}
-        <div className={styles.progress}>
-          {[1, 2, 3].map(n => (
-            <div key={n} className={styles.progressStep}>
-              <div className={`${styles.dot} ${step >= n ? styles.dotActive : ''} ${step > n ? styles.dotDone : ''}`}>
-                {step > n ? <Icon name="check" size={16} label="Done" /> : n}
-              </div>
-              <span className={styles.progressLabel}>
-                {n === 1 ? 'Basics' : n === 2 ? 'Your situation' : 'Your interests'}
-              </span>
-            </div>
-          ))}
-        </div>
+        <header className={styles.header}>
+          <h1 className={styles.title}>Set up your profile</h1>
+          <p className={styles.stepCount}>Step {step} of {STEPS.length}</p>
+          <ol className={styles.steps}>
+            {STEPS.map((label, i) => {
+              const n = i + 1
+              return (
+                <li
+                  key={label}
+                  className={`${styles.stepItem} ${n < step ? styles.stepDone : ''} ${n === step ? styles.stepCurrent : ''}`}
+                  aria-current={n === step ? 'step' : undefined}
+                >
+                  {label}
+                </li>
+              )
+            })}
+          </ol>
+        </header>
 
-        {/* Sign-in prompt for anonymous users — hidden if COPPA-locked */}
-        {!user && step === 1 && !coppaLocked && (
-          <div className={styles.signInPrompt}>
-            <p>Create an account to save your profile and bookmarks across sessions.</p>
-            <button className={styles.signInBtn} onClick={() => setShowAuth(true)}>
-              Sign in or create account
-            </button>
-          </div>
-        )}
-
-        <div className={styles.card}>
+        <form
+          className={styles.card}
+          noValidate
+          aria-busy={prefilling || undefined}
+          onSubmit={e => { e.preventDefault(); handleNext() }}
+        >
 
           {/* Step 1 — Basics */}
           {step === 1 && (
             <div className={styles.stepContent}>
-              <h2 className={styles.stepHeading}>Tell us the basics</h2>
+              <h2 ref={headingRef} tabIndex={-1} className={styles.stepHeading}>Tell us the basics</h2>
               <p className={styles.stepSub}>We use this to find legislation relevant to you.</p>
 
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="profile-state">Your state <span className={styles.req}>*</span></label>
-                <select
-                  id="profile-state"
-                  className={styles.select}
-                  value={profile.state}
-                  onChange={e => setProfile(p => ({ ...p, state: e.target.value }))}
-                >
-                  <option value="">Select your state</option>
-                  {US_STATES.map(s => <option key={s.code} value={s.code}>{s.name}</option>)}
-                </select>
-                <p className={styles.stateNote}>
-                  New Hampshire isn't currently supported. The NH legislature's website uses bot-protection that blocks automated access to bill text, so we can't reliably pull NH legislation yet. We're working on a solution.
-                </p>
-              </div>
+              <Field
+                className={styles.field}
+                label="Your state"
+                hint="New Hampshire isn't currently supported. The NH legislature's website uses bot-protection that blocks automated access to bill text, so we can't reliably pull NH legislation yet. We're working on a solution."
+                hintBelow
+                error={errors.state}
+              >
+                {prefilling ? (
+                  <Skeleton height="var(--control-md)" className={styles.fieldSkeleton} />
+                ) : (
+                  <select
+                    ref={stateRef}
+                    className={styles.select}
+                    value={profile.state}
+                    required
+                    onChange={e => update({ state: e.target.value }, 'state')}
+                  >
+                    <option value="">Select your state</option>
+                    {PROFILE_STATES.map(s => <option key={s.code} value={s.code}>{s.name}</option>)}
+                  </select>
+                )}
+              </Field>
 
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="profile-age">Your age <span className={styles.req}>*</span></label>
-                <input
-                  id="profile-age"
-                  type="number"
-                  className={styles.ageInput}
-                  placeholder="Enter your age"
-                  min={13}
-                  max={99}
-                  step={1}
-                  value={coppaLocked ? '' : profile.age}
-                  disabled={coppaLocked}
-                  onChange={e => setProfile(p => ({ ...p, age: e.target.value, grade: e.target.value }))}
-                />
-                {coppaLocked && (
-                  <div className={styles.ageWarning}>
+              <Field className={styles.field} label="Your age" error={errors.age}>
+                {prefilling ? (
+                  // The ui Input's height: 24px line, 12px padding, 1px border.
+                  <Skeleton height="calc(var(--leading-base) + 2 * var(--space-3) + 2px)" className={styles.fieldSkeleton} />
+                ) : (
+                  <Input
+                    ref={ageRef}
+                    type="number"
+                    className={styles.ageInput}
+                    placeholder="Enter your age"
+                    min={13}
+                    max={99}
+                    step={1}
+                    required
+                    value={coppaLocked ? '' : profile.age}
+                    disabled={coppaLocked}
+                    onChange={e => update({ age: e.target.value, grade: e.target.value }, 'age')}
+                  />
+                )}
+              </Field>
+
+              {coppaLocked && (
+                <div ref={coppaRef} className={styles.ageWarning} role="alert">
+                  <Icon name="alert" size={20} className={styles.ageWarningIcon} />
+                  <div className={styles.ageWarningText}>
                     <p>
                       CapitolKey is designed for users who are <strong>13 years of age or older</strong>,
                       in compliance with the Children's Online Privacy Protection Act (COPPA).
@@ -383,111 +436,106 @@ export default function Profile() {
                       </p>
                     )}
                   </div>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           )}
 
           {/* Step 2 — Situation */}
           {step === 2 && (
             <div className={styles.stepContent}>
-              <h2 className={styles.stepHeading}>Your situation</h2>
+              <h2 ref={headingRef} tabIndex={-1} className={styles.stepHeading}>Your situation</h2>
               <p className={styles.stepSub}>Used for more specific explanations when you open or personalize a bill.</p>
 
-              <div className={styles.field}>
-                <label className={styles.label}>Are you working?</label>
-                <div className={styles.toggleRow}>
-                  {EMPLOYMENT_OPTIONS.map(opt => (
-                    <button
-                      key={opt.value}
-                      className={`${styles.toggleBtn} ${profile.employment === opt.value ? styles.toggleActive : ''}`}
-                      onClick={() => {
-                        if (profile.employment !== opt.value) haptic.selection()
-                        setProfile(p => ({ ...p, employment: opt.value }))
-                      }}
-                    >{opt.label}</button>
-                  ))}
-                </div>
-              </div>
+              <fieldset className={styles.group}>
+                <legend className={styles.legend}>Are you working?</legend>
+                <SegmentedControl
+                  label="Are you working?"
+                  className={styles.employment}
+                  options={EMPLOYMENT_OPTIONS}
+                  value={profile.employment}
+                  onChange={v => update({ employment: v })}
+                />
+              </fieldset>
 
-              <div className={styles.field}>
-                <label className={styles.label}>
+              <fieldset className={styles.group}>
+                <legend className={styles.legend}>
                   Family situation <span className={styles.optional}>(select all that apply)</span>
-                </label>
-                <div className={styles.familyGrid}>
-                  {FAMILY_OPTIONS.map(opt => {
-                    const selected = profile.familySituation.includes(opt.value)
-                    return (
-                      <button
-                        key={opt.value}
-                        className={`${styles.familyBtn} ${selected ? styles.familyBtnActive : ''}`}
-                        onClick={() => {
-                          haptic.selection()
-                          setProfile(p => ({
-                            ...p,
-                            familySituation: selected
-                              ? p.familySituation.filter(v => v !== opt.value)
-                              : [...p.familySituation, opt.value]
-                          }))
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <div className={styles.field}>
-                <label className={styles.label}>What field are you in, or interested in? <span className={styles.optional}>(optional)</span></label>
-                <div className={styles.familyGrid}>
-                  {CAREER_OPTIONS.map(opt => (
-                    <button
+                </legend>
+                <div className={styles.chipList}>
+                  {FAMILY_OPTIONS.map(opt => (
+                    <Chip
                       key={opt.value}
-                      className={`${styles.familyBtn} ${profile.career === opt.value ? styles.familyBtnActive : ''}`}
-                      onClick={() => {
-                        haptic.selection()
-                        setProfile(p => ({ ...p, career: p.career === opt.value ? '' : opt.value }))
-                      }}
+                      className={styles.choice}
+                      selected={profile.familySituation.includes(opt.value)}
+                      onClick={() => toggleFamily(opt.value)}
                     >
                       {opt.label}
-                    </button>
+                    </Chip>
                   ))}
                 </div>
-              </div>
+              </fieldset>
 
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="profile-context">Anything else relevant? <span className={styles.optional}>(optional)</span></label>
+              <fieldset className={styles.group}>
+                <legend className={styles.legend}>
+                  What field are you in, or interested in? <span className={styles.optional}>(optional)</span>
+                </legend>
+                <div className={styles.chipList}>
+                  {CAREER_OPTIONS.map(opt => (
+                    <Chip
+                      key={opt.value}
+                      className={styles.choice}
+                      selected={profile.career === opt.value}
+                      onClick={() => update({ career: profile.career === opt.value ? '' : opt.value })}
+                    >
+                      {opt.label}
+                    </Chip>
+                  ))}
+                </div>
+              </fieldset>
+
+              <Field
+                className={styles.field}
+                label={<>Anything else relevant? <span className={styles.optional}>(optional)</span></>}
+              >
                 <textarea
-                  id="profile-context"
                   className={styles.textarea}
                   placeholder="e.g. I rent, I have kids in public school, I'm applying to college, I volunteer regularly..."
                   value={profile.additionalContext}
-                  onChange={e => setProfile(p => ({ ...p, additionalContext: e.target.value }))}
+                  onChange={e => update({ additionalContext: e.target.value })}
                   rows={2}
                   maxLength={500}
                 />
-              </div>
+              </Field>
             </div>
           )}
 
           {/* Step 3 — Interests + Sub-interests */}
           {step === 3 && (
             <div className={styles.stepContent}>
-              <h2 className={styles.stepHeading}>What issues matter to you?</h2>
-              <p className={styles.stepSub}>Pick at least one. We'll prioritize bills in these areas.</p>
-              <div className={styles.interestGrid}>
-                {INTERESTS.map(i => (
-                  <button
-                    key={i.id}
-                    className={`${styles.interestBtn} ${profile.interests.includes(i.id) ? styles.interestActive : ''}`}
-                    onClick={() => toggleInterest(i.id)}
-                  >
-                    <Icon name={i.id} size={24} className={styles.interestIcon} />
-                    <span>{i.label}</span>
-                  </button>
-                ))}
-              </div>
+              <h2 ref={headingRef} tabIndex={-1} className={styles.stepHeading}>What issues matter to you?</h2>
+
+              <fieldset
+                className={styles.group}
+                aria-describedby={errors.interests ? interestsErrorId : undefined}
+              >
+                <legend className={styles.stepSub}>Pick at least one. We'll prioritize bills in these areas.</legend>
+                <div className={styles.chipList}>
+                  {INTERESTS.map((i, idx) => (
+                    <Chip
+                      key={i.id}
+                      ref={idx === 0 ? interestsRef : undefined}
+                      icon={i.id}
+                      className={`${styles.choice} ${styles.interest}`}
+                      selected={profile.interests.includes(i.id)}
+                      onClick={() => toggleInterest(i.id)}
+                    >
+                      {i.label}
+                    </Chip>
+                  ))}
+                </div>
+                {errors.interests && <GroupError id={interestsErrorId}>{errors.interests}</GroupError>}
+              </fieldset>
 
               {/* Sub-interest chips for selected categories */}
               {profile.interests.length > 0 && (
@@ -500,23 +548,24 @@ export default function Profile() {
                     if (!subs) return null
                     const interest = INTERESTS.find(i => i.id === interestId)
                     return (
-                      <div key={interestId} className={styles.subInterestGroup}>
-                        <span className={styles.subInterestCategory}>
+                      <fieldset key={interestId} className={styles.subInterestGroup}>
+                        <legend className={styles.subInterestCategory}>
                           {interest && <Icon name={interest.id} size={16} />}
                           {interest?.label}
-                        </span>
-                        <div className={styles.subInterestChips}>
+                        </legend>
+                        <div className={styles.chipList}>
                           {subs.map(sub => (
-                            <button
+                            <Chip
                               key={sub}
-                              className={`${styles.subInterestChip} ${profile.subInterests.includes(sub) ? styles.subInterestChipActive : ''}`}
+                              className={styles.choice}
+                              selected={profile.subInterests.includes(sub)}
                               onClick={() => toggleSubInterest(sub)}
                             >
                               {sub}
-                            </button>
+                            </Chip>
                           ))}
                         </div>
-                      </div>
+                      </fieldset>
                     )
                   })}
                 </div>
@@ -524,22 +573,39 @@ export default function Profile() {
             </div>
           )}
 
-          {error && <p className={styles.error} role="alert">{error}</p>}
-
-          <div className={styles.navRow}>
-            {step > 1 && (
-              <Button variant="quiet" iconStart="arrowLeft" onClick={() => { setStep(s => s - 1); setError('') }}>
+          {/* Below 768px this is a bar pinned to the bottom of the screen,
+              so Next stays put whatever the step's height. Never
+              pre-disabled: a press with fields missing marks them inline. */}
+          <div className={`${styles.navRow} ${keyboardOpen ? styles.keyboardOpen : ''}`}>
+            {step > 1 ? (
+              <Button variant="quiet" iconStart="arrowLeft" className={styles.back} onClick={handleBack}>
+                Back
+              </Button>
+            ) : (
+              // Holds Back's place in the phone bar so Next keeps its size
+              // and position on every step. Hidden (and out of the tab
+              // order and the accessibility tree) everywhere.
+              <Button variant="quiet" iconStart="arrowLeft" className={`${styles.back} ${styles.backSlot}`} tabIndex={-1} aria-hidden="true">
                 Back
               </Button>
             )}
-            {/* Never pre-disabled (the greyed button was 2.91:1): a click
-                with fields missing explains what's needed in the error above. */}
-            <Button variant="primary" iconEnd="arrowRight" onClick={handleNext}>
+            <Button type="submit" variant="primary" iconEnd="arrowRight" loading={prefilling} className={styles.next}>
               {step === 3 ? (isAssignmentReturn ? 'Continue to your assignment' : 'Show me my legislation') : 'Next'}
             </Button>
           </div>
+        </form>
 
-        </div>
+        {/* Below the card, not above it: it appears only once auth has
+            settled (signed out), and here its arrival or absence moves
+            nothing else on the page. */}
+        {!authLoading && !user && step === 1 && !coppaLocked && (
+          <div className={styles.signInPrompt}>
+            <p>Create an account to save your profile and bookmarks across sessions.</p>
+            <Button variant="secondary" onClick={() => setShowAuth(true)}>
+              Sign in or create account
+            </Button>
+          </div>
+        )}
       </div>
 
       <AuthModal isOpen={showAuth} onClose={() => setShowAuth(false)} />

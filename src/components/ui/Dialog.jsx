@@ -12,7 +12,10 @@ import styles from './Dialog.module.css'
 //   </Dialog>
 //
 // variant="sheet" docks to the bottom edge on phones (a centered dialog on
-// wider screens).
+// wider screens). headingLevel sets the title's tag (h2 by default; a dialog
+// that is the whole screen, like the native welcome, is the page's h1).
+// showClose={false} drops the X when the footer already has a way out
+// (Escape and a backdrop click still call onClose).
 //
 // Motion (Dialog.module.css): a dialog fades in from scale 0.97 on ease-out;
 // a sheet slides up from the bottom edge on --ease-sheet. Both finish within
@@ -20,7 +23,8 @@ import styles from './Dialog.module.css'
 // call close() when it ends. Under reduced motion both are a short fade.
 const EXIT_FALLBACK_MS = 400 // close anyway if animationend never fires
 
-export default function Dialog({ open, onClose, title, description, variant = 'dialog', footer, children, className = '' }) {
+export default function Dialog({ open, onClose, title, description, variant = 'dialog', headingLevel = 2, showClose = true, footer, children, className = '' }) {
+  const H = `h${headingLevel}`
   const ref = useRef(null)
   const titleId = useId()
   const descId = useId()
@@ -71,6 +75,7 @@ export default function Dialog({ open, onClose, title, description, variant = 'd
     <dialog
       ref={ref}
       className={[styles.dialog, variant === 'sheet' && styles.sheet, closing && styles.closing, className].filter(Boolean).join(' ')}
+      data-closing={closing || undefined}
       aria-labelledby={titleId}
       aria-describedby={description ? descId : undefined}
       onCancel={handleCancel}
@@ -78,14 +83,14 @@ export default function Dialog({ open, onClose, title, description, variant = 'd
     >
       {(open || rendered) && (
         <div className={styles.panel}>
-          <header className={styles.header}>
+          <header className={showClose ? styles.header : `${styles.header} ${styles.noClose}`}>
             <div className={styles.titles}>
-              <h2 id={titleId} className={styles.title}>{title}</h2>
+              <H id={titleId} className={styles.title}>{title}</H>
               {description && <p id={descId} className={styles.description}>{description}</p>}
             </div>
-            <IconButton icon="close" label="Close" onClick={onClose} className={styles.close} />
+            {showClose && <IconButton icon="close" label="Close" onClick={onClose} className={styles.close} />}
           </header>
-          <div className={styles.body}>{children}</div>
+          {children != null && children !== false && <div className={styles.body}>{children}</div>}
           {footer && <footer className={styles.footer}>{footer}</footer>}
         </div>
       )}

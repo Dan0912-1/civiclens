@@ -1,101 +1,50 @@
-import { useState, useEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Button, Dialog } from './ui'
 import styles from './Onboarding.module.css'
 
-// Same messaging as the homepage hero (src/pages/Home.jsx). Shown only on
-// the native app's first launch (see App.jsx).
-const SLIDES = [
-  {
-    eyebrow: 'Your laws, your future',
-    title: 'What laws are shaping your life?',
-    body: 'Real bills from Congress and your state legislature, explained in plain language.',
-  },
-  {
-    eyebrow: 'How it works',
-    title: 'Set your state and interests.',
-    body: 'Get matched bills, see how each one could affect you, and ask questions about any bill.',
-  },
-  {
-    eyebrow: 'Nonpartisan',
-    title: 'No sides. No spin.',
-    body: 'CapitolKey explains what a bill does. It never tells you what to think or how to vote.',
-  },
-]
-
-export default function Onboarding({ onComplete }) {
-  const [slide, setSlide] = useState(0)
+// The native app's first-launch welcome (see App.jsx): one screen, on the
+// shared Dialog, so Escape, the focus return and the inert page behind come
+// from the native <dialog>. The heading and sentence are the homepage hero's
+// messaging (src/pages/Home.jsx), not new claims.
+//
+// "Get started" goes where the hero's Get started goes for a new visitor:
+// the profile wizard. Skip, Escape and a backdrop click close it and leave
+// the student on the homepage. Either way App marks ck_onboarded_v2.
+export default function Onboarding({ open, onClose }) {
   const navigate = useNavigate()
-  const containerRef = useRef(null)
-  const isLast = slide === SLIDES.length - 1
+  const startRef = useRef(null)
 
-  // Focus trap + Escape key
+  // Dialog's showModal() focuses the first control (Skip); the primary
+  // action is the one a first-time student wants under Enter. This effect
+  // runs after Dialog's (children's effects run first), so the dialog is
+  // already open here.
   useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    el.focus()
-    function handleKeyDown(e) {
-      if (e.key === 'Escape') { skip(); return }
-      if (e.key !== 'Tab') return
-      const focusable = Array.from(el.querySelectorAll('button'))
-      if (!focusable.length) return
-      const first = focusable[0], last = focusable[focusable.length - 1]
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
-    }
-    el.addEventListener('keydown', handleKeyDown)
-    return () => el.removeEventListener('keydown', handleKeyDown)
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    if (open) startRef.current?.focus()
+  }, [open])
 
-  function next() {
-    if (isLast) {
-      onComplete()
-      navigate('/')
-    } else {
-      setSlide(s => s + 1)
-    }
-  }
-
-  function skip() {
-    onComplete()
-    navigate('/')
+  function start() {
+    onClose()
+    navigate('/profile')
   }
 
   return (
-    <div className={styles.overlay} role="dialog" aria-modal="true" aria-label="Welcome to CapitolKey">
-      <div className={styles.container} ref={containerRef} tabIndex={-1}>
-        <button className={styles.skip} onClick={skip}>Skip</button>
-
-        <div className={styles.brandMark}>CAPITOLKEY</div>
-        <div className={styles.rule} />
-
-        <div className={styles.slideArea}>
-          <div className={styles.eyebrow}>{SLIDES[slide].eyebrow}</div>
-          <h2 className={styles.title}>{SLIDES[slide].title}</h2>
-          <p className={styles.body}>{SLIDES[slide].body}</p>
-        </div>
-
-        <div className={styles.progressRow}>
-          <span className={styles.progressLabel}>
-            {String(slide + 1).padStart(2, '0')} / {String(SLIDES.length).padStart(2, '0')}
-          </span>
-          <div className={styles.progressBar}>
-            {SLIDES.map((_, i) => (
-              <div
-                key={i}
-                className={`${styles.progressSegment} ${i <= slide ? styles.progressSegmentActive : ''}`}
-              />
-            ))}
-          </div>
-        </div>
-
-        <button className={styles.nextBtn} onClick={next}>
-          {isLast ? 'Enter Platform →' : 'Continue →'}
-        </button>
-
-        <div className={styles.footer}>
-          Nonpartisan · Independently Operated · Source: Congress.gov
-        </div>
-      </div>
-    </div>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      headingLevel={1}
+      showClose={false}
+      className={styles.welcome}
+      title="What laws are shaping your life?"
+      description="Real bills from Congress and your state legislature, explained in plain language."
+      footer={
+        <>
+          <Button variant="quiet" onClick={onClose}>Skip</Button>
+          <Button ref={startRef} variant="primary" iconEnd="arrowRight" onClick={start}>
+            Get started
+          </Button>
+        </>
+      }
+    />
   )
 }
