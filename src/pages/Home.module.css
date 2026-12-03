@@ -46,6 +46,11 @@
   color: var(--text-primary);
 }
 
+/* Takes focus when the native welcome closes; the ring is for controls. */
+.headline:focus {
+  outline: none;
+}
+
 .accent {
   text-decoration: underline;
   text-decoration-color: var(--amber);

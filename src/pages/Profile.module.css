@@ -1,7 +1,12 @@
 .page {
   /* Below 768px the Back / Next row is a bar pinned to the bottom of the
-     screen; the page keeps that much room free so nothing ends under it. */
+     screen; the page keeps that much room free so nothing ends under it.
+     --bar-space is the bar's real height, safe-area padding included:
+     Profile.jsx measures it into --bar-measured; until then, the one-line
+     bar (44px button, 12px padding above and below, 1px rule) plus the
+     inset. */
   --bar-height: calc(var(--control-md) + 2 * var(--space-3) + 1px);
+  --bar-space: var(--bar-measured, calc(var(--bar-height) + env(safe-area-inset-bottom, 0px)));
   min-height: calc(100vh - 64px);
   background: var(--parchment);
   padding: var(--space-7) var(--space-5);
@@ -18,7 +23,7 @@
 
 @media (max-width: 767px) {
   .page {
-    padding-bottom: calc(var(--bar-height) + env(safe-area-inset-bottom, 0px) + var(--space-6));
+    padding-bottom: calc(var(--bar-space) + var(--space-6));
   }
 }
 
@@ -37,8 +42,13 @@
   font-size: var(--text-2xl);
   line-height: var(--leading-2xl);
   font-weight: 700;
-  letter-spacing: -0.02em;
   color: var(--navy);
+}
+
+/* It takes focus when the welcome screen hands over (Onboarding.jsx);
+   the ring is for controls only. */
+.title:focus {
+  outline: none;
 }
 
 .stepCount {
@@ -106,7 +116,9 @@
   line-height: var(--leading-xl);
   font-weight: 700;
   color: var(--navy);
-  letter-spacing: -0.02em;
+  /* The heading tracking (index.css h1-h4), undoing the global h2's
+     uppercase-label 0.05em. There is no type token for it. */
+  letter-spacing: -0.01em;
   text-transform: none;
   margin-bottom: var(--space-1);
 }
@@ -169,6 +181,13 @@
 
 .ageInput {
   -moz-appearance: textfield;
+}
+
+/* Locked by the COPPA notice: the age stays readable, on a muted fill
+   so it doesn't look editable. */
+.ageInput:read-only {
+  background: var(--parchment-2);
+  color: var(--text-secondary);
 }
 
 .ageInput::-webkit-outer-spin-button,
@@ -309,6 +328,12 @@
   resize: vertical;
 }
 
+/* The read-failure state holds the card's frame; the card's padding is
+   enough room around it. */
+.loadError {
+  padding: var(--space-4) 0;
+}
+
 /* Nav row: inline at the bottom of the card from 768px up. */
 .navRow {
   display: flex;
@@ -361,10 +386,12 @@
     text-align: center;
   }
 
-  /* A field or chip that Tab or a tap scrolls into view stops above the
-     bar. */
-  .card :is(input, select, textarea, button) {
-    scroll-margin-bottom: calc(var(--bar-height) + env(safe-area-inset-bottom, 0px) + var(--space-4));
+  /* Anything that Tab or a tap scrolls into view stops above the bar:
+     every focusable thing in the card (the COPPA notice's Sign in too),
+     and the notice itself, which revealCoppa scrolls to with block 'end'. */
+  .card :is(a[href], button, input, select, textarea, summary, [tabindex]),
+  .ageWarning {
+    scroll-margin-bottom: calc(var(--bar-space) + var(--space-4));
   }
 
   /* While the on-screen keyboard is up (Profile.jsx watches the visual
@@ -375,13 +402,16 @@
   }
 }
 
-/* Sign in prompt (signed out, step 1), under the card. */
+/* Sign in prompt (signed out, step 1), between the intro and the fields,
+   ruled off from them. */
 .signInPrompt {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-3);
-  margin-top: var(--space-6);
+  margin-bottom: var(--space-6);
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--border-light);
 }
 
 .signInPrompt p {

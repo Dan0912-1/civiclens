@@ -2,11 +2,11 @@ import { useState, useEffect, useRef, useId } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
-import { loadProfile, commitProfile, normalizeProfileAge } from '../lib/userProfile'
+import { readProfileRow, PROFILE_READ_FAILED, commitProfile, normalizeProfileAge } from '../lib/userProfile'
 import { phCapture } from '../lib/posthog'
 import { US_STATES } from '../lib/usStates'
 import AuthModal from '../components/AuthModal.jsx'
-import { Button, Chip, Field, Icon, Input, SegmentedControl, Skeleton } from '../components/ui'
+import { Button, Chip, ErrorState, Field, Icon, Input, SegmentedControl, Skeleton } from '../components/ui'
 import styles from './Profile.module.css'
 
 // The shared list (lib/usStates) less New Hampshire: its legislature's site
@@ -106,6 +106,18 @@ function clearCoppaLock() {
 }
 
 
+// Whether this device holds a Supabase session (the key getSessionSafe in
+// lib/supabase reads). Before auth settles, it tells a returning student
+// from a signed-out one, so the sign-in prompt above the card is there from
+// the first paint instead of arriving and pushing the card down.
+function hasStoredSession() {
+  try {
+    return Object.keys(localStorage).some(k => k.startsWith('sb-') && k.endsWith('-auth-token'))
+  } catch {
+    return false
+  }
+}
+
 function readStoredProfile() {
   const base = {
     state: '',
@@ -158,14 +170,24 @@ export default function Profile() {
   const [showAuth, setShowAuth] = useState(false)
   // The signed-in user whose saved profile has been read into the form.
   const [prefilledFor, setPrefilledFor] = useState(null)
+  // The saved profile couldn't be read (timeout, network, RLS). Not the
+  // same as "no saved profile": the form stays closed, so Next can't write
+  // empty fields over the account copy. Try again bumps loadAttempt.
+  const [readFailed, setReadFailed] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const [retrying, setRetrying] = useState(false)
+  const [storedSession] = useState(hasStoredSession)
 
+  const pageRef = useRef(null)
   const headingRef = useRef(null)
+  const navRowRef = useRef(null)
   const stateRef = useRef(null)
   const ageRef = useRef(null)
   const coppaRef = useRef(null)
   const interestsRef = useRef(null)
   const ids = useId()
   const interestsErrorId = `${ids}-interests-error`
+  const coppaId = `${ids}-coppa`
 
   // Until auth settles we don't know whether there's a saved profile to
   // show, so step 1's fields hold as skeletons (same height) rather than
@@ -227,13 +249,32 @@ export default function Profile() {
     clearCoppaLock()
     setCoppaLocked(false)
     ;(async () => {
-      const saved = await loadProfile(user.id)
+      const saved = await readProfileRow(user.id)
       if (cancelled) return
+      setRetrying(false)
+      if (saved === PROFILE_READ_FAILED) {
+        setReadFailed(true)
+        return
+      }
+      setReadFailed(false)
       if (saved) setProfile(prev => normalizeProfileAge({ ...prev, ...saved }))
       setPrefilledFor(user.id)
     })()
     return () => { cancelled = true }
-  }, [user])
+  }, [user, loadAttempt])
+
+  function retryLoad() {
+    setRetrying(true)
+    setLoadAttempt(n => n + 1)
+  }
+
+  // A retry that worked swaps the error for the form: Try again is gone, so
+  // focus goes to the step's heading rather than dropping to the body.
+  const wasReadFailed = useRef(false)
+  useEffect(() => {
+    if (wasReadFailed.current && !readFailed) headingRef.current?.focus({ preventScroll: true })
+    wasReadFailed.current = readFailed
+  }, [readFailed])
 
   // On a phone, the on-screen keyboard (or a select's wheel) shrinks the
   // visual viewport. While it's up, the pinned Back / Next bar steps aside
@@ -249,6 +290,27 @@ export default function Profile() {
     check()
     return () => vv.removeEventListener('resize', check)
   }, [])
+
+  // The pinned bar's real height (safe-area padding included), for the
+  // page's bottom padding and the fields' scroll margin. CSS holds a
+  // one-line estimate until this lands; a two-line Next label makes the
+  // bar taller. While the bar is hidden (keyboard up) the last height is
+  // kept, so the page doesn't shrink under the field being typed in.
+  useEffect(() => {
+    const bar = navRowRef.current
+    const page = pageRef.current
+    if (!bar || !page || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      if (getComputedStyle(bar).position !== 'fixed') {
+        page.style.removeProperty('--bar-measured')
+        return
+      }
+      const h = bar.getBoundingClientRect().height
+      if (h > 0) page.style.setProperty('--bar-measured', `${Math.ceil(h)}px`)
+    })
+    ro.observe(bar)
+    return () => ro.disconnect()
+  }, [readFailed])  // the form (and its bar) remounts when an error state clears
 
   // A new step: back to the top, and focus its heading so a screen reader
   // starts there (focus used to stay on Next). Not on first render.
@@ -280,13 +342,17 @@ export default function Profile() {
   }
 
   // The COPPA notice is role=alert, so it is announced as it appears;
-  // just make sure it's on screen. Focus stays where it was.
+  // just make sure all of it is on screen. block 'end' plus its
+  // scroll-margin-bottom (Profile.module.css) brings its last line above
+  // the pinned bar. Focus stays where it was.
   function revealCoppa() {
-    requestAnimationFrame(() => coppaRef.current?.scrollIntoView({ block: 'nearest' }))
+    requestAnimationFrame(() => coppaRef.current?.scrollIntoView({ block: 'end' }))
   }
 
   function handleNext() {
-    if (prefilling) return
+    // While the saved profile is loading, or couldn't be read, nothing is
+    // saved: the empty form would overwrite the account copy.
+    if (prefilling || readFailed) return
     if (step === 1) {
       // Only apply the COPPA lock when the user attempts to advance past
       // step 1 with an under-13 age. Running this on every keystroke would
@@ -332,11 +398,13 @@ export default function Profile() {
   }
 
   return (
-    <main className={styles.page}>
+    <main ref={pageRef} className={styles.page}>
       <div className={styles.container}>
 
         <header className={styles.header}>
-          <h1 className={styles.title}>Set up your profile</h1>
+          {/* tabIndex -1: the welcome screen hands focus here when Get
+              started brings a student to this page. */}
+          <h1 tabIndex={-1} data-page-heading="/profile" className={styles.title}>Set up your profile</h1>
           <p className={styles.stepCount}>Step {step} of {STEPS.length}</p>
           <ol className={styles.steps}>
             {STEPS.map((label, i) => {
@@ -354,6 +422,16 @@ export default function Profile() {
           </ol>
         </header>
 
+        {readFailed ? (
+          <div className={styles.card}>
+            <ErrorState
+              title="We couldn't load your saved profile."
+              onRetry={retryLoad}
+              retrying={retrying}
+              className={styles.loadError}
+            />
+          </div>
+        ) : (
         <form
           className={styles.card}
           noValidate
@@ -366,6 +444,21 @@ export default function Profile() {
             <div className={styles.stepContent}>
               <h2 ref={headingRef} tabIndex={-1} className={styles.stepHeading}>Tell us the basics</h2>
               <p className={styles.stepSub}>We use this to find legislation relevant to you.</p>
+
+              {/* Near the top of step 1, so it is on screen without scrolling
+                  at phone sizes (under the card it sat behind the pinned
+                  bar). Inside the step, so a step change swaps it out with
+                  the rest of the step instead of moving the card. There
+                  from the first paint on a device with no stored session,
+                  so it doesn't arrive late and push the fields down. */}
+              {!user && !coppaLocked && (!authLoading || !storedSession) && (
+                <div className={styles.signInPrompt}>
+                  <p>Create an account to save your profile and bookmarks across sessions.</p>
+                  <Button variant="secondary" onClick={() => setShowAuth(true)}>
+                    Sign in or create account
+                  </Button>
+                </div>
+              )}
 
               <Field
                 className={styles.field}
@@ -404,15 +497,18 @@ export default function Profile() {
                     max={99}
                     step={1}
                     required
-                    value={coppaLocked ? '' : profile.age}
-                    disabled={coppaLocked}
+                    // Locked: the age stays in view, read-only, and the
+                    // notice below says why.
+                    value={profile.age}
+                    readOnly={coppaLocked}
+                    aria-describedby={coppaLocked ? coppaId : undefined}
                     onChange={e => update({ age: e.target.value, grade: e.target.value }, 'age')}
                   />
                 )}
               </Field>
 
               {coppaLocked && (
-                <div ref={coppaRef} className={styles.ageWarning} role="alert">
+                <div ref={coppaRef} id={coppaId} className={styles.ageWarning} role="alert">
                   <Icon name="alert" size={20} className={styles.ageWarningIcon} />
                   <div className={styles.ageWarningText}>
                     <p>
@@ -576,7 +672,7 @@ export default function Profile() {
           {/* Below 768px this is a bar pinned to the bottom of the screen,
               so Next stays put whatever the step's height. Never
               pre-disabled: a press with fields missing marks them inline. */}
-          <div className={`${styles.navRow} ${keyboardOpen ? styles.keyboardOpen : ''}`}>
+          <div ref={navRowRef} className={`${styles.navRow} ${keyboardOpen ? styles.keyboardOpen : ''}`}>
             {step > 1 ? (
               <Button variant="quiet" iconStart="arrowLeft" className={styles.back} onClick={handleBack}>
                 Back
@@ -594,17 +690,6 @@ export default function Profile() {
             </Button>
           </div>
         </form>
-
-        {/* Below the card, not above it: it appears only once auth has
-            settled (signed out), and here its arrival or absence moves
-            nothing else on the page. */}
-        {!authLoading && !user && step === 1 && !coppaLocked && (
-          <div className={styles.signInPrompt}>
-            <p>Create an account to save your profile and bookmarks across sessions.</p>
-            <Button variant="secondary" onClick={() => setShowAuth(true)}>
-              Sign in or create account
-            </Button>
-          </div>
         )}
       </div>
 

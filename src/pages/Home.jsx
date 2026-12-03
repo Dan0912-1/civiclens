@@ -105,7 +105,9 @@ export default function Home() {
       <section className={styles.heroWrap}>
         <div className={styles.hero}>
           <div className={styles.heroText}>
-            <h1 className={styles.headline}>
+            {/* tabIndex -1: the native welcome screen hands focus here
+                when it closes (Onboarding.jsx). */}
+            <h1 tabIndex={-1} data-page-heading="/" className={styles.headline}>
               {/* Two lines in every font: without the break the fallback
                   font wraps differently and the hero jumps when Playfair
                   loads. */}
