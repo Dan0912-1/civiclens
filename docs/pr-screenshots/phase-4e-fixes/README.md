@@ -33,3 +33,25 @@ Before and after for the Phase 4e follow-up fixes: the profile wizard (/profile)
 ![Welcome Skip focus before 390](welcome-skip-focus-before-390.jpg) ![Welcome Skip focus after 390](welcome-skip-focus-after-390.jpg)
 
 ![Welcome Skip focus before 1280](welcome-skip-focus-before-1280.jpg) ![Welcome Skip focus after 1280](welcome-skip-focus-after-1280.jpg)
+
+**Side-by-side versions** (each before/after pair as one image, as embedded in the PR body; PR bodies here keep only 10 image links)
+
+![Step 1 signed out, 390](compare-step1-390.jpg)
+
+![Step 1 signed out, 360](compare-step1-360.jpg)
+
+![Step 1 signed out, 1280](compare-step1-1280.jpg)
+
+![COPPA notice, 390](compare-coppa-390.jpg)
+
+![COPPA notice, 360](compare-coppa-360.jpg)
+
+![COPPA notice, 1280](compare-coppa-1280.jpg)
+
+![Profile read failure, 390](compare-readfail-390.jpg)
+
+![Profile read failure, 1280](compare-readfail-1280.jpg)
+
+![Welcome Skip focus, 390](compare-welcome-skip-focus-390.jpg)
+
+![Welcome Skip focus, 1280](compare-welcome-skip-focus-1280.jpg)
