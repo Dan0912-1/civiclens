@@ -4,7 +4,13 @@ import styles from './Dialog.module.css'
 
 // Dialog / Sheet on the native <dialog> element: showModal() gives a real
 // modal (inert page behind, focus moved in, Escape to close, focus returned
-// to the opener on close) with no focus-trap code of our own.
+// to the opener on close). The page behind is inert, but Tab can still leave
+// the dialog for the browser's own UI (focus lands on the body, no ring), so
+// Tab and Shift+Tab wrap between the dialog's first and last controls.
+//
+// onClosed runs once the dialog has fully closed (after the exit), for a
+// caller that wants focus somewhere other than the opener: the native
+// welcome has no opener, so without it focus is left on the body.
 //
 //   <Dialog open={open} onClose={() => setOpen(false)} title="Assign to class"
 //     description="Pick a class" footer={<Button variant="primary">Assign</Button>}>
@@ -23,11 +29,17 @@ import styles from './Dialog.module.css'
 // call close() when it ends. Under reduced motion both are a short fade.
 const EXIT_FALLBACK_MS = 400 // close anyway if animationend never fires
 
-export default function Dialog({ open, onClose, title, description, variant = 'dialog', headingLevel = 2, showClose = true, footer, children, className = '' }) {
+// Tab stops only: a roving-tabindex option (tabindex -1) isn't one.
+const FOCUSABLE = ['a[href]', 'button:not([disabled])', 'input:not([disabled]):not([type="hidden"])', 'select:not([disabled])', 'textarea:not([disabled])', 'summary', '[tabindex]']
+  .map(s => `${s}:not([tabindex="-1"])`).join(', ')
+
+export default function Dialog({ open, onClose, onClosed, title, description, variant = 'dialog', headingLevel = 2, showClose = true, footer, children, className = '' }) {
   const H = `h${headingLevel}`
   const ref = useRef(null)
   const titleId = useId()
   const descId = useId()
+  const onClosedRef = useRef(onClosed)
+  onClosedRef.current = onClosed
   // `rendered` keeps the panel mounted while the exit plays. It is set
   // during render, so the panel never unmounts and remounts on close.
   const [rendered, setRendered] = useState(open)
@@ -50,8 +62,10 @@ export default function Dialog({ open, onClose, title, description, variant = 'd
       done = true
       el.removeEventListener('animationend', onEnd)
       clearTimeout(timer)
-      if (el.open) el.close()
+      const wasOpen = el.open
+      if (wasOpen) el.close()
       setRendered(false)
+      if (wasOpen) onClosedRef.current?.()
     }
     const onEnd = e => { if (e.target === el) finish() }
     el.addEventListener('animationend', onEnd)
@@ -64,6 +78,26 @@ export default function Dialog({ open, onClose, title, description, variant = 'd
   function handleCancel(e) {
     e.preventDefault()
     onClose?.()
+  }
+
+  // Keep Tab inside: from the last control to the first, and Shift+Tab
+  // from the first (or the dialog itself) to the last.
+  function handleKeyDown(e) {
+    if (e.key !== 'Tab') return
+    const el = ref.current
+    if (!el) return
+    const items = [...el.querySelectorAll(FOCUSABLE)].filter(n => n.getClientRects().length > 0)
+    if (items.length === 0) { e.preventDefault(); return }
+    const first = items[0]
+    const last = items[items.length - 1]
+    const active = document.activeElement
+    if (e.shiftKey && (active === first || active === el || !el.contains(active))) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && (active === last || !el.contains(active))) {
+      e.preventDefault()
+      first.focus()
+    }
   }
 
   // A click on the backdrop lands on the <dialog> itself.
@@ -80,6 +114,7 @@ export default function Dialog({ open, onClose, title, description, variant = 'd
       aria-describedby={description ? descId : undefined}
       onCancel={handleCancel}
       onClick={handleClick}
+      onKeyDown={handleKeyDown}
     >
       {(open || rendered) && (
         <div className={styles.panel}>
