@@ -50,6 +50,11 @@
   padding: var(--space-5) var(--space-5) var(--space-3) var(--space-6);
 }
 
+/* No X: the same inset on both sides. */
+.header.noClose {
+  padding-right: var(--space-6);
+}
+
 .titles {
   min-width: 0;
   padding-top: var(--space-2);

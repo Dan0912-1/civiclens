@@ -83,7 +83,7 @@ export default function Dialog({ open, onClose, title, description, variant = 'd
     >
       {(open || rendered) && (
         <div className={styles.panel}>
-          <header className={styles.header}>
+          <header className={showClose ? styles.header : `${styles.header} ${styles.noClose}`}>
             <div className={styles.titles}>
               <H id={titleId} className={styles.title}>{title}</H>
               {description && <p id={descId} className={styles.description}>{description}</p>}

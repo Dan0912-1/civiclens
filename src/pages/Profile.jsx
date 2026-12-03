@@ -9,9 +9,11 @@ import AuthModal from '../components/AuthModal.jsx'
 import { Button, Chip, Field, Icon, Input, SegmentedControl, Skeleton } from '../components/ui'
 import styles from './Profile.module.css'
 
-// New Hampshire stays out of the picker: its legislature's site blocks
-// automated access to bill text (the note under the picker says so, and
-// api/stateBills.js excludes it).
+// The shared list (lib/usStates) less New Hampshire: its legislature's site
+// blocks automated access to bill text (the note under the picker says so,
+// and api/stateBills.js excludes it). D.C. is now in the picker: the old
+// local list left it out, though the API accepts it and About lists D.C. as
+// covered.
 const PROFILE_STATES = US_STATES.filter(s => s.code !== 'NH')
 
 const STEPS = ['Basics', 'Your situation', 'Your interests']
@@ -250,9 +252,10 @@ export default function Profile() {
 
   // A new step: back to the top, and focus its heading so a screen reader
   // starts there (focus used to stay on Next). Not on first render.
-  const firstStep = useRef(true)
+  const shownStep = useRef(step)
   useEffect(() => {
-    if (firstStep.current) { firstStep.current = false; return }
+    if (shownStep.current === step) return
+    shownStep.current = step
     window.scrollTo(0, 0)
     headingRef.current?.focus({ preventScroll: true })
   }, [step])
@@ -276,6 +279,12 @@ export default function Profile() {
     requestAnimationFrame(() => ref.current?.focus())
   }
 
+  // The COPPA notice is role=alert, so it is announced as it appears;
+  // just make sure it's on screen. Focus stays where it was.
+  function revealCoppa() {
+    requestAnimationFrame(() => coppaRef.current?.scrollIntoView({ block: 'nearest' }))
+  }
+
   function handleNext() {
     if (prefilling) return
     if (step === 1) {
@@ -286,11 +295,11 @@ export default function Profile() {
         setCoppaLock()
         setCoppaLocked(true)
         setErrors({})
-        focusLater(coppaRef)
+        revealCoppa()
         return
       }
       if (coppaLocked) {
-        focusLater(coppaRef)
+        revealCoppa()
         return
       }
     }
@@ -389,7 +398,6 @@ export default function Profile() {
                   <Input
                     ref={ageRef}
                     type="number"
-                    inputMode="numeric"
                     className={styles.ageInput}
                     placeholder="Enter your age"
                     min={13}
@@ -404,7 +412,7 @@ export default function Profile() {
               </Field>
 
               {coppaLocked && (
-                <div ref={coppaRef} tabIndex={-1} className={styles.ageWarning} role="alert">
+                <div ref={coppaRef} className={styles.ageWarning} role="alert">
                   <Icon name="alert" size={20} className={styles.ageWarningIcon} />
                   <div className={styles.ageWarningText}>
                     <p>
@@ -569,8 +577,15 @@ export default function Profile() {
               so Next stays put whatever the step's height. Never
               pre-disabled: a press with fields missing marks them inline. */}
           <div className={`${styles.navRow} ${keyboardOpen ? styles.keyboardOpen : ''}`}>
-            {step > 1 && (
-              <Button variant="quiet" iconStart="arrowLeft" onClick={handleBack}>
+            {step > 1 ? (
+              <Button variant="quiet" iconStart="arrowLeft" className={styles.back} onClick={handleBack}>
+                Back
+              </Button>
+            ) : (
+              // Holds Back's place in the phone bar so Next keeps its size
+              // and position on every step. Hidden (and out of the tab
+              // order and the accessibility tree) everywhere.
+              <Button variant="quiet" iconStart="arrowLeft" className={`${styles.back} ${styles.backSlot}`} tabIndex={-1} aria-hidden="true">
                 Back
               </Button>
             )}

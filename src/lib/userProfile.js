@@ -100,7 +100,7 @@ export async function saveProfile(userId, profile) {
  * only), null without an account.
  */
 export function commitProfile(profile, userId) {
-  sessionStorage.setItem('civicProfile', JSON.stringify(profile))
+  sessionStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(profile))
   if (!userId) {
     haptic.success()
     return Promise.resolve({ cloud: null })
