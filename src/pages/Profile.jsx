@@ -176,11 +176,15 @@ export default function Profile() {
   const [readFailed, setReadFailed] = useState(false)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [retrying, setRetrying] = useState(false)
+  // Failed reads so far. It keys the error state, so a retry that fails
+  // again re-announces it (role=alert only speaks when it appears).
+  const [failCount, setFailCount] = useState(0)
   const [storedSession] = useState(hasStoredSession)
 
   const pageRef = useRef(null)
   const headingRef = useRef(null)
   const navRowRef = useRef(null)
+  const loadErrorRef = useRef(null)
   const stateRef = useRef(null)
   const ageRef = useRef(null)
   const coppaRef = useRef(null)
@@ -243,30 +247,48 @@ export default function Profile() {
   // compliance gap. It does rescue users who tripped the lock by mistake.
   // Also pre-fill the form with any saved profile so returning users don't
   // have to re-enter their data.
+  //
+  // Keyed on the id, not the user object: AuthContext hands over a new
+  // object on every auth event (a token refresh too), and a re-read then
+  // could swap a half-done step 2 for the error state, or merge the saved
+  // row over unsaved answers.
+  const userId = user?.id
   useEffect(() => {
-    if (!user) return
+    if (!userId) {
+      // Signed out: there's no saved profile to wait on, so no error state.
+      setReadFailed(false)
+      setRetrying(false)
+      return
+    }
     let cancelled = false
     clearCoppaLock()
     setCoppaLocked(false)
     ;(async () => {
-      const saved = await readProfileRow(user.id)
+      const saved = await readProfileRow(userId)
       if (cancelled) return
       setRetrying(false)
       if (saved === PROFILE_READ_FAILED) {
         setReadFailed(true)
+        setFailCount(n => n + 1)
         return
       }
       setReadFailed(false)
       if (saved) setProfile(prev => normalizeProfileAge({ ...prev, ...saved }))
-      setPrefilledFor(user.id)
+      setPrefilledFor(userId)
     })()
     return () => { cancelled = true }
-  }, [user, loadAttempt])
+  }, [userId, loadAttempt])
 
   function retryLoad() {
     setRetrying(true)
     setLoadAttempt(n => n + 1)
   }
+
+  // A retry that failed again remounts the error state (see failCount),
+  // which takes Try again with it: put focus back on the new one.
+  useEffect(() => {
+    if (failCount > 1) loadErrorRef.current?.querySelector('button')?.focus()
+  }, [failCount])
 
   // A retry that worked swaps the error for the form: Try again is gone, so
   // focus goes to the step's heading rather than dropping to the body.
@@ -308,7 +330,7 @@ export default function Profile() {
       const h = bar.getBoundingClientRect().height
       if (h > 0) page.style.setProperty('--bar-measured', `${Math.ceil(h)}px`)
     })
-    ro.observe(bar)
+    ro.observe(bar, { box: 'border-box' })
     return () => ro.disconnect()
   }, [readFailed])  // the form (and its bar) remounts when an error state clears
 
@@ -423,8 +445,9 @@ export default function Profile() {
         </header>
 
         {readFailed ? (
-          <div className={styles.card}>
+          <div ref={loadErrorRef} className={styles.card}>
             <ErrorState
+              key={failCount}
               title="We couldn't load your saved profile."
               onRetry={retryLoad}
               retrying={retrying}

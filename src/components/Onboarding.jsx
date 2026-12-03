@@ -17,20 +17,22 @@ import styles from './Onboarding.module.css'
 // to the h1 of the page underneath: the homepage's, or the profile wizard's
 // after Get started. Each has tabIndex -1 and data-page-heading=<its path>,
 // so the outgoing homepage's h1 can't be taken for the wizard's while the
-// route swaps (lazy chunk, crossfade). It waits while focus is on the body,
-// and gives up if the student has moved it anywhere else.
+// route swaps (lazy chunk, crossfade). It waits while focus is on the body
+// (or still on a button in the closed dialog, before the browser moves it
+// off), and gives up if the student has moved it anywhere else.
 const HEADING_WAIT_MS = 3000
 
 function focusPageHeading(path) {
   const deadline = Date.now() + HEADING_WAIT_MS
   const tick = () => {
     const active = document.activeElement
-    if (active && active !== document.body) return
+    const idle = !active || active === document.body || !!active.closest('dialog:not([open])')
+    if (!idle) return
     const h1 = document.querySelector(`#main-content h1[data-page-heading="${path}"]`)
     if (h1) { h1.focus({ preventScroll: true }); return }
     if (Date.now() < deadline) requestAnimationFrame(tick)
   }
-  tick()
+  requestAnimationFrame(tick)
 }
 
 export default function Onboarding({ open, onClose }) {

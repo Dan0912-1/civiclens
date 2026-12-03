@@ -29,7 +29,9 @@ import styles from './Dialog.module.css'
 // call close() when it ends. Under reduced motion both are a short fade.
 const EXIT_FALLBACK_MS = 400 // close anyway if animationend never fires
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
+// Tab stops only: a roving-tabindex option (tabindex -1) isn't one.
+const FOCUSABLE = ['a[href]', 'button:not([disabled])', 'input:not([disabled]):not([type="hidden"])', 'select:not([disabled])', 'textarea:not([disabled])', 'summary', '[tabindex]']
+  .map(s => `${s}:not([tabindex="-1"])`).join(', ')
 
 export default function Dialog({ open, onClose, onClosed, title, description, variant = 'dialog', headingLevel = 2, showClose = true, footer, children, className = '' }) {
   const H = `h${headingLevel}`
