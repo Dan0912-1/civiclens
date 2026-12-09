@@ -413,7 +413,7 @@ export default memo(function BillCard({ bill, analysis, isBookmarked = false, on
                   }
                 }}
               >
-                {contactLabel}
+                <span className={styles.contactRepLabel}>{contactLabel}</span>
               </button>
             </div>
           </div>

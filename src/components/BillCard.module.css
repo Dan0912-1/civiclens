@@ -458,11 +458,17 @@
 }
 
 /* Footer — single row, evenly aligned, all buttons share 32px height */
+/* One row when it fits. On a phone the label plus bookmark, share and
+   Contact don't fit, so the actions wrap to a second row (the label keeps
+   all the free space on one row; see .expandBtn's flex-grow) and the
+   Contact button stretches across it, instead of the label squeezing
+   down to two lines. */
 .cardFooter {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
+  gap: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border-light);
   padding-top: var(--space-4);
   min-height: 44px;
@@ -472,7 +478,9 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  flex-shrink: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
 }
 
 .expandBtn {
@@ -486,8 +494,10 @@
   letter-spacing: 0.01em;
   padding: 0;
   transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-press) var(--ease-out);
-  min-width: 0;
-  flex: 1;
+  white-space: nowrap;
+  /* Takes nearly all the free space on a shared row, so the actions stay
+     packed at the right; never shrinks below its label. */
+  flex: 999 0 auto;
   text-align: left;
 }
 
@@ -550,7 +560,16 @@
     transform        var(--dur-press) var(--ease-out);
   text-decoration: none;
   white-space: nowrap;
-  flex-shrink: 0;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The narrowest signed-in card (bookmark + share + Contact on a 320px
+   phone) can't fit the full label; trim it rather than overflow the card. */
+.contactRepLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (hover: hover) {
