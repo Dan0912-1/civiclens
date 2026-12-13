@@ -2,7 +2,8 @@ name: iOS Release
 
 # Manually triggered. Builds the Capacitor iOS app on a macOS runner, signs it
 # with App Store Connect API-key-based automatic signing, and uploads it to
-# TestFlight (default) or also submits it for App Store review.
+# TestFlight (default) or also submits it for App Store review. Submissions
+# release automatically after Apple approves unless release_mode = manual.
 #
 # Nothing in this workflow commits or pushes. The version bump is applied on the
 # runner only; a version-bump.patch artifact is attached so you can commit it.
@@ -19,7 +20,7 @@ on:
         default: 'auto'
         type: string
       destination:
-        description: 'testflight = upload only. app_store = upload AND submit for App Store review.'
+        description: 'testflight = upload only. app_store = upload AND submit for App Store review. set_auto_release = switch a submitted version to automatic release.'
         required: true
         default: testflight
         type: choice
@@ -28,6 +29,15 @@ on:
           - app_store
           - submit_only
           - release
+          - set_auto_release
+      release_mode:
+        description: 'auto (default) = go live automatically after Apple approves. manual = press Release after approval.'
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - manual
       whats_new:
         description: 'What''s New / What to Test text (required when destination = app_store)'
         required: false
@@ -66,6 +76,7 @@ jobs:
       BUILD_NUMBER: ${{ inputs.build_number }}
       DESTINATION: ${{ inputs.destination }}
       WHATS_NEW: ${{ inputs.whats_new }}
+      RELEASE_MODE: ${{ inputs.release_mode || 'auto' }}
       # App Store Connect API key (used by fastlane and by xcodebuild signing).
       APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
       APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
@@ -83,7 +94,10 @@ jobs:
           if ! [[ "$BUILD_NUMBER" =~ ^([0-9]+|auto)$ ]]; then
             echo "::error::build_number must be a whole number or 'auto' (got '$BUILD_NUMBER')"; exit 1
           fi
-          if [ "$DESTINATION" != "testflight" ] && [ "$DESTINATION" != "release" ] && [ -z "${WHATS_NEW// /}" ]; then
+          case "$RELEASE_MODE" in auto|manual) ;; *)
+            echo "::error::release_mode must be auto or manual (got '$RELEASE_MODE')"; exit 1 ;;
+          esac
+          if [ "$DESTINATION" != "testflight" ] && [ "$DESTINATION" != "release" ] && [ "$DESTINATION" != "set_auto_release" ] && [ -z "${WHATS_NEW// /}" ]; then
             echo "::error::whats_new is required when destination = app_store (Apple requires release notes)."; exit 1
           fi
           missing=0
@@ -109,13 +123,13 @@ jobs:
           cache: npm
 
       - name: Select Xcode
-        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release'
+        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release' && env.DESTINATION != 'set_auto_release'
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: ${{ env.XCODE_VERSION }}
 
       - name: Show toolchain
-        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release'
+        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release' && env.DESTINATION != 'set_auto_release'
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
@@ -130,7 +144,7 @@ jobs:
 
       # postinstall runs scripts/patch-apple-signin.sh (BSD sed, fine on macOS).
       - name: Install npm dependencies
-        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release'
+        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release' && env.DESTINATION != 'set_auto_release'
         run: npm ci --no-audit --no-fund
 
       - name: Resolve build number
@@ -141,7 +155,9 @@ jobs:
           if [ "$BUILD_NUMBER" = "auto" ] && { [ "$DESTINATION" = "submit_only" ] || [ "$DESTINATION" = "release" ]; }; then
             echo "::error::submit_only needs an explicit build_number (the already-uploaded build)"; exit 1
           fi
-          if [ "$BUILD_NUMBER" = "auto" ]; then
+          if [ "$DESTINATION" = "set_auto_release" ]; then
+            echo "set_auto_release does not use a build number"
+          elif [ "$BUILD_NUMBER" = "auto" ]; then
             bundle exec fastlane ios next_build_number
             BUILD_NUMBER="$(cat "$RUNNER_TEMP/next_build_number.txt")"
           fi
@@ -149,7 +165,7 @@ jobs:
           echo "Using build number $BUILD_NUMBER"
 
       - name: Apply version numbers
-        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release'
+        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release' && env.DESTINATION != 'set_auto_release'
         run: |
           set -euo pipefail
           PBX=ios/App/App.xcodeproj/project.pbxproj
@@ -167,7 +183,7 @@ jobs:
 
       # Production web build copied into the iOS project (dist -> ios/App/App/public).
       - name: Build web app and sync Capacitor
-        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release'
+        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release' && env.DESTINATION != 'set_auto_release'
         run: npm run cap:sync
         env:
           VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
@@ -179,14 +195,14 @@ jobs:
           VITE_GA_MEASUREMENT_ID: ${{ secrets.VITE_GA_MEASUREMENT_ID }}
 
       - name: Check native project (schemes, bundled web assets)
-        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release'
+        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release' && env.DESTINATION != 'set_auto_release'
         run: |
           set -euo pipefail
           ls ios/App/App/public | head
           xcodebuild -list -project ios/App/App.xcodeproj
 
       - name: Build, sign and upload
-        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release'
+        if: env.DESTINATION != 'submit_only' && env.DESTINATION != 'release' && env.DESTINATION != 'set_auto_release'
         working-directory: ios/App
         run: bundle exec fastlane ios release
 
@@ -200,6 +216,11 @@ jobs:
         working-directory: ios/App
         run: bundle exec fastlane ios release_approved
 
+      - name: Switch submitted version to automatic release (no build)
+        if: env.DESTINATION == 'set_auto_release'
+        working-directory: ios/App
+        run: bundle exec fastlane ios set_auto_release
+
       - name: Job summary
         if: success()
         run: |
@@ -209,8 +230,12 @@ jobs:
             echo "- Destination: \`$DESTINATION\`"
             if [ "$DESTINATION" = "release" ]; then
               echo "- Release step finished; see the release_approved log for the version state."
-            elif [ "$DESTINATION" != "testflight" ]; then
+            elif [ "$DESTINATION" = "set_auto_release" ]; then
+              echo "- Automatic-release step finished; see the set_auto_release log for state and releaseType before/after."
+            elif [ "$DESTINATION" != "testflight" ] && [ "$RELEASE_MODE" = "manual" ]; then
               echo "- Submitted for App Store review (manual release after approval)."
+            elif [ "$DESTINATION" != "testflight" ]; then
+              echo "- Submitted for App Store review (releases automatically after approval)."
             else
               echo "- In TestFlight once Apple finishes processing (usually 5-30 min)."
             fi
@@ -218,7 +243,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload IPA
-        if: success() && env.DESTINATION != 'submit_only' && env.DESTINATION != 'release'
+        if: success() && env.DESTINATION != 'submit_only' && env.DESTINATION != 'release' && env.DESTINATION != 'set_auto_release'
         uses: actions/upload-artifact@v7
         with:
           name: capitolkey-ipa-${{ inputs.marketing_version }}-${{ env.BUILD_NUMBER }}

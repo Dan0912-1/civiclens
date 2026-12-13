@@ -7,6 +7,8 @@
 #   BUILD_NUMBER                  e.g. 4  (already written into the Xcode project)
 #   DESTINATION                   testflight (default) | app_store
 #   WHATS_NEW                     release notes / "What to Test" (required for app_store)
+#   RELEASE_MODE                  auto (default): go live automatically once Apple approves.
+#                                 manual: wait for someone to press "Release" after approval.
 #   APP_STORE_CONNECT_ISSUER_ID   ASC API key issuer id (UUID)
 #   APP_STORE_CONNECT_KEY_ID      ASC API key id (10 chars)
 #   APP_STORE_CONNECT_API_KEY     RAW contents of the AuthKey_XXXX.p8 file (not base64)
@@ -76,6 +78,15 @@ def signing_xcargs(key_path)
     "-authenticationKeyID", require_env!("APP_STORE_CONNECT_KEY_ID").shellescape,
     "-authenticationKeyIssuerID", require_env!("APP_STORE_CONNECT_ISSUER_ID").shellescape
   ].join(" ")
+end
+
+
+# Default is automatic release after approval (owner request, Dec 13 2026).
+def automatic_release?
+  mode = (ENV["RELEASE_MODE"] || "auto").strip.downcase
+  mode = "auto" if mode.empty?
+  UI.user_error!("RELEASE_MODE must be auto or manual (got #{mode})") unless %w[auto manual].include?(mode)
+  mode == "auto"
 end
 
 # --- App Store review submission -------------------------------------------
@@ -167,7 +178,7 @@ def submit_build_for_review(api_key, version, build, whats_new, metadata_dir)
         metadata_path: metadata_dir,
         release_notes: { "en-US" => whats_new },
         submit_for_review: true,
-        automatic_release: false, # you click "Release" after approval
+        automatic_release: automatic_release?, # default: live automatically after approval
         force: true, # no HTML preview prompt in CI
         run_precheck_before_submit: false,
         submission_information: {
@@ -277,6 +288,60 @@ platform :ios do
     ensure
       FileUtils.rm_rf(metadata_dir)
     end
+  end
+
+  desc "Switch an already-submitted version to automatic release (releaseType AFTER_APPROVAL). Never touches the review submission."
+  lane :set_auto_release do
+    version_string = require_env!("MARKETING_VERSION")
+    asc_api_key # sets Spaceship::ConnectAPI.token
+
+    app = Spaceship::ConnectAPI::App.find(BUNDLE_ID)
+    UI.user_error!("App #{BUNDLE_ID} not found in App Store Connect") unless app
+
+    find_version = lambda do
+      app.get_app_store_versions(
+        filter: { versionString: version_string, platform: "IOS" },
+        includes: nil
+      ).first
+    end
+    state_of = ->(v) { v.app_version_state || v.app_store_state }
+    log_version = lambda do |label, v|
+      UI.message("Version #{version_string} #{label}: state=#{v ? state_of.call(v) : '(not found)'} " \
+                 "(appStoreState=#{v&.app_store_state.inspect}, appVersionState=#{v&.app_version_state.inspect}) " \
+                 "releaseType=#{v&.release_type.inspect}")
+    end
+
+    version = find_version.call
+    UI.user_error!("Version #{version_string} not found for #{BUNDLE_ID}") unless version
+    log_version.call("BEFORE", version)
+    before = state_of.call(version)
+
+    if version.release_type == Spaceship::ConnectAPI::AppStoreVersion::ReleaseType::AFTER_APPROVAL
+      UI.success("Version #{version_string} is already set to release automatically (AFTER_APPROVAL); nothing changed")
+      next
+    end
+
+    changeable = %w[PREPARE_FOR_SUBMISSION READY_FOR_REVIEW WAITING_FOR_REVIEW IN_REVIEW
+                    WAITING_FOR_EXPORT_COMPLIANCE]
+    unless changeable.include?(before)
+      UI.user_error!("Version #{version_string} is in state #{before}; not changing releaseType. Nothing changed.")
+    end
+
+    begin
+      version.update(attributes: { release_type: Spaceship::ConnectAPI::AppStoreVersion::ReleaseType::AFTER_APPROVAL })
+    rescue StandardError => e
+      UI.error("Apple rejected the releaseType change for #{version_string}: #{e.class}: #{e.message}")
+      log_version.call("AFTER (unchanged)", find_version.call)
+      UI.user_error!("Could not set #{version_string} to automatic release; the review submission was not touched")
+    end
+
+    sleep 3
+    after_version = find_version.call
+    log_version.call("AFTER", after_version)
+    unless after_version&.release_type == Spaceship::ConnectAPI::AppStoreVersion::ReleaseType::AFTER_APPROVAL
+      UI.user_error!("releaseType is #{after_version&.release_type.inspect} after the update, not AFTER_APPROVAL")
+    end
+    UI.success("Version #{version_string} will now be released automatically once Apple approves it")
   end
 
   desc "Release an Apple-APPROVED version (manual release). Only acts when the version is PENDING_DEVELOPER_RELEASE."
