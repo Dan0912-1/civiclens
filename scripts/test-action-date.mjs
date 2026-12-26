@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { classifyActionDate, describeLatestAction, formatActionDate } from '../src/lib/actionDate.js'
 import { computeScore } from '../api/billRanker.js'
 import { normalizeStatus, laterStage } from '../api/billSync.js'
-import { deriveStage, stageBadge, alignOutcomeDates, stageToWriteBack, introducedDateFallback } from '../api/billStatus.js'
+import { deriveStage, stageBadge, alignOutcomeDates, stageToWriteBack, introducedDateFallback, isDefinitiveEnd } from '../api/billStatus.js'
 import { stageLabels, outcomeLabels, billWithDetailStage, stageDisplayLabel } from '../src/lib/billStage.js'
 import { isCurrentLink } from '../src/lib/navLinks.js'
 import { deriveFederalProgress } from '../api/federalProgress.js'
@@ -222,6 +222,50 @@ check('deriveStage: never moves backward, outcomes win, loose "failed" only alon
   assert.equal(deriveStage({ storedStage: 'passed_one', lastAction: 'Motion to recommit failed', originChamber: 'hr' }), 'passed_one')
   assert.equal(deriveStage({ lastAction: 'Failed to pass' }), 'failed')
   assert.equal(deriveStage({}), 'introduced')
+})
+// Public spread check 2026-11-30, FL 2026 sitemap bills: 89 of 250 had
+// "Laid on Table, companion bill(s) passed, see ..." and read "Passed one
+// chamber"; 57 had "Died in ..." and stayed "In committee".
+check('normalizeStatus: Florida "Laid on Table" and "Died in" are failed', () => {
+  const laid = 'Laid on Table, companion bill(s) passed, see CS/HB 1159 (Ch. 2026-20)'
+  assert.equal(normalizeStatus('', laid), 'failed')
+  assert.equal(normalizeStatus('', laid, 'Senate'), 'failed')
+  assert.equal(normalizeStatus('Engrossed', laid, 'sb'), 'failed')
+  assert.equal(normalizeStatus('', 'Laid on Table, companion bill(s) passed, see CS/CS/SB 7016 (Ch. 2026-5)', 'hb'), 'failed')
+  assert.equal(normalizeStatus('', 'Laid on Table, refer to CS/HB 5001'), 'failed')
+  assert.equal(normalizeStatus('', 'Laid on Table'), 'failed')
+  assert.equal(normalizeStatus('', 'Died in Criminal Justice Subcommittee'), 'failed')
+  assert.equal(normalizeStatus('', 'Died in Messages'), 'failed')
+  assert.equal(normalizeStatus('', 'Died on Calendar'), 'failed')
+  assert.equal(normalizeStatus('', '(H) Died In Committee'), 'failed')
+  // Congress: tabling the motion to reconsider follows a passage.
+  assert.equal(normalizeStatus('', 'Motion to reconsider laid on the table Agreed to without objection.', 'hr'), 'introduced')
+  assert.equal(normalizeStatus('', 'On passage Passed by voice vote. Motion to reconsider laid on the table Agreed to without objection.', 'hr'), 'passed_one')
+  assert.equal(isDefinitiveEnd('Motion to reconsider laid on the table Agreed to without objection.'), false)
+  assert.equal(isDefinitiveEnd('Motion to recommit failed'), false)
+  assert.equal(isDefinitiveEnd('Amendment died for lack of a second'), false)
+  assert.equal(isDefinitiveEnd(laid), true)
+})
+check('deriveStage: a latest action that ends the bill wins over stored and LegiScan stages', () => {
+  const laid = 'Laid on Table, companion bill(s) passed, see CS/HB 1159 (Ch. 2026-20)'
+  assert.equal(deriveStage({ storedStage: 'passed_one', lastAction: laid, originChamber: 'sb' }), 'failed')
+  assert.equal(deriveStage({ storedStage: 'introduced', lastAction: laid, originChamber: 'hb' }), 'failed')
+  assert.equal(deriveStage({ lastAction: laid, originChamber: 'Senate' }), 'failed')
+  assert.equal(deriveStage({ progress: [{ event: 1 }, { event: 9 }, { event: 2 }], statusDesc: 'Engrossed', lastAction: laid, originChamber: 'Senate' }), 'failed')
+  assert.equal(deriveStage({ storedStage: 'in_committee', lastAction: 'Died in Criminal Justice Subcommittee', originChamber: 'hb' }), 'failed')
+  assert.equal(deriveStage({ storedStage: 'passed_one', lastAction: 'Died in Messages', originChamber: 'sb' }), 'failed')
+  assert.equal(deriveStage({ progress: [{ event: 1 }, { event: 9 }], statusDesc: 'Introduced', lastAction: 'Died in Appropriations Committee' }), 'failed')
+  assert.equal(stageBadge(deriveStage({ storedStage: 'passed_one', lastAction: laid, originChamber: 'sb' }), 'sb').label, 'Failed')
+  // Outcomes still win; a loose "failed" still doesn't.
+  assert.equal(deriveStage({ progress: [{ event: 1 }, { event: 8 }], lastAction: laid }), 'enacted')
+  assert.equal(deriveStage({ storedStage: 'passed_one', lastAction: 'Motion to recommit failed', originChamber: 'hr' }), 'passed_one')
+  assert.equal(deriveStage({ storedStage: 'in_committee', lastAction: 'Amendment 123456 failed' }), 'in_committee')
+  assert.equal(deriveStage({ storedStage: 'passed_one', lastAction: 'Motion to reconsider laid on the table Agreed to without objection.', originChamber: 'hr' }), 'passed_one')
+  // Non-terminal stages still never move backward.
+  assert.equal(laterStage('passed_one', 'in_committee'), 'passed_one')
+  assert.equal(laterStage('in_committee', normalizeStatus('', 'Died in Messages')), 'failed')
+  assert.equal(introducedDateFallback('Laid on Table', '2026-03-13'), '')
+  assert.equal(introducedDateFallback('Died in Messages', '2026-03-13'), '')
 })
 check('stageBadge: passed one chamber names the chamber', () => {
   assert.equal(stageBadge('passed_one', 'House').label, 'Passed House')
