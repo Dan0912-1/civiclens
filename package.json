@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently \"vite\" \"PORT=3001 node --import ./instrument.js --env-file=.env api/server.js\"",
-    "build": "vite build",
+    "build": "vite build && node scripts/prerender.mjs",
     "preview": "vite preview",
     "server": "node --import ./instrument.js --env-file=.env api/server.js",
     "start": "node --import ./instrument.js api/server.js",
@@ -24,10 +24,12 @@
     "test:freshness": "node scripts/test-bill-freshness.mjs",
     "test:questions": "node scripts/test-bill-questions.mjs",
     "test:ask-latency": "node scripts/test-ask-latency.mjs",
+    "test:routes": "node scripts/test-routes.mjs",
+    "test:renderer": "node scripts/test-bill-renderer.mjs",
     "test:bill-summary": "node scripts/test-bill-summary.mjs",
     "refresh:legislators": "node scripts/refresh-legislators.mjs",
     "check:sessions": "node scripts/check-session-freshness.mjs",
-    "verify": "npm run lint:css && npm run check:backend && npm run check:dupes && npm run test:links && npm run test:search && npm run test:personalization && npm run test:google && npm run test:auth && npm run test:sentry && npm run test:action-date && npm run test:freshness && npm run test:questions && npm run test:ask-latency && npm run test:bill-summary && npm run check:sessions && npm run smoke:backend && npm run build",
+    "verify": "npm run lint:css && npm run check:backend && npm run check:dupes && npm run test:links && npm run test:search && npm run test:personalization && npm run test:google && npm run test:auth && npm run test:sentry && npm run test:action-date && npm run test:freshness && npm run test:questions && npm run test:ask-latency && npm run test:bill-summary && npm run check:sessions && npm run smoke:backend && npm run test:renderer && npm run build && npm run test:routes",
     "postinstall": "bash scripts/patch-apple-signin.sh"
   },
   "dependencies": {
@@ -68,6 +70,7 @@
     "@capacitor/android": "^8.3.0",
     "@capacitor/cli": "^8.3.0",
     "@capacitor/ios": "^8.3.0",
+    "@vercel/routing-utils": "^6.6.6",
     "@vitejs/plugin-react": "^4.2.1",
     "concurrently": "^8.2.2",
     "vite": "^5.1.0",

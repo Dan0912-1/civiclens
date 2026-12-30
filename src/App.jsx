@@ -1,11 +1,15 @@
-import { useEffect, useLayoutEffect, useState, Suspense, lazy } from 'react'
-import { Routes, Route, Navigate, useLocation, useNavigate, useSearchParams, Link } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useRef, useState, Suspense } from 'react'
+import { Routes, Route, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from './context/AuthContext'
 import { supabase, getSessionSafe } from './lib/supabase'
 import { initPushIfGranted, setPushNavigate } from './lib/pushNotifications'
 import { flush as flushOfflineQueue } from './lib/offlineQueue'
 import { getApiBase } from './lib/api'
-import { setPageMeta } from './lib/pageMeta'
+import { applyRouteMeta } from './lib/pageMeta'
+import { routeMeta } from './lib/routeMeta'
+import { isKnownPath } from './lib/routes'
+import { lazyRoute } from './lib/lazyRoute.jsx'
+import { arrivedPrerendered } from './lib/prerendered'
 import { IOS_APP_STORE_UPDATE_URL } from './lib/appStore'
 import { takeReturnTo } from './lib/returnTo'
 import { isNativePlatform } from './lib/haptics'
@@ -13,9 +17,7 @@ import Onboarding from './components/Onboarding.jsx'
 import Nav from './components/Nav.jsx'
 import OfflineScreen from './components/OfflineScreen.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
-import { settleRouteModule } from './lib/chunkRecovery'
 import PageSkeleton from './components/PageSkeleton.jsx'
-import { holdForSkeleton } from './lib/routeLoader'
 import { useViewTransitionLocation } from './lib/viewTransition'
 
 // Home is imported statically: it's the most-visited route, and lazy-loading
@@ -23,11 +25,7 @@ import { useViewTransitionLocation } from './lib/viewTransition'
 // the user and first meaningful paint. Costs ~10 KB gzip on the entry chunk.
 import Home from './pages/Home.jsx'
 
-// Lazy-loaded pages — reduces initial bundle size. lazyRoute holds the
-// Suspense loader if a stale-chunk reload is already on its way (see
-// settleRouteModule in src/lib/chunkRecovery.js), and keeps the route
-// skeleton up for its minimum time once it has appeared (routeLoader.js).
-const lazyRoute = (load) => lazy(() => load().then(settleRouteModule).then(mod => holdForSkeleton().then(() => mod)))
+// Lazy-loaded pages — reduces initial bundle size (src/lib/lazyRoute.jsx).
 const Profile = lazyRoute(() => import('./pages/Profile.jsx'))
 const Results = lazyRoute(() => import('./pages/Results.jsx'))
 const BillDetail = lazyRoute(() => import('./pages/BillDetail.jsx'))
@@ -46,27 +44,20 @@ const TeacherDashboard = lazyRoute(() => import('./pages/TeacherDashboard.jsx'))
 const JoinClassroom = lazyRoute(() => import('./pages/JoinClassroom.jsx'))
 const ClassroomDetail = lazyRoute(() => import('./pages/ClassroomDetail.jsx'))
 const ClassroomView = lazyRoute(() => import('./pages/ClassroomView.jsx'))
+const NotFound = lazyRoute(() => import('./pages/NotFound.jsx'))
 // Component sheet: unlinked and noindex (see UiDemo.jsx).
 const UiDemo = lazyRoute(() => import('./pages/UiDemo.jsx'))
 
-const PAGE_TITLES = {
-  '/': 'CapitolKey: Legislation That Affects You',
-  '/profile': 'Set Up Your Feed | CapitolKey',
-  '/results': 'Your Legislation | CapitolKey',
-  '/search': 'Search Bills | CapitolKey',
-  '/ask': 'Ask About a Bill | CapitolKey',
-  '/topics': 'Browse Bills by Topic | CapitolKey',
-  '/about': 'About | CapitolKey',
-  '/contact': 'Contact | CapitolKey',
-  '/support': 'Contact | CapitolKey',
-  '/bookmarks': 'Saved Bills | CapitolKey',
-  '/privacy': 'Privacy Policy | CapitolKey',
-  '/terms': 'Terms of Service | CapitolKey',
-  '/settings': 'Settings | CapitolKey',
-  '/admin': 'Admin | CapitolKey',
-  '/classroom': 'Classrooms | CapitolKey',
-  '/classroom/join': 'Join Classroom | CapitolKey',
-  '/__ui': 'UI kit | CapitolKey',
+// Loads a page's chunk before the first render. main.jsx awaits it on pages
+// that arrive with their HTML already in them, so React replaces that HTML
+// with the finished page rather than a loading skeleton.
+export function preloadPage(url) {
+  const pathname = url.toLowerCase()
+  const page = {
+    '/classroom': TeacherDashboard, '/about': About, '/ask': Ask, '/search': Search,
+    '/topics': TopicsIndex, '/contact': Contact, '/support': Contact, '/privacy': Privacy, '/terms': Terms,
+  }[pathname] || (pathname.startsWith('/topics/') && isKnownPath(pathname) ? TopicPage : NotFound)
+  return page.preload()
 }
 
 // /search?ask=1 was the Ask entry before /ask had a page of its own; old
@@ -77,19 +68,6 @@ function SearchRoute() {
   const [params] = useSearchParams()
   if (params.get('ask') === '1') return <Navigate to="/ask" replace />
   return <Search />
-}
-
-function NotFound() {
-  return (
-    <main style={{
-      display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-      minHeight: 'calc(100vh - 64px)', background: 'var(--parchment)', textAlign: 'center', padding: 'var(--space-6)',
-    }}>
-      <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-2xl)', color: 'var(--navy)', marginBottom: 'var(--space-2)' }}>Page not found</h1>
-      <p style={{ color: 'var(--text-secondary)', marginBottom: 'var(--space-5)' }}>The page you're looking for doesn't exist.</p>
-      <Link to="/" style={{ color: 'var(--navy)', fontWeight: 600, textDecoration: 'underline' }}>Go home</Link>
-    </main>
-  )
 }
 
 export default function App() {
@@ -122,8 +100,14 @@ export default function App() {
   useEffect(() => { setPushNavigate(navigate) }, [navigate])
 
   // Scroll to top on route change: when the new page renders, so the
-  // crossfade starts from where the old page was.
-  useLayoutEffect(() => { window.scrollTo(0, 0) }, [routeLocation.pathname])
+  // crossfade starts from where the old page was. Not on the first render of a
+  // page that arrived with its HTML: the reader may already be scrolling it.
+  const firstPath = useRef(arrivedPrerendered() ? routeLocation.pathname : null)
+  useLayoutEffect(() => {
+    if (firstPath.current === routeLocation.pathname) return
+    firstPath.current = null
+    window.scrollTo(0, 0)
+  }, [routeLocation.pathname])
 
   // After OAuth sign-in, return to where the user started (e.g. a student who
   // tapped "Sign in with Google" on a Google Classroom assignment). The OAuth
@@ -138,34 +122,11 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user])
 
-  // Per-route document title + self-referencing canonical.
-  //
-  // index.html ships a hardcoded homepage canonical. Without this, every
-  // client-rendered route (/about, /search, /topics, ...) keeps that tag and
-  // tells Google "my canonical is the homepage", so Search Console drops them as
-  // "Alternate page with proper canonical tag" instead of indexing them.
-  // Googlebot executes JS, so rewriting the tag here fixes the signal. We pin the
-  // apex origin (not window.location.origin) so the www/preview/capacitor hosts
-  // all consolidate onto https://capitolkey.org. Route components that need a
-  // more specific canonical (e.g. TopicPage) may still override it.
-  useEffect(() => {
-    const base = pathname.split('/').slice(0, 2).join('/')
-    // Bill pages title themselves from the bill's number and name
-    // (BillDetail, via src/lib/pageMeta.js). This effect runs after the
-    // page's own, so setting it here would overwrite theirs with "CapitolKey".
-    if (base !== '/bill' && base !== '/states') {
-      // og:title / twitter:title follow the <title> (pageMeta.js).
-      setPageMeta({ title: PAGE_TITLES[pathname] || PAGE_TITLES[base] || 'CapitolKey' })
-    }
-
-    let link = document.head.querySelector('link[rel="canonical"]')
-    if (!link) {
-      link = document.createElement('link')
-      link.setAttribute('rel', 'canonical')
-      document.head.appendChild(link)
-    }
-    link.setAttribute('href', `https://capitolkey.org${pathname}`)
-  }, [pathname])
+  // Title, description, canonical and share tags for the page on screen
+  // (src/lib/routeMeta.js). Keyed on the rendered location, not the URL, which
+  // changes before a crossfade has swapped the page. A bill page then adds its
+  // own title and description (BillDetail.jsx).
+  useEffect(() => { applyRouteMeta(routeMeta(routeLocation.pathname)) }, [routeLocation.pathname])
 
   // Hide splash screen after a brief branded moment. No haptic here: nothing
   // the user did caused it (see src/lib/haptics.js).
@@ -328,6 +289,9 @@ export default function App() {
       <div id="main-content" tabIndex={-1}>
       <ErrorBoundary resetKey={routeLocation.pathname}>
       <Suspense fallback={<PageSkeleton pathname={routeLocation.pathname} />}>
+        {/* The same list the server uses (src/lib/routes.js), so a URL it
+            answers with a 404 is "Page not found" here too. */}
+        {!isKnownPath(routeLocation.pathname) ? <NotFound /> : (
         <Routes location={routeLocation}>
           <Route path="/"          element={<Home />} />
           <Route path="/profile"   element={<Profile />} />
@@ -359,8 +323,8 @@ export default function App() {
           <Route path="/classroom/:id"       element={<ClassroomDetail />} />
           <Route path="/classroom/view/:code" element={<ClassroomView />} />
           <Route path="/__ui" element={<UiDemo />} />
-          <Route path="*" element={<NotFound />} />
         </Routes>
+        )}
       </Suspense>
       </ErrorBoundary>
       </div>

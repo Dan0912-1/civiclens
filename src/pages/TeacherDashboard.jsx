@@ -19,6 +19,16 @@ const isNative = Capacitor.getPlatform() !== 'web'
 // any route (src/lib/returnTo.js); ?create=1 then opens the create dialog.
 const CREATE_PATH = '/classroom?create=1'
 
+// Whether this browser might have classes to show: a saved sign-in, or classes
+// joined by code. Everyone else gets the introduction at once, with nothing to
+// wait for. (public/classroom-guard.js asks the same question of the page's
+// built HTML.)
+function mayHaveClasses() {
+  try {
+    return Object.keys(localStorage).some((k) => /^sb-.*-auth-token$/.test(k)) || getJoinedClassrooms().length > 0
+  } catch { return false }
+}
+
 export default function TeacherDashboard() {
   const navigate = useNavigate()
   const { user, loading: authLoading, getToken } = useAuth()
@@ -26,6 +36,7 @@ export default function TeacherDashboard() {
   const [classrooms, setClassrooms] = useState([])
   const [anonClassrooms, setAnonClassrooms] = useState([])
   const [loading, setLoading] = useState(true)
+  const [expectClasses] = useState(mayHaveClasses)
   const [loadError, setLoadError] = useState('')
   const [showCreate, setShowCreate] = useState(false)
   const [showAuth, setShowAuth] = useState(false)
@@ -204,7 +215,7 @@ export default function TeacherDashboard() {
 
   // Wait for the session check too, or a signed-in teacher's refresh flashes
   // the signed-out page first.
-  if (loading || authLoading) {
+  if ((loading || authLoading) && (expectClasses || user)) {
     return (
       <main className={styles.page}>
         <div className={styles.loading}>

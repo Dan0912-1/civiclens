@@ -1,6 +1,6 @@
 // Must stay the first import: fills browser gaps before any other module runs.
 import './lib/polyfills'
-import React from 'react'
+import React, { useEffect } from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { Analytics } from '@vercel/analytics/react'
@@ -13,7 +13,13 @@ import { initPostHog } from './lib/posthog'
 import { beforeSend } from './lib/sentryFilters'
 import { preloadErrorAction, markReloadPending } from './lib/chunkRecovery'
 import { installDomResilience } from './lib/domResilience'
-import App from './App.jsx'
+import { startBillRequest } from './lib/billRequest'
+import { markPrerendered, arrivedPrerendered, keepTypedInput } from './lib/prerendered'
+import App, { preloadPage } from './App.jsx'
+
+// Bill pages: ask for the bill now, not once their code has loaded. On the
+// website the page's HTML has already done it (src/bill-request.js).
+startBillRequest(window.location)
 
 // Before the first render, so a translated page can't crash React's commits.
 installDomResilience()
@@ -37,9 +43,8 @@ import '@fontsource/ibm-plex-mono/latin-600.css'
 import './index.css'
 
 // A deploy rotates the hashed filenames of lazily-loaded route chunks. A tab
-// that loaded index.html before the deploy 404s on the old chunk names; our
-// Vercel SPA rewrite then serves index.html (text/html) in their place, and the
-// browser refuses to execute it — surfacing as "'text/html' is not a valid
+// that loaded the page before the deploy asks for the old chunk names and gets a
+// 404 (an HTML page), which the browser refuses to execute — surfacing as "'text/html' is not a valid
 // JavaScript MIME type" / "Failed to fetch dynamically imported module". Vite
 // fires `vite:preloadError` for exactly this; reload once to pull the fresh
 // manifest. A repeat JS failure within 10s is NOT prevented, so a genuinely
@@ -152,18 +157,36 @@ onIdle(() => {
   initPostHog()
 })
 
-ReactDOM.createRoot(document.getElementById('root')).render(
-  <React.StrictMode>
-    <ErrorBoundary>
-      <BrowserRouter>
-        <AuthProvider>
-          <ToastProvider>
-          <App />
-          <Analytics />
-          <SpeedInsights />
-          </ToastProvider>
-        </AuthProvider>
-      </BrowserRouter>
-    </ErrorBoundary>
-  </React.StrictMode>
-)
+const root = document.getElementById('root')
+markPrerendered(root)
+
+// Last in the tree, so its effect runs after every page's own first effects.
+function AfterFirstRender({ run }) {
+  useEffect(run, [run])
+  return null
+}
+
+function start() {
+  const restoreInput = arrivedPrerendered() ? keepTypedInput(root) : null
+  ReactDOM.createRoot(root).render(
+    <React.StrictMode>
+      <ErrorBoundary>
+        <BrowserRouter>
+          <AuthProvider>
+            <ToastProvider>
+            <App />
+            <Analytics />
+            <SpeedInsights />
+            {restoreInput && <AfterFirstRender run={restoreInput} />}
+            </ToastProvider>
+          </AuthProvider>
+        </BrowserRouter>
+      </ErrorBoundary>
+    </React.StrictMode>
+  )
+}
+
+// A page with its HTML already on screen waits for its own code, then swaps
+// once. If that fails, start anyway: the route's normal error handling applies.
+if (arrivedPrerendered()) preloadPage(window.location.pathname).then(start, start)
+else start()

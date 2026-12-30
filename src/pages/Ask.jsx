@@ -224,7 +224,8 @@ export default function Ask() {
         <section className={styles.finder} aria-labelledby="find-heading" ref={findRef}>
           <h2 id="find-heading" className={styles.sectionHeading}>Find a bill</h2>
 
-          <form className={styles.searchForm} onSubmit={handleSubmit} noValidate role="search">
+          {/* A plain GET form, so it also works before the app has loaded. */}
+          <form className={styles.searchForm} action="/ask" method="get" onSubmit={handleSubmit} noValidate role="search">
             <Field
               label="Search bills"
               hideLabel
@@ -236,6 +237,7 @@ export default function Ask() {
               <Input
                 ref={inputRef}
                 type="search"
+                name="q"
                 icon="search"
                 size="lg"
                 enterKeyHint="search"

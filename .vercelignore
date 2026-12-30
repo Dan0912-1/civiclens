@@ -1,5 +1,5 @@
 # Vercel only builds the Vite frontend (see vercel.json: framework=vite,
-# buildCommand=vite build, output=dist). Everything dynamic — /api/*, sitemaps,
+# buildCommand=npm run build, output=dist). Everything dynamic — /api/*, sitemaps,
 # bot prerender, OG images — is proxied to the Railway backend via rewrites, so
 # Vercel never needs these directories.
 #

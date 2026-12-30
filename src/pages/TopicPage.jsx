@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useSearchParams, Link } from 'react-router-dom'
 import { getApiBase } from '../lib/api'
-import { setPageMeta } from '../lib/pageMeta'
+import { topicBySlug, introBody } from '../lib/topicsMeta'
 import useFocusAfterLoad from '../lib/useFocusAfterLoad'
 import { sentenceCase } from '../lib/sentenceCase'
 import { Button, EmptyState, ErrorState, Skeleton } from '../components/ui'
@@ -14,32 +14,10 @@ import { US_STATES, stateNameFor, levelPhrase } from '../lib/usStates'
 import { BROWSE_SORTS, BROWSE_STAGES, BROWSE_PAGE_SIZE, isBrowseSort, validStage, browseUrl } from '../lib/browse'
 import styles from './TopicPage.module.css'
 
-function setCanonical(href) {
-  let el = document.head.querySelector('link[rel="canonical"]')
-  let created = false
-  if (!el) {
-    el = document.createElement('link')
-    el.setAttribute('rel', 'canonical')
-    document.head.appendChild(el)
-    created = true
-  }
-  const prev = el.getAttribute('href')
-  el.setAttribute('href', href)
-  return () => {
-    if (created) el.remove()
-    else if (prev) el.setAttribute('href', prev)
-    else el.removeAttribute('href')
-  }
-}
-
 const STATE_PREF_KEY = 'ck_browse_state'
 
-// Loading shapes. Six cards fill the first screen at every width. The intro
-// skeleton is 7 lines on a phone and 3 from 601px (CSS introSkeleton): the
-// most common lengths across the 14 topics, measured at 390 (6 to 9 lines)
-// and 1280 (3 to 4).
+// Six skeleton cards fill the first screen at every width.
 const LIST_SKELETON_CARDS = 6
-const INTRO_SKELETON_LINES = 7
 
 function rememberedState() {
   try {
@@ -72,7 +50,7 @@ export default function TopicPage() {
   const { slug } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
   const [data, setData] = useState(null)
-  const [status, setStatus] = useState('loading') // loading | ready | notfound | error
+  const [status, setStatus] = useState('loading') // loading | ready | error
 
   const filters = readFilters(searchParams)
   const { level, sort, stage } = filters
@@ -89,8 +67,7 @@ export default function TopicPage() {
   const [loadMoreFailed, setLoadMoreFailed] = useState(false)
   const abortRef = useRef(null)
 
-  // Cold-load the topic payload so the page renders content on first paint
-  // (crawlable). Re-runs when the slug changes.
+  // The topic's first page of bills. Re-runs when the slug changes.
   const [topicAttempt, setTopicAttempt] = useState(0)
   // Focus targets once a retry or the last "Load more" removes its button:
   // the page heading after a topic retry, the count line (or the error's
@@ -108,7 +85,6 @@ export default function TopicPage() {
     fetch(`${getApiBase()}/api/topics/${encodeURIComponent(slug)}`)
       .then(async (res) => {
         if (cancelled) return
-        if (res.status === 404) { setStatus('notfound'); return }
         if (!res.ok) { setStatus('error'); return }
         const json = await res.json()
         if (cancelled) return
@@ -232,29 +208,17 @@ export default function TopicPage() {
     updateFilters({ level: code })
   }
 
-  // Per-topic crawlable meta: real <title>, description, and canonical. Googlebot
-  // executes JS so it reads these; non-JS bots get the equivalent server-rendered
-  // page via the /render/topic/:slug Vercel rewrite.
-  useEffect(() => {
-    if (status !== 'ready' || !data?.topic) return
-    const t = data.topic
-    const restoreMeta = setPageMeta({ title: `${t.title} | CapitolKey`, description: t.metaDescription })
-    const restoreCanonical = setCanonical(t.canonical)
-    return () => {
-      restoreMeta()
-      restoreCanonical()
-    }
-  }, [status, data])
-
   const ready = status === 'ready' && data
-  const topic = ready ? data.topic : null
+  // The name and intro ship with the app (App.jsx only routes known topics
+  // here); only the bills wait on a request.
+  const topic = topicBySlug(slug)
   const stateMode = level !== 'US' || choosingState
   const where = levelPhrase(level)
   const stateName = level !== 'US' ? stateNameFor(level) : ''
   const scopeSentence = level === 'US'
     ? 'Here is what is moving in Congress right now, explained in plain language.'
     : `Here is what is moving in the ${stateName} legislature right now, explained in plain language.`
-  const introText = topic ? `${topic.introBody ?? topic.intro} ${topic.introBody ? scopeSentence : ''}`.trim() : ''
+  const introText = `${introBody(topic.intro)} ${scopeSentence}`
   const visibleStages = BROWSE_STAGES.filter((s) => !s.stateOnly || level !== 'US')
   const filtersActive = sort !== 'important' || stage !== 'all'
   const { bills, total, hasMore } = list
@@ -264,26 +228,17 @@ export default function TopicPage() {
   // and footer move when the press lands, not when the data does.
   const moreSkeletons = loadingMore ? Math.max(1, Math.min(BROWSE_PAGE_SIZE, (total ?? 0) - bills.length)) : 0
 
-  if (status === 'notfound' || status === 'error') {
+  if (status === 'error') {
     return (
       <main className={styles.page}>
         <div className={styles.container} ref={containerRef}>
-          <Breadcrumb current={status === 'notfound' ? 'Not found' : null} />
-          {status === 'notfound' ? (
-            <EmptyState
-              headingLevel={1}
-              title="Topic not found"
-              body="We don’t have a page for that topic yet. Every topic we cover is on the topics page."
-              action={<Button variant="secondary" to="/topics">Browse all topics</Button>}
-            />
-          ) : (
-            <ErrorState
-              headingLevel={1}
-              title="This topic didn’t load"
-              body="Check your connection and try again."
-              onRetry={retryTopic}
-            />
-          )}
+          <Breadcrumb current={null} />
+          <ErrorState
+            headingLevel={1}
+            title="This topic didn’t load"
+            body="Check your connection and try again."
+            onRetry={retryTopic}
+          />
         </div>
       </main>
     )
@@ -292,22 +247,12 @@ export default function TopicPage() {
   return (
     <main className={styles.page}>
       <div className={styles.container} ref={containerRef}>
-        <Breadcrumb current={topic ? sentenceCase(topic.navLabel) : undefined} />
+        <Breadcrumb current={sentenceCase(topic.navLabel)} />
 
-        {topic ? (
-          <header className={styles.hero}>
-            <h1>{sentenceCase(topic.title)}</h1>
-            <p className={styles.intro}>{introText}</p>
-          </header>
-        ) : (
-          <header className={styles.hero}>
-            <h1 className={styles.srOnly}>Loading topic</h1>
-            <div aria-hidden="true">
-              <span className={styles.titleSkeleton}><Skeleton width="55%" /></span>
-              <span className={styles.introSkeleton}><Skeleton lines={INTRO_SKELETON_LINES} /></span>
-            </div>
-          </header>
-        )}
+        <header className={styles.hero}>
+          <h1>{sentenceCase(topic.title)}</h1>
+          <p className={styles.intro}>{introText}</p>
+        </header>
 
         {/* Congress vs state switch, sort and stage. Always visible so every
             list says whose bills it holds. */}
@@ -341,7 +286,7 @@ export default function TopicPage() {
           <EmptyState
             icon="pin"
             title="Pick a state"
-            body={`Choose a state above to see ${(topic?.navLabel || 'these').toLowerCase()} bills in its legislature.`}
+            body={`Choose a state above to see ${topic.navLabel.toLowerCase()} bills in its legislature.`}
           />
         ) : (
           <>
@@ -423,18 +368,19 @@ export default function TopicPage() {
   )
 }
 
-// Home / Topics / current. `current` undefined: a skeleton while the topic
-// loads; null: no current page (the topic failed to load).
+// Home / Topics / current. `current` null: the topic failed to load.
 function Breadcrumb({ current }) {
   return (
     <nav className={styles.breadcrumb} aria-label="Breadcrumb">
       <Link to="/">Home</Link>
       <span className={styles.breadcrumbSep} aria-hidden="true">/</span>
       <Link to="/topics">Topics</Link>
-      {current !== null && <span className={styles.breadcrumbSep} aria-hidden="true">/</span>}
-      {current === undefined
-        ? <span className={styles.breadcrumbSkeleton}><Skeleton width="100%" /></span>
-        : current && <span className={styles.breadcrumbCurrent} aria-current="page">{current}</span>}
+      {current && (
+        <>
+          <span className={styles.breadcrumbSep} aria-hidden="true">/</span>
+          <span className={styles.breadcrumbCurrent} aria-current="page">{current}</span>
+        </>
+      )}
     </nav>
   )
 }

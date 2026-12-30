@@ -142,10 +142,9 @@ export async function resolveStateBillRow(supabase, { state, type, number, sessi
     .eq('bill_type', billType)
     .eq('bill_number', billNumber)
     .limit(20)
-  if (error) {
-    console.error('[stateBills] resolve error:', error.message)
-    return null
-  }
+  // Thrown, not null: null means "no such bill", which callers answer with a
+  // 404. A database hiccup must never do that to a real bill.
+  if (error) throw new Error(`state bill lookup failed: ${error.message}`)
   const rows = data || []
   if (rows.length === 0) return null
   if (rows.length === 1) return rows[0]

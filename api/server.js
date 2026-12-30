@@ -33,7 +33,7 @@ import {
 } from './askLatency.js'
 import { verifyAccessToken } from './authVerify.js'
 import { registerSitemapRoutes } from './sitemap.js'
-import { registerBillRenderRoutes } from './billRenderer.js'
+import { registerBillRenderRoutes, createFederalBillCheck } from './billRenderer.js'
 import { registerTopicRoutes } from './topics.js'
 import { resolveStateBillRow, slugifySession, stateBillPath } from './stateBills.js'
 import {
@@ -1287,13 +1287,24 @@ registerSitemapRoutes(app, { supabase, getCache, setCache })
 // Serves bots (only) a server-rendered /render/bill/* page with per-bill meta,
 // JSON-LD, and the official summary. A Vercel rewrite routes bot user-agents
 // for /bill/* here; humans stay on the static SPA untouched.
-registerBillRenderRoutes(app, { supabase, getCache, setCache, resolveFederalSummary: (row, ids) => resolveFederalSummary(row, ids) })
+registerBillRenderRoutes(app, {
+  supabase, getCache, setCache,
+  resolveFederalSummary: (row, ids) => resolveFederalSummary(row, ids),
+  confirmFederalBill: createFederalBillCheck({ apiKey: CONGRESS_API_KEY, getCache, setCache }),
+  // The page readers see takes a state bill's description from its LegiScan
+  // detail when our row has none. Same source here, but only copies we hold.
+  cachedStateDescription: async (legiscanId) => {
+    const key = `bill-ls-${legiscanId}`
+    const data = getCache(key) || (await getBillCacheFromSupabase(key))?.bill_data
+    return String(data?.bill?.description || '')
+  },
+})
 
 // ─── SEO: programmatic topic landing pages ──────────────────────────────────
 // Exposes /api/topics(/:slug) for the SPA to cold-load topic hubs, plus a
 // bot-only /render/topic/:slug with per-topic meta + JSON-LD + a crawlable bill
 // list. A Vercel rewrite routes bot user-agents for /topics/* to the renderer;
-// humans get the SPA via the catch-all. Topic URLs are also in the sitemap.
+// humans get the page built by scripts/prerender.mjs. Topic URLs are also in the sitemap.
 registerTopicRoutes(app, { supabase, getCache, setCache, limiter: legislationLimiter })
 
 // ─── SEO: per-bill Open Graph share-card images ─────────────────────────────

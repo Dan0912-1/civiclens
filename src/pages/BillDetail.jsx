@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
-import { billPageTitle, billPageDescription, setPageMeta, formatBillNumber } from '../lib/pageMeta'
+import { billDetailUrl, fetchBillDetail } from '../lib/billRequest'
+import { billPageTitle, billPageDescription, setPageMeta, applyRouteMeta, formatBillNumber } from '../lib/pageMeta'
+import { routeMeta } from '../lib/routeMeta'
 import { useAuth } from '../context/AuthContext'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import { getApiBase } from '../lib/api'
@@ -121,9 +123,6 @@ function BillTextBlock({ block, showDeleted, styles }) {
 // Personalization request limits (see requestPersonalization).
 const PERSONALIZE_ATTEMPTS = 2
 const PERSONALIZE_ATTEMPT_TIMEOUT_MS = 20000
-// The bill detail request. Personalization waits for it (it carries the
-// stored stage), so it must end; same bound as the full-text fetch.
-const DETAIL_FETCH_TIMEOUT_MS = 15000
 const PERSONALIZE_SLOW_MS = 8000
 const PROFILE_LOOKUP_TIMEOUT_MS = 8000
 // Close the reader anyway if its exit animation never reports an end
@@ -187,6 +186,7 @@ export default function BillDetail() {
   const [detail, setDetail] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [notFound, setNotFound] = useState(false)
   const [personalizationError, setPersonalizationError] = useState(false)
   const [personalizeSlow, setPersonalizeSlow] = useState(false)
   const [noProfile, setNoProfile] = useState(false)
@@ -241,6 +241,7 @@ export default function BillDetail() {
     setBill(passedBill)
     setDetail(null)
     setError('')
+    setNotFound(false)
     setPersonalizationError(false)
     setPersonalizeSlow(false)
     setNoProfile(false)
@@ -611,26 +612,19 @@ export default function BillDetail() {
     async function run() {
       setLoading(true)
       try {
-        let url
-        if (isStateRoute) {
-          // State bills resolve from the path alone (no legiscan_id needed).
-          url = `${API_BASE}/api/state-bill/${state}/${type}/${number}`
-            + (session ? `?session=${encodeURIComponent(session)}` : '')
-        } else {
-          const legiscanId = passedBill?.legiscan_bill_id
+        const url = billDetailUrl({
+          congress, state: isStateRoute ? state : undefined, session, type, number,
+          legiscanId: passedBill?.legiscan_bill_id
             || new URLSearchParams(window.location.search).get('legiscan_id')
-            || ''
-          url = legiscanId
-            ? `${API_BASE}/api/bill/${congress}/${type}/${number}?legiscan_id=${legiscanId}`
-            : `${API_BASE}/api/bill/${congress}/${type}/${number}`
-        }
-        // Bounded like the full-text fetch: personalization waits for this
+            || '',
+        })
+        // Bounded (billRequest.js) like the full-text fetch: personalization waits for this
         // request to settle (it carries the stored stage), so a request that
         // never answers would leave the spinner up forever. A timeout lands
         // in the catch below, loading ends, and personalization goes ahead
         // with the bill already on screen. The error message only replaces
         // the page when there's no bill to show (see `error && !bill`).
-        const resp = await fetch(url, { signal: AbortSignal.timeout(DETAIL_FETCH_TIMEOUT_MS) })
+        const resp = await fetchBillDetail(url)
         if (cancelled) return
         if (resp.ok) {
           const data = await resp.json()
@@ -674,6 +668,7 @@ export default function BillDetail() {
             })
           }
         } else {
+          setNotFound(resp.status === 404)
           setError('Could not load bill details.')
         }
       } catch (err) {
@@ -689,6 +684,8 @@ export default function BillDetail() {
 
   function retryDetail() {
     setError('')
+    setNotFound(false)
+    applyRouteMeta(routeMeta(window.location.pathname))
     setLoading(true)
     setDetailAttempt(n => n + 1)
   }
@@ -845,9 +842,15 @@ export default function BillDetail() {
   useEffect(() => {
     const meta = { type, number, title: metaTitle, state: metaState, congress: isStateRoute ? null : congress, latestAction: metaAction }
     // og:title / twitter:title and the descriptions follow, so a shared
-    // link previews this bill, not the homepage.
-    return setPageMeta({ title: billPageTitle(meta), description: billPageDescription(meta) })
+    // link previews this bill, not the homepage. Nothing to undo on the way
+    // out: App sets the next page's tags, often before this page unmounts.
+    setPageMeta({ title: billPageTitle(meta), description: billPageDescription(meta) })
   }, [type, number, metaTitle, metaState, congress, isStateRoute, metaAction])
+  // We have no such bill: nothing here to index.
+  const noRecord = notFound && !bill
+  useEffect(() => {
+    if (noRecord) applyRouteMeta({ ...routeMeta(window.location.pathname), canonical: null, noindex: true })
+  }, [noRecord])
 
   // Sponsors. The API now returns a display-ready `name` plus the pieces that
   // identify the seat, so the page no longer stitches a name out of
@@ -968,8 +971,10 @@ export default function BillDetail() {
         <div className={styles.container}>
           <ErrorState
             headingLevel={1}
-            title="This bill didn’t load"
-            body={error}
+            title={noRecord ? 'Bill not found' : 'This bill didn’t load'}
+            body={noRecord
+              ? 'We don’t have this bill. The number may be mistyped, or the bill may be too new.'
+              : error}
             onRetry={retryDetail}
           />
           <div className={styles.errorBack}>

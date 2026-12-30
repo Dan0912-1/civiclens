@@ -18,7 +18,7 @@ Nonpartisan civic education platform that personalizes U.S. legislation for high
 
 ```bash
 npm run dev        # Starts Vite (5173) + Express (3001) concurrently
-npm run build      # Vite build to dist/
+npm run build      # Vite build to dist/, then scripts/prerender.mjs writes HTML for the public pages
 npm run server     # Express backend only
 npm run cap:sync   # Build + sync to iOS/Android
 ```
@@ -70,6 +70,8 @@ Frontend: `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
 
 ## Architecture Notes
 
+- Every URL is listed in three places that `npm run test:routes` keeps in step: `src/App.jsx`, `src/lib/routes.js` and `vercel.json`. Anything else is a real 404
+- Titles, descriptions and canonicals live in `src/lib/routeMeta.js`; the build writes them into each page's HTML and the app applies them on navigation
 - Anonymous users work fully via sessionStorage; login upgrades seamlessly
 - Bill fetching is interest-weighted using interaction history
 - Claude personalization returns: headline, summary, if_it_passes, if_it_fails, relevance (1-10), topic_tag, civic_actions[]

@@ -77,10 +77,6 @@
   font-weight: 600;
 }
 
-.breadcrumbSkeleton {
-  width: calc(var(--space-8) + var(--space-5));
-}
-
 /* Hero */
 .hero {
   padding-bottom: var(--space-6);
@@ -110,40 +106,6 @@
   line-height: var(--leading-md);
   color: var(--text-secondary);
   margin: 0;
-}
-
-/* Skeleton title and intro on the real line pitch. */
-.titleSkeleton {
-  display: block;
-  margin-bottom: var(--space-4);
-}
-
-.titleSkeleton > span {
-  height: var(--leading-3xl);
-  padding: var(--space-2) 0;
-}
-
-.introSkeleton {
-  display: block;
-}
-
-.introSkeleton > span {
-  gap: 0;
-}
-
-.introSkeleton > span > span {
-  height: var(--leading-md);
-  padding: var(--space-1) 0;
-}
-
-/* Most intros run seven lines on a phone and three at 820px. */
-@media (min-width: 601px) {
-  .introSkeleton > span > span:nth-child(n + 4) {
-    display: none;
-  }
-  .introSkeleton > span > span:nth-child(3) {
-    width: 60%;
-  }
 }
 
 .countLabel {

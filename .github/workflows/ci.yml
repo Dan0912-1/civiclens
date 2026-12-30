@@ -46,8 +46,11 @@ jobs:
       - name: Cross-file duplicate-declaration scan
         run: npm run check:dupes
 
+      - name: Crawler pages answer 200, 404 or 503 correctly
+        run: npm run test:renderer
+
   # --------------------------------------------------------------------------
-  # Frontend still compiles. vite build is what production uses.
+  # Frontend still compiles. npm run build is what production uses.
   # --------------------------------------------------------------------------
   frontend-build:
     name: Frontend build
@@ -66,6 +69,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Every route, redirect, 404 and page title
+        run: npm run test:routes
 
   # --------------------------------------------------------------------------
   # Backend actually boots AND serves. The smoke script now waits for the
