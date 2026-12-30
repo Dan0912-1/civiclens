@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
+import { Capacitor } from '@capacitor/core'
 import { useAuth } from '../context/AuthContext'
 import { loadProfile } from '../lib/userProfile'
 import FeaturedBills, { HeroBill } from '../components/FeaturedBills'
 import TopicLinkList from '../components/TopicLinkList'
 import useFeaturedBills from '../lib/useFeaturedBills'
+import { IOS_APP_STORE_PAGE } from '../lib/appStore'
 import { Button, Chip, Field, Icon, Input } from '../components/ui'
 import styles from './Home.module.css'
 
@@ -24,6 +26,10 @@ const TOPICS = [
 ]
 
 const TOPIC_LINKS = TOPICS.map(t => ({ to: `/topics/${t.id.replace(/_/g, '-')}`, label: t.label, icon: t.id }))
+
+// The App Store link is for website visitors: pointless inside the app, and
+// App Review rejects an Android build that points at Apple's store.
+const isNative = Capacitor.isNativePlatform()
 
 export default function Home() {
   const navigate = useNavigate()
@@ -189,6 +195,33 @@ export default function Home() {
         <h2 id="topics-heading" className={styles.sectionHeading}>Explore by topic</h2>
         <TopicLinkList topics={TOPIC_LINKS} columns={3} />
       </section>
+
+      {/* Teachers, then the iPhone app: two ruled entries */}
+      <div className={styles.teachersWrap}>
+        <div className={`${styles.teachers} ${isNative ? styles.teachersOnly : ''}`}>
+          <section aria-labelledby="teachers-heading">
+            <h2 id="teachers-heading" className={styles.sectionHeading}>For teachers</h2>
+            <p className={styles.teachersText}>
+              Create a class, share a join code, and assign bills for students to
+              read. You can see which students completed each assignment, and
+              optionally connect Google Classroom.
+            </p>
+            <Link className={styles.askLink} to="/classroom">
+              See classrooms
+              <Icon name="arrowRight" size={16} className={styles.linkArrow} />
+            </Link>
+          </section>
+          {!isNative && (
+            <section className={styles.iosApp} aria-labelledby="ios-heading">
+              <h2 id="ios-heading" className={styles.iosHeading}>CapitolKey for iPhone</h2>
+              <a className={styles.askLink} href={IOS_APP_STORE_PAGE} target="_blank" rel="noopener noreferrer">
+                Get the iOS app on the App Store
+                <Icon name="arrowRight" size={16} className={styles.linkArrow} />
+              </a>
+            </section>
+          )}
+        </div>
+      </div>
 
       {/* Closing band */}
       <section className={styles.ctaSection} aria-labelledby="closing-heading">

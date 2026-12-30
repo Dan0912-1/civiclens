@@ -6,6 +6,8 @@ import { initPushIfGranted, setPushNavigate } from './lib/pushNotifications'
 import { flush as flushOfflineQueue } from './lib/offlineQueue'
 import { getApiBase } from './lib/api'
 import { setPageMeta } from './lib/pageMeta'
+import { IOS_APP_STORE_UPDATE_URL } from './lib/appStore'
+import { takeReturnTo } from './lib/returnTo'
 import { isNativePlatform } from './lib/haptics'
 import Onboarding from './components/Onboarding.jsx'
 import Nav from './components/Nav.jsx'
@@ -129,11 +131,8 @@ export default function App() {
   // once the session lands.
   useEffect(() => {
     if (!user) return
-    let target
-    try { target = sessionStorage.getItem('ck_return_to') } catch { /* ignore */ }
-    if (!target) return
-    try { sessionStorage.removeItem('ck_return_to') } catch { /* ignore */ }
-    if (target.startsWith('/') && target !== pathname + window.location.search) {
+    const target = takeReturnTo()
+    if (target && target !== pathname + window.location.search) {
       navigate(target, { replace: true })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -239,7 +238,7 @@ export default function App() {
           Object.assign(p.style, { color: 'var(--white-a11)', marginBottom: 'var(--space-5)', maxWidth: '300px' })
           p.textContent = 'A new version of CapitolKey is available. Please update to continue.'
           const a = document.createElement('a')
-          a.href = 'https://apps.apple.com/app/capitolkey/id6743539498'
+          a.href = IOS_APP_STORE_UPDATE_URL
           Object.assign(a.style, { background: 'var(--amber)', color: 'var(--navy)', padding: '0.75rem 2rem', borderRadius: '12px', fontWeight: '700', textDecoration: 'none' })
           a.textContent = 'Update Now'
           overlay.append(h2, p, a)

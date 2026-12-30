@@ -1,9 +1,12 @@
-import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useState, useEffect, useRef } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { getMyClassrooms, getJoinedClassrooms } from '../lib/classroom'
 import { getGoogleStatus, getGoogleConnectUrl, disconnectGoogle, googleErrorMessage } from '../lib/googleClassroom'
 import { haptic } from '../lib/haptics'
+import { setReturnTo, setSignupReturnTo, clearReturnTo } from '../lib/returnTo'
+import AuthModal from '../components/AuthModal.jsx'
+import ClassroomIntro from '../components/ClassroomIntro.jsx'
 import CreateClassroomModal from '../components/CreateClassroomModal.jsx'
 import { Capacitor } from '@capacitor/core'
 import { Browser } from '@capacitor/browser'
@@ -12,22 +15,64 @@ import styles from './TeacherDashboard.module.css'
 
 const isNative = Capacitor.getPlatform() !== 'web'
 
+// "Sign in to create a class" brings the teacher back here once signed in, by
+// any route (src/lib/returnTo.js); ?create=1 then opens the create dialog.
+const CREATE_PATH = '/classroom?create=1'
+
 export default function TeacherDashboard() {
   const navigate = useNavigate()
-  const { user, getToken } = useAuth()
+  const { user, loading: authLoading, getToken } = useAuth()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [classrooms, setClassrooms] = useState([])
   const [anonClassrooms, setAnonClassrooms] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [showCreate, setShowCreate] = useState(false)
+  const [showAuth, setShowAuth] = useState(false)
   const [codeCopied, setCodeCopied] = useState(null)
   const [googleStatus, setGoogleStatus] = useState(null)
   const [googleBusy, setGoogleBusy] = useState(false)
   const [googleNotice, setGoogleNotice] = useState(null)
 
+  // Keyed on the id: Supabase hands out a new user object on every token
+  // refresh and tab switch, and reloading then closed a half-filled dialog.
+  const userId = user?.id
+  const userIdRef = useRef(userId)
+  userIdRef.current = userId
   useEffect(() => {
+    // Signed out, or another account: never leave the last teacher's classes
+    // and join codes on screen.
+    setClassrooms([])
+    if (!userId) setShowCreate(false)
     loadClassrooms()
-  }, [user])
+  }, [userId])
+
+  // Back from an abandoned Google sign-in: that return is stale.
+  useEffect(() => {
+    if (!authLoading && !userId) clearReturnTo(CREATE_PATH)
+  }, [authLoading, userId])
+
+  const wantsCreate = searchParams.get('create') === '1'
+  useEffect(() => {
+    if (!user) return
+    setShowAuth(false)
+    if (!wantsCreate) return
+    setShowCreate(true)
+    setSearchParams((prev) => { prev.delete('create'); return prev }, { replace: true })
+  }, [user, wantsCreate, setSearchParams])
+
+  function openSignIn() {
+    setReturnTo(CREATE_PATH)
+    setShowAuth(true)
+  }
+
+  // Backing out of the dialog drops the return, so a later sign-in from the
+  // nav doesn't open the create dialog. An email sign-in also closes the
+  // dialog, before App.jsx has necessarily read the return, so that one keeps it.
+  function closeSignIn(result) {
+    if (!result?.signedIn) clearReturnTo(CREATE_PATH)
+    setShowAuth(false)
+  }
 
   async function loadClassrooms() {
     setLoading(true)
@@ -45,9 +90,11 @@ export default function TeacherDashboard() {
         const token = await getToken()
         if (token) {
           const data = await getMyClassrooms(token, { strict: true })
+          if (userIdRef.current !== userId) return
           setClassrooms(data)
         }
       } catch (err) {
+        if (userIdRef.current !== userId) return
         setLoadError(err?.message || 'Could not load your classrooms.')
       }
     }
@@ -155,13 +202,26 @@ export default function TeacherDashboard() {
   const studentClasses = classrooms.filter(c => c.role === 'student')
   const hasAnything = classrooms.length > 0 || anonClassrooms.length > 0
 
-  if (loading) {
+  // Wait for the session check too, or a signed-in teacher's refresh flashes
+  // the signed-out page first.
+  if (loading || authLoading) {
     return (
       <main className={styles.page}>
         <div className={styles.loading}>
           <div className={styles.spinner} />
           <span>Loading classrooms...</span>
         </div>
+      </main>
+    )
+  }
+
+  if (!user && !hasAnything) {
+    return (
+      <main className={styles.page}>
+        <div className={`${styles.container} ${styles.containerWide}`}>
+          <ClassroomIntro onSignIn={openSignIn} />
+        </div>
+        <AuthModal isOpen={showAuth} onClose={closeSignIn} onSignUp={() => setSignupReturnTo(CREATE_PATH)} />
       </main>
     )
   }
@@ -333,7 +393,9 @@ export default function TeacherDashboard() {
 
       </div>
 
-      {showCreate && (
+      {/* Not over a failed load: a teacher who can't see their classes would
+          make them again. */}
+      {showCreate && !loadError && (
         <CreateClassroomModal
           onClose={() => setShowCreate(false)}
           onCreated={handleCreated}

@@ -14,7 +14,9 @@ function isInAppBrowser() {
 
 const isIOS = Capacitor.getPlatform() === 'ios'
 
-export default function AuthModal({ isOpen, onClose }) {
+// onSignUp runs once an account is created and waiting on its confirmation
+// email.
+export default function AuthModal({ isOpen, onClose, onSignUp }) {
   const { signInWithGoogle, signInWithApple, signInWithEmail, signUpWithEmail, resetPassword } = useAuth()
   const [mode, setMode] = useState('signin') // 'signin' | 'signup' | 'forgot'
   const [email, setEmail] = useState('')
@@ -111,7 +113,8 @@ export default function AuthModal({ isOpen, onClose }) {
           setError(friendlyError(error.message))
           setLoading(false)
         } else {
-          handleClose()
+          // Tells the opener this close is a success, not a cancel.
+          handleClose({ signedIn: true })
         }
       } else {
         const { error } = await signUpWithEmail(trimmedEmail, trimmedPassword)
@@ -120,6 +123,7 @@ export default function AuthModal({ isOpen, onClose }) {
           setLoading(false)
         } else {
           setSignupSuccess(true)
+          onSignUp?.()
           setLoading(false)
         }
       }

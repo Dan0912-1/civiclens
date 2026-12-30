@@ -9,6 +9,10 @@
   margin: 0 auto;
 }
 
+.containerWide {
+  max-width: 1040px;
+}
+
 .header {
   display: flex;
   align-items: baseline;
