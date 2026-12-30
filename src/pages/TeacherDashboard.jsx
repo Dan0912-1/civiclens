@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { getMyClassrooms, getJoinedClassrooms } from '../lib/classroom'
 import { getGoogleStatus, getGoogleConnectUrl, disconnectGoogle, googleErrorMessage } from '../lib/googleClassroom'
 import { haptic } from '../lib/haptics'
+import { setReturnTo, setSignupReturnTo, clearReturnTo } from '../lib/returnTo'
 import AuthModal from '../components/AuthModal.jsx'
 import ClassroomIntro from '../components/ClassroomIntro.jsx'
 import CreateClassroomModal from '../components/CreateClassroomModal.jsx'
@@ -14,19 +15,9 @@ import styles from './TeacherDashboard.module.css'
 
 const isNative = Capacitor.getPlatform() !== 'web'
 
-// "Sign in to create a class" sends the teacher back here once signed in, by
-// any route (email in place, Google or Apple through a redirect to the site
-// root). App.jsx reads ck_return_to when the session lands and goes to it;
-// ?create=1 then opens the create dialog.
-const RETURN_KEY = 'ck_return_to'
+// "Sign in to create a class" brings the teacher back here once signed in, by
+// any route (src/lib/returnTo.js); ?create=1 then opens the create dialog.
 const CREATE_PATH = '/classroom?create=1'
-
-function setReturnTo(path) {
-  try {
-    if (path) sessionStorage.setItem(RETURN_KEY, path)
-    else if (sessionStorage.getItem(RETURN_KEY) === CREATE_PATH) sessionStorage.removeItem(RETURN_KEY)
-  } catch { /* storage blocked: the teacher lands on /classroom, signed in */ }
-}
 
 export default function TeacherDashboard() {
   const navigate = useNavigate()
@@ -43,9 +34,23 @@ export default function TeacherDashboard() {
   const [googleBusy, setGoogleBusy] = useState(false)
   const [googleNotice, setGoogleNotice] = useState(null)
 
+  // Keyed on the id: Supabase hands out a new user object on every token
+  // refresh and tab switch, and reloading then closed a half-filled dialog.
+  const userId = user?.id
+  const userIdRef = useRef(userId)
+  userIdRef.current = userId
   useEffect(() => {
+    // Signed out, or another account: never leave the last teacher's classes
+    // and join codes on screen.
+    setClassrooms([])
+    if (!userId) setShowCreate(false)
     loadClassrooms()
-  }, [user])
+  }, [userId])
+
+  // Back from an abandoned Google sign-in: that return is stale.
+  useEffect(() => {
+    if (!authLoading && !userId) clearReturnTo(CREATE_PATH)
+  }, [authLoading, userId])
 
   const wantsCreate = searchParams.get('create') === '1'
   useEffect(() => {
@@ -65,7 +70,7 @@ export default function TeacherDashboard() {
   // nav doesn't open the create dialog. An email sign-in also closes the
   // dialog, before App.jsx has necessarily read the return, so that one keeps it.
   function closeSignIn(result) {
-    if (!result?.signedIn) setReturnTo(null)
+    if (!result?.signedIn) clearReturnTo(CREATE_PATH)
     setShowAuth(false)
   }
 
@@ -85,9 +90,11 @@ export default function TeacherDashboard() {
         const token = await getToken()
         if (token) {
           const data = await getMyClassrooms(token, { strict: true })
+          if (userIdRef.current !== userId) return
           setClassrooms(data)
         }
       } catch (err) {
+        if (userIdRef.current !== userId) return
         setLoadError(err?.message || 'Could not load your classrooms.')
       }
     }
@@ -214,7 +221,7 @@ export default function TeacherDashboard() {
         <div className={`${styles.container} ${styles.containerWide}`}>
           <ClassroomIntro onSignIn={openSignIn} />
         </div>
-        <AuthModal isOpen={showAuth} onClose={closeSignIn} />
+        <AuthModal isOpen={showAuth} onClose={closeSignIn} onSignUp={() => setSignupReturnTo(CREATE_PATH)} />
       </main>
     )
   }
@@ -386,7 +393,9 @@ export default function TeacherDashboard() {
 
       </div>
 
-      {showCreate && (
+      {/* Not over a failed load: a teacher who can't see their classes would
+          make them again. */}
+      {showCreate && !loadError && (
         <CreateClassroomModal
           onClose={() => setShowCreate(false)}
           onCreated={handleCreated}
