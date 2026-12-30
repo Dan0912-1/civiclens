@@ -29,6 +29,32 @@
     <meta name="twitter:description" content="See how real legislation affects your life, personalized to your state, age, and interests." />
     <meta name="twitter:image" content="https://capitolkey.org/og-image.png" />
 
+    <!-- Who runs the site and what it is called, for search engines. Homepage
+         only: scripts/prerender.mjs leaves it out of the other pages. -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://capitolkey.org/#organization",
+            "name": "CapitolKey",
+            "url": "https://capitolkey.org/",
+            "logo": "https://capitolkey.org/logo-512.png",
+            "description": "CapitolKey explains bills from Congress and state legislatures in plain language. It is nonpartisan and free."
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://capitolkey.org/#website",
+            "name": "CapitolKey",
+            "url": "https://capitolkey.org/",
+            "inLanguage": "en-US",
+            "publisher": { "@id": "https://capitolkey.org/#organization" }
+          }
+        ]
+      }
+    </script>
+
     <!-- Content Security Policy. Fonts are self-hosted (bundled woff2 via
          @fontsource, see src/main.jsx), so font-src is 'self' and the
          render-blocking Google Fonts origins are gone entirely.

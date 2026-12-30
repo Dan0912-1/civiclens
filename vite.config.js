@@ -39,6 +39,7 @@ export default defineConfig({
         globIgnores: [
           'og-image.png',
           'apple-touch-icon.png',
+          'og-classroom.png',
         ],
         // Pages come from the network first. The default answered every
         // navigation with the precached index.html, so the first visit after
@@ -101,8 +102,11 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
   build: {
+    // Read by scripts/prerender.mjs, which then removes it from dist/.
+    manifest: true,
     sourcemap: false,
     rollupOptions: {
+      input: { index: 'index.html', 'bill-request': 'src/bill-request.js' },
       output: {
         manualChunks: {
           vendor: ['react', 'react-dom', 'react-router-dom'],

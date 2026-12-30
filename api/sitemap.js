@@ -26,6 +26,7 @@ const SITEMAP_TTL = 1000 * 60 * 60 * 6   // 6h — the bill catalog changes slow
 const STATIC_ROUTES = [
   { path: '/',          changefreq: 'daily',   priority: '1.0' },
   { path: '/search',    changefreq: 'weekly',  priority: '0.8' },
+  { path: '/ask',       changefreq: 'monthly', priority: '0.8' },
   { path: '/classroom', changefreq: 'monthly', priority: '0.9' },
   { path: '/about',     changefreq: 'monthly', priority: '0.7' },
   { path: '/contact',   changefreq: 'monthly', priority: '0.6' },

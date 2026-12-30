@@ -82,17 +82,3 @@
   color: var(--brass-11);
   transition: color var(--dur-fast) var(--ease-out);
 }
-
-/* Skeleton rows on the same line pitch as the real ones. */
-.skeletonRow {
-  padding-right: var(--space-5);
-}
-
-.skeletonLabel {
-  height: var(--leading-base);
-  padding: var(--space-1) 0;
-}
-
-.skeletonDescription {
-  height: var(--leading-sm);
-}

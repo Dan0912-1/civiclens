@@ -18,8 +18,13 @@
 //   • State:   /render/states/:state/:session/:type/:number, resolved from the
 //     bills table by jurisdiction+type+number (+ session slug). The description
 //     names the state, e.g. "California Assembly Bill 1234, 2025-2026 session...".
-// Unknown bills fall back to a valid generic page so a bot always gets clean meta
-// instead of an empty shell.
+//
+// Status codes:
+//   200  the bill exists
+//   404  the bill is confirmed not to exist: a state bill our database looked
+//        up and doesn't have, or a federal one Congress.gov also says is missing
+//   503  we couldn't tell (database or Congress.gov trouble), with Retry-After.
+//        Never a 404: that would drop a real bill from search results.
 
 import { SITE_URL } from './seoConfig.js'
 import { deriveStage } from './billStatus.js'
@@ -199,8 +204,11 @@ ${body.join('\n')}
 // `resolveSummary` (injected from server.js, api/crsFreshness.js) checks the
 // stored CRS against the current text and refreshes it from Congress.gov when
 // it describes replaced text. Without it, a stale CRS is still left out.
+//
+// Returns the row, or null when the database answered and has no such bill.
+// Throws when it couldn't answer.
 async function lookupFederalBill(supabase, congress, type, number, resolveFederalSummary = null) {
-  if (!supabase) return null
+  if (!supabase) throw new Error('storage unavailable')
   const lcType = String(type).toLowerCase()
   const congressBillId = `${congress}-${lcType}-${number}`
   const { data, error } = await supabase
@@ -208,10 +216,7 @@ async function lookupFederalBill(supabase, congress, type, number, resolveFedera
     .select('bill_type, title, description, crs_summary, status_stage, latest_action, latest_action_date, origin_chamber, text_version')
     .eq('congress_bill_id', congressBillId)
     .maybeSingle()
-  if (error) {
-    console.error('[render] bill lookup error:', error.message)
-    return null
-  }
+  if (error) throw new Error(`bill lookup failed: ${error.message}`)
   if (!data) return null
   if (resolveFederalSummary) {
     try {
@@ -222,6 +227,77 @@ async function lookupFederalBill(supabase, congress, type, number, resolveFedera
     }
   }
   return data
+}
+
+const CONFIRM_TTL = 1000 * 60 * 60 // 1h: a bill can be introduced any day
+const CONFIRM_MAX_PER_HOUR = 300   // Congress.gov allows 5,000/h, shared with the sync
+
+/**
+ * Asks Congress.gov whether a federal bill our database lacks exists.
+ * Resolves to { exists: true, title } | { exists: false } | { exists: null },
+ * null being "couldn't tell" (no key, a timeout, rate limiting, any answer
+ * that isn't Congress.gov's own "no such bill").
+ */
+export function createFederalBillCheck({ apiKey, getCache, setCache, fetchImpl = fetch }) {
+  let windowStart = 0
+  let used = 0
+  return async function confirmFederalBill(congress, type, number) {
+    const lcType = String(type).toLowerCase()
+    const cacheKey = `cg-exists-${congress}-${lcType}-${number}`
+    const hit = getCache(cacheKey)
+    if (hit) return hit
+    if (!apiKey) return { exists: null }
+    if (Date.now() - windowStart > CONFIRM_TTL) { windowStart = Date.now(); used = 0 }
+    if (++used > CONFIRM_MAX_PER_HOUR) return { exists: null }
+    try {
+      const resp = await fetchImpl(
+        `https://api.congress.gov/v3/bill/${congress}/${lcType}/${number}?format=json&api_key=${apiKey}`,
+        { signal: AbortSignal.timeout(6000) },
+      )
+      let answer = { exists: null }
+      if (resp.ok) {
+        const bill = (await resp.json())?.bill
+        if (bill) answer = { exists: true, title: bill.title || '' }
+      } else if (resp.status === 404) {
+        // Only Congress.gov's own wording counts, not any proxy's 404.
+        const { error } = await resp.json().catch(() => ({}))
+        if (/no bill matches/i.test(String(error || ''))) answer = { exists: false }
+      }
+      if (answer.exists !== null) setCache(cacheKey, answer, CONFIRM_TTL)
+      return answer
+    } catch (err) {
+      console.error('[render] congress.gov check error:', err.message)
+      return { exists: null }
+    }
+  }
+}
+
+function renderBillMissingHtml() {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Bill not found | CapitolKey</title>
+<meta name="robots" content="noindex" />
+</head>
+<body>
+<h1>Bill not found</h1>
+<p>There is no bill at this address. The number may be mistyped.</p>
+<p><a href="${SITE_URL}/search">Search bills</a> &middot; <a href="${SITE_URL}/">CapitolKey home</a></p>
+</body>
+</html>
+`
+}
+
+function sendMissing(res) {
+  res.set('Cache-Control', 'public, max-age=600, s-maxage=600')
+  res.status(404).send(renderBillMissingHtml())
+}
+
+function sendTryLater(res, html) {
+  res.set({ 'Cache-Control': 'no-store', 'Retry-After': '300' })
+  res.status(503).send(html)
 }
 
 // Build the bot-facing HTML for one state bill. `row` may be null (unknown bill).
@@ -322,25 +398,46 @@ ${body.join('\n')}
 `
 }
 
-// Registers GET /render/bill/:congress/:type/:number. Dependencies injected so
-// this stays decoupled from server.js internals.
-export function registerBillRenderRoutes(app, { supabase, getCache, setCache, resolveFederalSummary = null }) {
+// Registers GET /render/bill/:congress/:type/:number and its state twin.
+// Dependencies injected so this stays decoupled from server.js internals:
+//   confirmFederalBill    createFederalBillCheck() above
+//   cachedStateDescription(legiscanId) → the description from a LegiScan
+//                         detail we already hold, or ''. It must never call
+//                         LegiScan: crawlers visit far more bills than the
+//                         monthly quota allows.
+export function registerBillRenderRoutes(app, {
+  supabase, getCache, setCache, resolveFederalSummary = null,
+  confirmFederalBill = async () => ({ exists: null }),
+  cachedStateDescription = async () => '',
+}) {
   if (!app) return
 
   app.get('/render/bill/:congress/:type/:number', async (req, res) => {
     const { congress, type, number } = req.params
     res.set('Content-Type', 'text/html; charset=utf-8')
 
+    // LegiScan-only bills live at /bill/0/<type>/<n>?legiscan_id=... and are in
+    // neither our table nor Congress.gov, so nothing here can say they're
+    // missing.
+    const legacyId = congress === '0' || Boolean(req.query.legiscan_id)
+
     // Shape guard: never query Supabase on garbage params.
-    if (!/^\d+$/.test(congress) || !/^[a-z]+$/i.test(type) || !/^\d+$/.test(number)) {
-      return res.status(404).send(renderBillHtml({ congress, type, number, bill: null }))
+    if (!/^\d+$/.test(congress) || !/^[a-z]+$/i.test(type) || !/^\d+$/.test(number)
+      || (!legacyId && !BILL_TYPE_LABELS[type.toLowerCase()])) {
+      return sendMissing(res)
     }
 
     const cacheKey = `render-bill-${congress}-${type.toLowerCase()}-${number}`
     try {
       let html = getCache(cacheKey)
       if (!html) {
-        const bill = await lookupFederalBill(supabase, congress, type, number, resolveFederalSummary)
+        let bill = await lookupFederalBill(supabase, congress, type, number, resolveFederalSummary)
+        if (!bill && !legacyId) {
+          const { exists, title } = await confirmFederalBill(congress, type, number)
+          if (exists === false) return sendMissing(res)
+          if (exists !== true) return sendTryLater(res, renderBillHtml({ congress, type, number, bill: null }))
+          bill = { title }
+        }
         html = renderBillHtml({ congress, type, number, bill })
         setCache(cacheKey, html, RENDER_TTL)
       }
@@ -348,8 +445,7 @@ export function registerBillRenderRoutes(app, { supabase, getCache, setCache, re
       res.send(html)
     } catch (e) {
       console.error('[render] error:', e.message)
-      // Always return valid meta rather than an error to a crawler.
-      res.status(200).send(renderBillHtml({ congress, type, number, bill: null }))
+      sendTryLater(res, renderBillHtml({ congress, type, number, bill: null }))
     }
   })
 
@@ -359,14 +455,22 @@ export function registerBillRenderRoutes(app, { supabase, getCache, setCache, re
 
     // Shape guard: never query Supabase on garbage params.
     if (!/^[a-z]{2}$/i.test(state) || !/^[a-z]+$/i.test(type) || !/^\d+$/.test(number)) {
-      return res.status(404).send(renderStateBillHtml({ state, session, type, number, row: null }))
+      return sendMissing(res)
     }
 
     const cacheKey = `render-state-${state.toLowerCase()}-${slugifySession(session)}-${type.toLowerCase()}-${number}`
     try {
       let html = getCache(cacheKey)
       if (!html) {
-        const row = await resolveStateBillRow(supabase, { state, type, number, sessionSlug: session })
+        if (!supabase) throw new Error('storage unavailable')
+        let row = await resolveStateBillRow(supabase, { state, type, number, sessionSlug: session })
+        // Every state page on the site is one of our rows, so a clean "no
+        // rows" is a real 404.
+        if (!row) return sendMissing(res)
+        if (!row.crs_summary && !row.description && row.legiscan_bill_id) {
+          const description = await cachedStateDescription(row.legiscan_bill_id).catch(() => '')
+          row = { ...row, description }
+        }
         html = renderStateBillHtml({ state, session, type, number, row })
         setCache(cacheKey, html, RENDER_TTL)
       }
@@ -374,8 +478,7 @@ export function registerBillRenderRoutes(app, { supabase, getCache, setCache, re
       res.send(html)
     } catch (e) {
       console.error('[render-state] error:', e.message)
-      // Always return valid meta rather than an error to a crawler.
-      res.status(200).send(renderStateBillHtml({ state, session, type, number, row: null }))
+      sendTryLater(res, renderStateBillHtml({ state, session, type, number, row: null }))
     }
   })
 }

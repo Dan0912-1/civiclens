@@ -41,7 +41,7 @@ async function probeBackend() {
 }
 
 export default function OfflineScreen() {
-  const [offline, setOffline] = useState(!navigator.onLine)
+  const [offline, setOffline] = useState(() => navigator.onLine === false)
   const [dismissed, setDismissed] = useState(false)
   // Consecutive-failure counter. A ref (not state) because incrementing it
   // doesn't need to re-render — only crossing FAIL_THRESHOLD does.

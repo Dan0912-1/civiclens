@@ -99,3 +99,35 @@ export function setPageMeta({ title, description } = {}, doc = globalThis.docume
   }
   return () => { for (const restore of restores.reverse()) restore() }
 }
+
+// og:image travels with twitter:image; og:url with the canonical.
+const IMAGE_TAGS = [['property', 'og:image'], ['name', 'twitter:image']]
+
+/**
+ * Applies a routeMeta() result to the document after a navigation. The build
+ * writes the same tags into each page's HTML (scripts/prerender.mjs).
+ */
+export function applyRouteMeta(meta, doc = globalThis.document) {
+  if (!doc?.head) return
+  if (meta.title) setPageMeta({ title: meta.title, description: meta.description }, doc)
+  for (const [attr, key] of IMAGE_TAGS) setHeadMeta(doc, attr, key, `https://capitolkey.org${meta.image}`)
+  setOrRemove(doc, 'meta[property="og:image:alt"]', meta.imageAlt, () => makeEl(doc, 'meta', { property: 'og:image:alt', content: meta.imageAlt }))
+  setOrRemove(doc, 'meta[property="og:url"]', meta.canonical, () => makeEl(doc, 'meta', { property: 'og:url', content: meta.canonical }))
+  setOrRemove(doc, 'link[rel="canonical"]', meta.canonical, () => makeEl(doc, 'link', { rel: 'canonical', href: meta.canonical }))
+  // Not-found pages only. The server already answers them with a 404.
+  setOrRemove(doc, 'meta[name="robots"]', meta.noindex, () => makeEl(doc, 'meta', { name: 'robots', content: 'noindex' }))
+}
+
+function makeEl(doc, tag, attrs) {
+  const el = doc.createElement(tag)
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
+  return el
+}
+
+function setOrRemove(doc, selector, wanted, make) {
+  const existing = doc.head.querySelector(selector)
+  if (!wanted) { existing?.remove(); return }
+  const el = make()
+  if (existing) existing.replaceWith(el)
+  else doc.head.appendChild(el)
+}

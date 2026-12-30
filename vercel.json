@@ -1,8 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "vite build",
+  "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "framework": "vite",
+  "trailingSlash": false,
   "headers": [
     {
       "source": "/((?!assets/|api/|og/|sitemap|render/|.*\\.(?:png|ico|jpg|jpeg|svg|webp|woff2?)$).*)",
@@ -61,26 +62,35 @@
       "headers": [
         { "key": "Content-Type", "value": "application/json" }
       ]
+    },
+    {
+      "source": "/(prerender/.*|404\\.html)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex" }
+      ]
     }
   ],
   "redirects": [
+    {
+      "source": "/:path((?!api/|\\.well-known/).*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.capitolkey.org"
+        }
+      ],
+      "destination": "https://capitolkey.org/:path",
+      "permanent": true
+    },
     { "source": "/classrooms", "destination": "/classroom", "permanent": true },
     { "source": "/classrooms/:path*", "destination": "/classroom/:path*", "permanent": true },
-    { "source": "/faq", "destination": "/about#faq", "permanent": true }
+    { "source": "/faq", "destination": "/about#faq", "permanent": true },
+    { "source": "/educators", "destination": "/classroom", "permanent": true }
   ],
   "rewrites": [
-    {
-      "source": "/api/:path*",
-      "destination": "https://civiclens-production-07ed.up.railway.app/api/:path*"
-    },
-    {
-      "source": "/sitemap.xml",
-      "destination": "https://civiclens-production-07ed.up.railway.app/sitemap.xml"
-    },
-    {
-      "source": "/sitemaps/:path*",
-      "destination": "https://civiclens-production-07ed.up.railway.app/sitemaps/:path*"
-    },
+    { "source": "/api/:path*", "destination": "https://civiclens-production-07ed.up.railway.app/api/:path*" },
+    { "source": "/sitemap.xml", "destination": "https://civiclens-production-07ed.up.railway.app/sitemap.xml" },
+    { "source": "/sitemaps/:path*", "destination": "https://civiclens-production-07ed.up.railway.app/sitemaps/:path*" },
     {
       "source": "/bill/:congress/:type/:number",
       "has": [
@@ -92,10 +102,7 @@
       ],
       "destination": "https://civiclens-production-07ed.up.railway.app/render/bill/:congress/:type/:number"
     },
-    {
-      "source": "/og/bill/:congress/:type/:number",
-      "destination": "https://civiclens-production-07ed.up.railway.app/og/bill/:congress/:type/:number"
-    },
+    { "source": "/og/bill/:congress/:type/:number", "destination": "https://civiclens-production-07ed.up.railway.app/og/bill/:congress/:type/:number" },
     {
       "source": "/states/:state/:session/:type/:number",
       "has": [
@@ -118,9 +125,28 @@
       ],
       "destination": "https://civiclens-production-07ed.up.railway.app/render/topic/:slug"
     },
-    {
-      "source": "/(.*)",
-      "destination": "/index.html"
-    }
+    { "source": "/classroom", "destination": "/prerender/classroom.html" },
+    { "source": "/about", "destination": "/prerender/about.html" },
+    { "source": "/ask", "destination": "/prerender/ask.html" },
+    { "source": "/search", "destination": "/prerender/search.html" },
+    { "source": "/topics", "destination": "/prerender/topics.html" },
+    { "source": "/contact", "destination": "/prerender/contact.html" },
+    { "source": "/privacy", "destination": "/prerender/privacy.html" },
+    { "source": "/terms", "destination": "/prerender/terms.html" },
+    { "source": "/support", "destination": "/prerender/contact.html" },
+    { "source": "/topics/:slug(education|environment|economy|healthcare|technology|housing|immigration|civil-rights|community|student-loans|gun-policy|climate|mental-health|taxes)", "destination": "/prerender/topics/:slug.html" },
+    { "source": "/bill/:congress(\\d+)/:type/:number", "destination": "/prerender/bill.html" },
+    { "source": "/states/:state([a-zA-Z]{2})/:session/:type/:number", "destination": "/prerender/bill.html" },
+    { "source": "/states/:state([a-zA-Z]{2})/:type/:number", "destination": "/prerender/bill.html" },
+    { "source": "/profile", "destination": "/prerender/app.html" },
+    { "source": "/results", "destination": "/prerender/app.html" },
+    { "source": "/bookmarks", "destination": "/prerender/app.html" },
+    { "source": "/settings", "destination": "/prerender/app.html" },
+    { "source": "/admin", "destination": "/prerender/app.html" },
+    { "source": "/__ui", "destination": "/prerender/app.html" },
+    { "source": "/classroom/join", "destination": "/prerender/app.html" },
+    { "source": "/classroom/join/:code", "destination": "/prerender/app.html" },
+    { "source": "/classroom/view/:code", "destination": "/prerender/app.html" },
+    { "source": "/classroom/:id([0-9a-fA-F-]{36})", "destination": "/prerender/app.html" }
   ]
 }
