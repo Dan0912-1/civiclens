@@ -6,7 +6,8 @@
 // `:name(...)` limits what it can be.
 //
 // Adding a page: add its <Route> in App.jsx, its path here, a rewrite in
-// vercel.json, and its title in routeMeta.js.
+// vercel.json, and its title in routeMeta.js. Then run
+// `npm run sync:case-redirects`, so other casings of it work too.
 import { TOPIC_SLUGS } from './topicsMeta.js'
 
 export const ROUTE_PATHS = [

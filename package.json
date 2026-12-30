@@ -24,6 +24,7 @@
     "test:freshness": "node scripts/test-bill-freshness.mjs",
     "test:questions": "node scripts/test-bill-questions.mjs",
     "test:ask-latency": "node scripts/test-ask-latency.mjs",
+    "sync:case-redirects": "node scripts/sync-case-redirects.mjs",
     "test:routes": "node scripts/test-routes.mjs",
     "test:renderer": "node scripts/test-bill-renderer.mjs",
     "test:bill-summary": "node scripts/test-bill-summary.mjs",
