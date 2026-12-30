@@ -61,7 +61,7 @@
 
 .faq summary::before {
   content: '+ ';
-  color: var(--amber);
+  color: var(--brass-11);
   font-weight: 700;
 }
 
@@ -98,6 +98,21 @@
 
 .section p:last-child {
   margin-bottom: 0;
+}
+
+/* Outside sources, in running text: dark brass (5.55:1) and underlined, so
+   the link doesn't rely on color alone. */
+.sourceLink {
+  color: var(--brass-11);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .sourceLink:hover {
+    color: var(--navy);
+  }
 }
 
 /* Neutrality box */
@@ -144,7 +159,7 @@
 .techBadge {
   display: inline-block;
   background: transparent;
-  color: var(--amber-dark);
+  color: var(--brass-11);
   border: 1px solid var(--amber);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -207,7 +222,7 @@
 
 @media (hover: hover) {
   .ctaBtn:hover {
-    background: var(--amber-dark);
+    background: var(--brass-8);
   }
 }
 
@@ -224,6 +239,7 @@
 
 .legal button,
 .legal a {
+  min-height: var(--hit-target);
   color: var(--text-muted);
   background: none;
   border: none;
@@ -238,7 +254,7 @@
 @media (hover: hover) {
   .legal button:hover,
   .legal a:hover {
-    color: var(--amber-dark);
+    color: var(--brass-11);
   }
 }
 

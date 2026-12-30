@@ -111,7 +111,8 @@ export default function AuthModal({ isOpen, onClose }) {
           setError(friendlyError(error.message))
           setLoading(false)
         } else {
-          handleClose()
+          // Tells the opener this close is a success, not a cancel.
+          handleClose({ signedIn: true })
         }
       } else {
         const { error } = await signUpWithEmail(trimmedEmail, trimmedPassword)

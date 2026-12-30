@@ -87,17 +87,17 @@ export default function About() {
           <h2>Data sources and credits</h2>
           <p>
             Federal bill information comes from{' '}
-            <a href="https://www.congress.gov" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--amber)' }}>Congress.gov</a>,
+            <a href="https://www.congress.gov" target="_blank" rel="noopener noreferrer" className={styles.sourceLink}>Congress.gov</a>,
             published by the Library of Congress. State bill information comes
             from{' '}
-            <a href="https://openstates.org" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--amber)' }}>Open States</a>{' '}
+            <a href="https://openstates.org" target="_blank" rel="noopener noreferrer" className={styles.sourceLink}>Open States</a>{' '}
             (Plural) and from{' '}
-            <a href="https://legiscan.com" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--amber)' }}>LegiScan</a>,
+            <a href="https://legiscan.com" target="_blank" rel="noopener noreferrer" className={styles.sourceLink}>LegiScan</a>,
             with bill text retrieved from each state legislature's official website.
           </p>
           <p>
             LegiScan data is used under the{' '}
-            <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--amber)' }}>Creative Commons Attribution 4.0 (CC BY 4.0)</a>{' '}
+            <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer" className={styles.sourceLink}>Creative Commons Attribution 4.0 (CC BY 4.0)</a>{' '}
             license. Legislative data from LegiScan, legiscan.com. We may have
             reformatted or summarized it; LegiScan does not endorse CapitolKey.
           </p>

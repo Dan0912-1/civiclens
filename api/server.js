@@ -83,6 +83,7 @@ import { representativesFor } from './representatives.js'
 import { classifyActionDate, todayIso } from '../src/lib/actionDate.js'
 import { stripMarginLineNumbers } from '../src/lib/billText.js'
 import { capSummaryAtSentence } from '../src/lib/billSummary.js'
+import { IOS_APP_STORE_UPDATE_URL } from '../src/lib/appStore.js'
 import {
   googleConfigured,
   buildConsentUrl,
@@ -1308,7 +1309,6 @@ registerBillOgImageRoutes(app, { supabase, getCache, setCache })
 // get force-updated.
 const CURRENT_VERSION = pkg.version
 const MIN_VERSION = '1.0.0'
-const IOS_APP_STORE_URL = 'https://apps.apple.com/app/capitolkey/id6743539498'
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.danieljacius.capitolkey'
 
 app.get('/api/version', (req, res) => {
@@ -1316,7 +1316,7 @@ app.get('/api/version', (req, res) => {
     currentVersion: CURRENT_VERSION,
     minVersion: MIN_VERSION,
     updateUrl: {
-      ios: IOS_APP_STORE_URL,
+      ios: IOS_APP_STORE_UPDATE_URL,
       android: ANDROID_PLAY_STORE_URL,
     },
   })

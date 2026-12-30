@@ -1,0 +1,147 @@
+/* Signed-out /classroom. Ruled, no cards. Phones stack in reading order;
+   from 900px the student column sits beside the teacher list, so "Join with
+   code" is on the first screen. */
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+}
+
+.header h1 {
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  line-height: var(--leading-2xl);
+  font-weight: 700;
+  color: var(--navy);
+  letter-spacing: -0.02em;
+}
+
+/* Same look as the dashboard's buttons, at the full 44px touch height. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--hit-target);
+  padding: var(--space-2) var(--space-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-press) var(--ease-out);
+}
+
+.primary {
+  background: var(--navy);
+  color: var(--white);
+}
+
+.secondary {
+  width: 100%;
+  background: var(--white);
+  color: var(--navy);
+  border-color: var(--border);
+}
+
+@media (hover: hover) {
+  .primary:hover { background: var(--navy-light); }
+  .secondary:hover { border-color: var(--navy); }
+}
+
+.lead {
+  max-width: 40rem;
+  margin-bottom: var(--space-6);
+  font-family: var(--font-serif);
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+  color: var(--text-secondary);
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+}
+
+.section {
+  border-top: 2px solid var(--navy);
+  padding-top: var(--space-4);
+}
+
+.section h2 {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--navy);
+}
+
+.section p {
+  margin: var(--space-2) 0 var(--space-4);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  color: var(--text-secondary);
+}
+
+.list {
+  margin-top: var(--space-3);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr);
+  column-gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+}
+
+.row dt {
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.row dd {
+  color: var(--text-secondary);
+}
+
+.footnote {
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+
+.footnote a {
+  color: var(--brass-11);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .footnote a:hover { color: var(--navy); }
+}
+
+@media (min-width: 900px) {
+  .columns {
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+    gap: var(--space-7);
+  }
+
+  .row {
+    grid-template-columns: 10rem minmax(0, 1fr);
+    column-gap: var(--space-5);
+  }
+}

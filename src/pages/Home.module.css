@@ -169,6 +169,52 @@
   margin-bottom: var(--space-4);
 }
 
+/* ─── For teachers, and the iPhone app ─── */
+.teachersWrap {
+  border-top: 1px solid var(--border);
+}
+
+.teachers {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--space-7);
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--space-7) var(--space-6);
+}
+
+.teachersOnly {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.teachersText {
+  max-width: 40rem;
+  margin: var(--space-2) 0 var(--space-3);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  color: var(--text-secondary);
+}
+
+.linkArrow {
+  flex-shrink: 0;
+  color: var(--brass-11);
+}
+
+.iosApp {
+  padding-left: var(--space-6);
+  border-left: 1px solid var(--border);
+}
+
+.iosHeading {
+  font-family: var(--font-body);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--navy);
+}
+
 /* ─── Closing band ─── */
 .ctaSection {
   background: var(--navy);
@@ -241,6 +287,15 @@
 }
 
 @media (max-width: 768px) {
+  .teachers {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-5);
+  }
+  .iosApp {
+    padding: var(--space-3) 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
   .ctaRow {
     flex-direction: column;
     align-items: stretch;
@@ -261,7 +316,8 @@
   /* Side-by-side leaves the input too narrow to read what you typed;
      stack them the same way the hero buttons stack. */
   .searchSection,
-  .topics {
+  .topics,
+  .teachers {
     padding: var(--space-7) var(--space-4);
   }
 
