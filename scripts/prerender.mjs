@@ -124,7 +124,8 @@ const FONTS = {
 }
 function fontTags(names) {
   return names.map((name) => {
-    const asset = manifest[`node_modules/${FONTS[name]}`]
+    // By suffix: a linked node_modules puts another path in front.
+    const asset = manifest[Object.keys(manifest).find((key) => key.endsWith(`node_modules/${FONTS[name]}`))]
     if (!asset) throw new Error(`[prerender] ${FONTS[name]} is not in the build manifest`)
     return `<link rel="preload" as="font" type="font/woff2" crossorigin href="/${asset.file}">`
   })

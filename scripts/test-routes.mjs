@@ -35,7 +35,9 @@ const bare = (p) => p.replace(/\([^)]*\)/g, '')
 
 test('App.jsx and src/lib/routes.js list the same routes', () => {
   const inApp = [...app.matchAll(/<Route path="([^"]+)"/g)].map((m) => m[1])
-  assert.deepEqual(inApp.sort(), ROUTE_PATHS.map(bare).sort())
+  // App.jsx has one route for every topic.
+  const listed = new Set(ROUTE_PATHS.map((p) => (p.startsWith('/topics/') ? '/topics/:slug' : bare(p))))
+  assert.deepEqual(inApp.sort(), [...listed].sort())
 })
 test('vercel.json serves every route in src/lib/routes.js, with the same limits', () => {
   const served = new Set([
@@ -52,8 +54,7 @@ test('the build writes the pages vercel.json serves', () => {
   assert.equal(vercel.buildCommand, 'npm run build')
   for (const { destination } of vercel.rewrites) {
     if (!destination.startsWith('/')) continue
-    const files = destination.includes(':slug') ? TOPIC_SLUGS.map((s) => destination.replace(':slug', s)) : [destination]
-    for (const f of files) assert.ok(existsSync(join(ROOT, 'dist', f)), `${f} was not built`)
+    assert.ok(existsSync(join(ROOT, 'dist', destination)), `${destination} was not built`)
   }
 })
 
@@ -63,6 +64,7 @@ const VALID = {
   '/': 'index.html',
   ...Object.fromEntries(Object.keys(PUBLIC_PAGES).map((p) => [p, `prerender${p}.html`])),
   ...Object.fromEntries(TOPIC_SLUGS.map((s) => [`/topics/${s}`, `prerender/topics/${s}.html`])),
+  '/topics/Education': 'prerender/topics/education.html',
   '/support': 'prerender/contact.html',
   '/bill/119/hr/1': 'prerender/bill.html',
   '/bill/119/hjres/152': 'prerender/bill.html',

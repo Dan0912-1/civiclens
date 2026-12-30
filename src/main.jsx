@@ -1,6 +1,6 @@
 // Must stay the first import: fills browser gaps before any other module runs.
 import './lib/polyfills'
-import React from 'react'
+import React, { useEffect } from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { Analytics } from '@vercel/analytics/react'
@@ -160,6 +160,12 @@ onIdle(() => {
 const root = document.getElementById('root')
 markPrerendered(root)
 
+// Last in the tree, so its effect runs after every page's own first effects.
+function AfterFirstRender({ run }) {
+  useEffect(run, [run])
+  return null
+}
+
 function start() {
   const restoreInput = arrivedPrerendered() ? keepTypedInput(root) : null
   ReactDOM.createRoot(root).render(
@@ -171,13 +177,13 @@ function start() {
             <App />
             <Analytics />
             <SpeedInsights />
+            {restoreInput && <AfterFirstRender run={restoreInput} />}
             </ToastProvider>
           </AuthProvider>
         </BrowserRouter>
       </ErrorBoundary>
     </React.StrictMode>
   )
-  if (restoreInput) requestAnimationFrame(() => setTimeout(restoreInput))
 }
 
 // A page with its HTML already on screen waits for its own code, then swaps

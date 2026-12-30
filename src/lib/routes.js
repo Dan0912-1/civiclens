@@ -16,7 +16,8 @@ export const ROUTE_PATHS = [
   '/search',
   '/ask',
   '/topics',
-  `/topics/:slug(${TOPIC_SLUGS.join('|')})`,
+  // One each: vercel.json ignores case in a path but not in the file it names.
+  ...TOPIC_SLUGS.map((slug) => `/topics/${slug}`),
   '/bill/:congress(\\d+)/:type/:number',
   '/states/:state([a-zA-Z]{2})/:session/:type/:number',
   '/states/:state([a-zA-Z]{2})/:type/:number',

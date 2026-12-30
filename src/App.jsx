@@ -123,9 +123,9 @@ export default function App() {
   }, [user])
 
   // Title, description, canonical and share tags for the page on screen
-  // (src/lib/routeMeta.js). Keyed on the rendered location, not the URL: during
-  // a crossfade the old page is still mounted, and a bill page puts back the
-  // tags it changed when it unmounts, which must happen first.
+  // (src/lib/routeMeta.js). Keyed on the rendered location, not the URL, which
+  // changes before a crossfade has swapped the page. A bill page then adds its
+  // own title and description (BillDetail.jsx).
   useEffect(() => { applyRouteMeta(routeMeta(routeLocation.pathname)) }, [routeLocation.pathname])
 
   // Hide splash screen after a brief branded moment. No haptic here: nothing

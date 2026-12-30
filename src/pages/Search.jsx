@@ -531,7 +531,8 @@ export default function Search() {
 
         {/* Search card */}
         <Card variant="ruled" padding="md" className={styles.searchCard}>
-          <form className={styles.searchForm} onSubmit={handleSubmit} noValidate role="search">
+          {/* A plain GET form, so it also works before the app has loaded. */}
+          <form className={styles.searchForm} action="/search" method="get" onSubmit={handleSubmit} noValidate role="search">
             <Field
               label="Search bills"
               hideLabel
@@ -543,6 +544,7 @@ export default function Search() {
               <Input
                 ref={inputRef}
                 type="search"
+                name="q"
                 icon="search"
                 size="lg"
                 enterKeyHint="search"

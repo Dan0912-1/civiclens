@@ -128,7 +128,8 @@ export default function Contact() {
 
             {error && <p className={styles.error}>{error}</p>}
 
-            <button className={styles.submitBtn} type="submit" disabled={submitting}>
+            {/* Off in the build-time HTML: sending needs the app running. */}
+            <button className={styles.submitBtn} type="submit" disabled={submitting || import.meta.env.SSR}>
               {submitting ? 'Sending...' : 'Send Message'}
             </button>
           </form>

@@ -418,8 +418,9 @@ export function registerBillRenderRoutes(app, {
 
     // LegiScan-only bills live at /bill/0/<type>/<n>?legiscan_id=... and are in
     // neither our table nor Congress.gov, so nothing here can say they're
-    // missing.
-    const legacyId = congress === '0' || Boolean(req.query.legiscan_id)
+    // missing. A federal link can carry an id too; Congress.gov knows those.
+    const legacyId = congress === '0'
+      || Boolean(req.query.legiscan_id && !BILL_TYPE_LABELS[type.toLowerCase()])
 
     // Shape guard: never query Supabase on garbage params.
     if (!/^\d+$/.test(congress) || !/^[a-z]+$/i.test(type) || !/^\d+$/.test(number)

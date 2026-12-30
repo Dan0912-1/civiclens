@@ -91,8 +91,11 @@ await test('federal: impossible bill types are 404 without asking anyone', async
   const r = await get('/render/bill/119/zz/1', { supabase: broken, congress: missing })
   assert.equal(r.status, 404); assert.equal(r.calls, 0)
 })
+await test('federal: a LegiScan id in the link does not hide a missing bill', async () => {
+  assert.equal((await get('/render/bill/119/hr/99999999?legiscan_id=1', { supabase: none, congress: missing })).status, 404)
+})
 await test('LegiScan-only links are never 404', async () => {
-  for (const p of ['/render/bill/0/sb/89', '/render/bill/0/sb/89?legiscan_id=1', '/render/bill/119/hr/9?legiscan_id=1']) {
+  for (const p of ['/render/bill/0/sb/89', '/render/bill/0/sb/89?legiscan_id=1', '/render/bill/119/hb/9?legiscan_id=1']) {
     assert.equal((await get(p, { supabase: none, congress: missing })).status, 200, p)
   }
 })
