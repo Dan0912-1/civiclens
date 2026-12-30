@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createResolver } from './lib/vercel-routes.mjs'
+import { caseRedirects, isCaseRedirect } from './lib/case-redirects.mjs'
 import { ROUTE_PATHS, isKnownPath } from '../src/lib/routes.js'
 import { PUBLIC_PAGES, routeMeta } from '../src/lib/routeMeta.js'
 import { TOPIC_SLUGS } from '../src/lib/topicsMeta.js'
@@ -64,7 +65,6 @@ const VALID = {
   '/': 'index.html',
   ...Object.fromEntries(Object.keys(PUBLIC_PAGES).map((p) => [p, `prerender${p}.html`])),
   ...Object.fromEntries(TOPIC_SLUGS.map((s) => [`/topics/${s}`, `prerender/topics/${s}.html`])),
-  '/topics/Education': 'prerender/topics/education.html',
   '/support': 'prerender/contact.html',
   '/bill/119/hr/1': 'prerender/bill.html',
   '/bill/119/hjres/152': 'prerender/bill.html',
@@ -89,7 +89,6 @@ const VALID = {
   '/classroom?google=connected': 'prerender/classroom.html',
   '/search?q=student%20loans&tab=state&state=CT': 'prerender/search.html',
   '/search?ask=1': 'prerender/search.html',
-  '/Classroom': 'prerender/classroom.html',
 }
 for (const [url, file] of Object.entries(VALID)) {
   test(`200 ${url}`, () => {
@@ -176,6 +175,107 @@ for (const [url, opts, location] of [
     assert.equal(r.location, location)
   })
 }
+// ── Any casing of an address reaches the page ───────────────────────────────
+
+test('vercel.json has the any-casing redirects (npm run sync:case-redirects)', () => {
+  const generated = vercel.redirects.filter(isCaseRedirect)
+  assert.deepEqual(generated, caseRedirects(vercel.redirects.filter((r) => !isCaseRedirect(r))))
+})
+test('the model is case-sensitive, as Vercel is', () => {
+  // No redirect covers these, so only a loose model would answer them.
+  for (const url of ['/API/health', '/Sitemap.xml', '/SW.js', '/.Well-Known/assetlinks.json']) {
+    assert.equal(resolve(url).status, 404, url)
+  }
+})
+
+/** Follows redirects the way a browser does. */
+function follow(url, opts = {}) {
+  let at = url, host = opts.host, hops = 0
+  for (;;) {
+    const r = resolve(at, { ...opts, host })
+    if (!r.location) return { ...r, url: at, hops }
+    assert.ok(++hops <= 4, `redirect loop at ${at}`)
+    const next = new URL(r.location, `https://${host || 'capitolkey.org'}`)
+    host = next.host
+    at = next.pathname + next.search
+  }
+}
+
+const CASINGS = {
+  upper: (w) => w.toUpperCase(),
+  capitalised: (w) => w.replace(/[a-z]+/g, (x) => x[0].toUpperCase() + x.slice(1)),
+  'first only': (w) => w.replace(/[a-z]/, (c) => c.toUpperCase()),
+  'last only': (w) => w.replace(/[a-z](?=[^a-z]*$)/, (c) => c.toUpperCase()),
+  mixed: (w) => [...w].map((c, i) => (i % 2 ? c.toUpperCase() : c)).join(''),
+}
+// Mixed-case values that must arrive untouched.
+const VALUES = {
+  congress: '119', state: 'cT', session: '2025-2026a', type: 'hJres', number: '152',
+  code: 'aBc12Z', id: '3F2b8c1e-9D4a-4c6b-8f0e-1a2B3c4d5E6f',
+}
+const QUERY = '?q=Student%20Loans&Gcr=aBcD&utm_source=X'
+const MOVED = { '/educators': '/classroom', '/classrooms': '/classroom', '/faq': '/about' }
+
+for (const route of ROUTE_PATHS.filter((p) => p !== '/')) {
+  const [, words, params = ''] = /^([^:]*[^:/])(\/:.*)?$/.exec(route)
+  const rest = bare(params).replace(/:([a-z]+)/g, (_, name) => VALUES[name])
+  test(`${route} in its own casing does not redirect for casing`, () => {
+    const r = follow(words + rest + QUERY)
+    assert.equal(r.status, 200)
+    assert.equal(r.hops, MOVED[route] ? 1 : 0)
+  })
+  for (const [name, recase] of Object.entries(CASINGS)) {
+    const url = recase(words) + rest
+    test(`any casing: ${url} (${name})`, () => {
+      assert.notEqual(url, words + rest)
+      for (const userAgent of [BROWSER, GOOGLEBOT]) {
+        const first = resolve(url + QUERY, { userAgent })
+        assert.equal(first.status, 308)
+        const r = follow(url + QUERY, { userAgent })
+        assert.equal(r.status, 200)
+        assert.equal(r.hops, 1)
+        // Same page, same values, same query, to the letter.
+        assert.equal(r.url, (MOVED[route] || words) + rest + QUERY)
+        assert.equal(r.proxy || page(r), resolve(r.url, { userAgent }).proxy || page(resolve(r.url)))
+      }
+      // With a trailing slash, and on www, it takes more hops and still lands.
+      for (const [u, host] of [[`${url}/`], [url, WWW.host], [`${url}/`, WWW.host]]) {
+        const r = follow(u + QUERY, { host })
+        assert.equal(r.status, 200)
+        assert.equal(r.url, (MOVED[route] || words) + rest + QUERY)
+      }
+    })
+  }
+}
+test('the addresses reported from production', () => {
+  for (const [from, to] of Object.entries({
+    '/Classroom': '/classroom',
+    '/ABOUT': '/about',
+    '/topics/Education': '/topics/education',
+    '/Search?q=climate': '/search?q=climate',
+    '/classroom/Join/ABC123': '/classroom/join/ABC123',
+    '/Classroom/join/ABC123': '/classroom/join/ABC123',
+    '/Classrooms/join/ABC123': '/classroom/join/ABC123',
+  })) {
+    const r = follow(from)
+    assert.equal(r.status, 200, from)
+    assert.equal(r.url, to)
+  }
+})
+test('other casings do not make unknown addresses, files or the API match', () => {
+  for (const url of [
+    '/Nope', '/Classroom.', '/Classroom/Nope', '/Topics/Nope', '/TOPICS/Education/extra', '/About/Team', '/Bill/119',
+    '/Bill/abc/hr/1', '/States/connecticut/2026/hb/1', '/Abouts', '/xAbout', '/x/About', '/API/health', '/Assets/index.js',
+    '/assets/Index-AbC123.js', '/404', '/Index.html', '/OG-image.png',
+  ]) {
+    const r = resolve(url)
+    assert.equal(r.status, 404, url)
+    assert.equal(r.location, undefined, url)
+  }
+  for (const url of ['/api/Bill/119/HR/1', '/api/classroom/ABC', '/og/bill/119/HR/1']) {
+    assert.ok(resolve(url).proxy?.includes(url), url)
+  }
+})
 test('www keeps answering the app-link files and the API itself', () => {
   assert.equal(resolve('/.well-known/apple-app-site-association', WWW).status, 200)
   assert.ok(resolve('/api/health', WWW).proxy)

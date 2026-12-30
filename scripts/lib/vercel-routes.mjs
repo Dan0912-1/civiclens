@@ -1,7 +1,8 @@
 // Answers "what would Vercel do with this request?" from vercel.json and
 // dist/, using Vercel's own compiler for the config (@vercel/routing-utils).
 // Covers what vercel.json uses: redirects, files, rewrites, `has` on host and
-// user-agent, and 404.html. Paths ignore case, as Vercel's do. Used by scripts/test-routes.mjs.
+// user-agent, and 404.html. Paths are case-sensitive, as they are on Vercel
+// (seen on the live site). Used by scripts/test-routes.mjs.
 import { getTransformedRoutes } from '@vercel/routing-utils'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -43,7 +44,7 @@ export function createResolver(root) {
     const headers = {}
     const ctx = { host, userAgent }
     for (const route of routes.slice(0, files < 0 ? routes.length : files)) {
-      const m = new RegExp(route.src, 'i').exec(pathname)
+      const m = new RegExp(route.src).exec(pathname)
       if (!m || !hasAll(route, ctx)) continue
       if (route.status >= 300 && route.status < 400) {
         const [target, hash] = fill(route.headers.Location, m).split('#')
@@ -56,7 +57,7 @@ export function createResolver(root) {
     if (direct) return { status: 200, file: direct, headers }
     for (const route of files < 0 ? [] : routes.slice(files + 1)) {
       if (!route.src || !route.dest) continue
-      const m = new RegExp(route.src, 'i').exec(pathname)
+      const m = new RegExp(route.src).exec(pathname)
       if (!m || !hasAll(route, ctx)) continue
       const dest = fill(route.dest, m)
       if (/^https?:/.test(dest)) {
