@@ -64,7 +64,6 @@ const VALID = {
   '/': 'index.html',
   ...Object.fromEntries(Object.keys(PUBLIC_PAGES).map((p) => [p, `prerender${p}.html`])),
   ...Object.fromEntries(TOPIC_SLUGS.map((s) => [`/topics/${s}`, `prerender/topics/${s}.html`])),
-  '/topics/Education': 'prerender/topics/education.html',
   '/support': 'prerender/contact.html',
   '/bill/119/hr/1': 'prerender/bill.html',
   '/bill/119/hjres/152': 'prerender/bill.html',
@@ -89,7 +88,6 @@ const VALID = {
   '/classroom?google=connected': 'prerender/classroom.html',
   '/search?q=student%20loans&tab=state&state=CT': 'prerender/search.html',
   '/search?ask=1': 'prerender/search.html',
-  '/Classroom': 'prerender/classroom.html',
 }
 for (const [url, file] of Object.entries(VALID)) {
   test(`200 ${url}`, () => {
@@ -159,6 +157,8 @@ for (const url of [
 
 const WWW = { host: 'www.capitolkey.org' }
 for (const [url, opts, location] of [
+  // Vercel's paths are case-sensitive; the likeliest slip still gets there.
+  ...Object.keys(PUBLIC_PAGES).map((p) => [`/${p[1].toUpperCase()}${p.slice(2)}?utm_source=x`, {}, `${p}?utm_source=x`]),
   ['/about/', {}, '/about'],
   ['/classroom/?utm_source=newsletter&utm_medium=email', {}, '/classroom?utm_source=newsletter&utm_medium=email'],
   ['/bill/119/hr/1/', {}, '/bill/119/hr/1'],
