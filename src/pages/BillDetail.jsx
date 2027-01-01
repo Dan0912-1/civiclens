@@ -1434,7 +1434,7 @@ export default function BillDetail() {
 
         {/* Bill metadata from detail API. A state bill with nothing on file
             (no sponsor, dates or committees) gets no empty card. */}
-        {detail && (sponsorLine || detail.cosponsors?.count > 0 || detail.policyArea?.name
+        {detail && (detail.detailsPending || sponsorLine || detail.cosponsors?.count > 0 || detail.policyArea?.name
           || detail.introducedDate || detail.committees?.names?.length > 0 || detail.committees?.count > 0) && (
           <Card as="section" variant="ruled" className={styles.metaSection} aria-labelledby="bill-details-heading">
             <h2 id="bill-details-heading" className={styles.sectionHeading}>Bill details</h2>
@@ -1476,6 +1476,11 @@ export default function BillDetail() {
                 </div>
               )}
             </dl>
+            {/* A state bill answered from our stored copy while LegiScan is
+                still replying (api/server.js /api/state-bill). */}
+            {detail.detailsPending && (
+              <p className={styles.sourceNote}>More details are still loading. Refresh in a moment.</p>
+            )}
           </Card>
         )}
 

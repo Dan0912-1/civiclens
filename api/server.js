@@ -33,7 +33,7 @@ import { loadPDFParse } from './pdfLoader.js'
 import {
   ASK_TOTAL_DEADLINE_MS, ASK_GROQ_TIMEOUT_MS, ASK_MAX_ATTEMPTS, ASK_LIVE_TEXT_TIMEOUT_MS,
   createDeadline, canStartAttempt, retryPauseMs, clipTimeoutMs, resolveStateQuestionText,
-  createAskTimings, formatServerTiming, formatAskTimingLog,
+  createAskTimings, formatServerTiming, formatAskTimingLog, settleWithin,
 } from './askLatency.js'
 import { verifyAccessToken } from './authVerify.js'
 import { registerSitemapRoutes } from './sitemap.js'
@@ -349,6 +349,18 @@ function userOrIpKey(req, res) {
 const legislationLimiter = rateLimit({
   windowMs: 60 * 1000,     // 1 minute
   max: 150,                 // ~one class period of anonymous students, with retries
+  keyGenerator: userOrIpKey,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests — please wait a moment and try again.' },
+})
+
+// Browsing our own bills table (topic pages and their filters). It never calls
+// LegiScan or an AI provider, so it gets its own, roomier bucket: a class
+// filtering lists can't use up the allowance search and the feed share.
+const browseLimiter = rateLimit({
+  windowMs: 60 * 1000,      // 1 minute
+  max: 600,                  // ~30 anonymous students x 20 page or filter loads
   keyGenerator: userOrIpKey,
   standardHeaders: true,
   legacyHeaders: false,
@@ -759,6 +771,11 @@ const cache = new Map()
 const CACHE_TTL = 1000 * 60 * 60 // 1 hour (default for bill details, search, etc.)
 const SEARCH_OUTAGE_CACHE_TTL = 1000 * 60 // 1 minute: local answers given while LegiScan is down
 const FEED_CACHE_TTL = 1000 * 60 * 60 * 4 // 4 hours for legislation feeds (bills change slowly)
+// How long a state bill page waits for LegiScan before answering from our row.
+const STATE_ENRICH_DEADLINE_MS = 2000
+// A state bill page whose LegiScan call failed: held briefly, so the next views
+// don't each retry the call, and not for the hour a complete page is held.
+const STATE_FALLBACK_CACHE_TTL = 1000 * 60 * 5
 const CACHE_MAX_SIZE = 5000 // ~tens of MB worst case; Railway container has plenty of headroom
 
 function getCache(key) {
@@ -1216,6 +1233,12 @@ async function unpinBillForAssignment(billId) {
 // ─── Local bills DB query ─────────────────────────────────────────────────────
 // Queries the pre-populated bills table instead of hitting LegiScan at runtime.
 // Returns bills in the same shape that transformLegiScanBill/StateBill produces.
+
+// The columns a feed card is built from, and no more: `bills` also holds the
+// full bill text and other large columns, which the feed would pull for every
+// row and then throw away. A property read off a feed row must be listed here.
+const FEED_BILL_COLUMNS = 'id, jurisdiction, session, bill_type, bill_number, title, topics, status_stage, latest_action, latest_action_date, origin_chamber, url, updated_at, legiscan_bill_id, text_version'
+
 async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searchTerms) {
   if (!supabase) return []
 
@@ -1223,23 +1246,21 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
     // Fetch federal bills matching user's interest topics
     // Filter on feed_eligible so the feed only sees curated bills with full_text.
     // Ordering by feed_priority_score surfaces stage+recency+depth winners first.
-    const { data: federalBills, error: fedErr } = await supabase
+    const federalQuery = supabase
       .from('bills')
-      .select('*')
+      .select(FEED_BILL_COLUMNS)
       .eq('jurisdiction', 'US')
       .eq('feed_eligible', true)
       .overlaps('topics', interests)
       .order('feed_priority_score', { ascending: false })
       .limit(30)
 
-    if (fedErr) { console.error('[localDB] Federal query error:', fedErr.message); return [] }
-
     // Fetch discovery bills (topics NOT in user's interests) for diversity
     const allTopics = ['education', 'environment', 'economy', 'healthcare', 'technology', 'housing', 'immigration', 'civil_rights', 'community']
     const discoveryTopics = allTopics.filter(t => !interests.includes(t))
-    const { data: discoveryBills } = await supabase
+    const discoveryQuery = supabase
       .from('bills')
-      .select('*')
+      .select(FEED_BILL_COLUMNS)
       .eq('jurisdiction', 'US')
       .eq('feed_eligible', true)
       .overlaps('topics', discoveryTopics.slice(0, 3))
@@ -1258,22 +1279,35 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
     // to any state bill with full_text + interest overlap, ordered by recency.
     // Quality is slightly lower (no ranker stage/recency scoring) but the tab
     // is never empty when the DB has real state material for this user.
-    let stateBills = []
-    if (userState && userState !== 'US') {
-      const { data: primaryState } = await supabase
+    const wantsState = Boolean(userState && userState !== 'US')
+    const primaryStateQuery = wantsState
+      ? supabase
         .from('bills')
-        .select('*')
+        .select(FEED_BILL_COLUMNS)
         .eq('jurisdiction', userState)
         .eq('feed_eligible', true)
         .overlaps('topics', interests)
         .order('feed_priority_score', { ascending: false })
         .limit(20)
+      : null
+
+    // The three are independent, so they run together.
+    const [
+      { data: federalBills, error: fedErr },
+      { data: discoveryBills },
+      { data: primaryState },
+    ] = await Promise.all([federalQuery, discoveryQuery, primaryStateQuery || { data: [] }])
+
+    if (fedErr) { console.error('[localDB] Federal query error:', fedErr.message); return [] }
+
+    let stateBills = []
+    if (wantsState) {
       stateBills = primaryState || []
 
       if (stateBills.length < 3) {
         const { data: broadState } = await supabase
           .from('bills')
-          .select('*')
+          .select(FEED_BILL_COLUMNS)
           .eq('jurisdiction', userState)
           .not('full_text', 'is', null)
           .gte('text_word_count', 150)
@@ -1314,11 +1348,6 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
         // when somebody happens to open that bill's page. Stripped before the
         // response (see the internal-field delete list).
         _topics: row.topics || [],
-        // Extra fields from local DB that help personalization skip API calls
-        _localText: row.full_text || null,
-        _localCrsSummary: row.crs_summary || null,
-        _localTextWordCount: row.text_word_count || 0,
-        _localTextVersion: row.text_version || null,
       }
     }
 
@@ -1373,7 +1402,7 @@ registerBillRenderRoutes(app, {
 // bot-only /render/topic/:slug with per-topic meta + JSON-LD + a crawlable bill
 // list. A Vercel rewrite routes bot user-agents for /topics/* to the renderer;
 // humans get the page built by scripts/prerender.mjs. Topic URLs are also in the sitemap.
-registerTopicRoutes(app, { supabase, getCache, setCache, limiter: legislationLimiter })
+registerTopicRoutes(app, { supabase, getCache, setCache, limiter: browseLimiter })
 
 // ─── SEO: per-bill Open Graph share-card images ─────────────────────────────
 // Serves /og/bill/* as a branded 1200x630 PNG so shared bill links unfurl
@@ -1643,7 +1672,7 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
         try {
           const { data: anyBills } = await supabase
             .from('bills')
-            .select('*')
+            .select(FEED_BILL_COLUMNS)
             .eq('feed_eligible', true)
             .order('updated_at', { ascending: false })
             .limit(20)
@@ -1668,10 +1697,6 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
                 isStateBill: isState,
                 statusStage: rowStage(row),
                 textVersion: row.text_version || null, // "Passed both, versions differ" on the dots
-                _localText: row.full_text || null,
-                _localCrsSummary: row.crs_summary || null,
-                _localTextWordCount: row.text_word_count || 0,
-                _localTextVersion: row.text_version || null,
               }
             })
             fallbackUsed = 'local_recent'
@@ -1769,10 +1794,6 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
     // because they're a function of this specific request's random discovery
     // pick + the current user's interaction history; baking them into a 4-hour
     // shared cache would freeze one user's discovery slate for everyone.
-    // The _local* fields (full bill text + CRS summary) are stripped too —
-    // they were ~98% of the response payload (~410 KB of a 418 KB response)
-    // and nothing client-side reads them; both the personalize endpoints and
-    // the background prefetch/speculative paths fetch text from our own DB.
     for (const bill of balanced) {
       bill.rankScore = bill._score
       // Keep recommendReason for frontend badges
@@ -1781,10 +1802,6 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
       delete bill._isEmerging
       delete bill._topicTag
       delete bill._topics
-      delete bill._localText
-      delete bill._localCrsSummary
-      delete bill._localTextWordCount
-      delete bill._localTextVersion
     }
 
 
@@ -2537,9 +2554,24 @@ app.get('/api/state-bill/:state/:type/:number', billDetailLimiter, async (req, r
 
     // Best-effort enrichment with the full LegiScan detail (cached). Never let a
     // LegiScan hiccup turn into an empty page — the floor payload already renders.
+    // The call can queue behind the LegiScan rate gate, so the page waits only
+    // briefly. The call carries on and fills the shared cache for the next view;
+    // views that arrive meanwhile join it instead of starting their own.
+    let enrichFailed = false
     if (row.legiscan_bill_id && LEGISCAN_KEY) {
       try {
-        const data = await cachedGetBill(row.legiscan_bill_id)
+        const enrichment = dedup(`getbill-${row.legiscan_bill_id}`, () => cachedGetBill(row.legiscan_bill_id))
+        const { value: data, error, timedOut } = await settleWithin(enrichment, STATE_ENRICH_DEADLINE_MS)
+        if (timedOut) {
+          const stored = { bill: { ...bill } }
+          enrichment.catch(err => {
+            console.error('[state-bill] late enrich error:', err.message)
+            setCache(cacheKey, stored, STATE_FALLBACK_CACHE_TTL)
+          })
+          // Not cached: the next view should get the full page.
+          return res.json({ bill: { ...bill, detailsPending: true } })
+        }
+        if (error) throw error
         const b = data.bill || {}
         Object.assign(bill, {
           title: b.title || bill.title,
@@ -2563,12 +2595,13 @@ app.get('/api/state-bill/:state/:type/:number', billDetailLimiter, async (req, r
           ...transformBillTimeline(b, { storedStage: bill.statusStage, originChamber: bill.originChamber || type }),
         })
       } catch (err) {
+        enrichFailed = true
         console.error('[state-bill] enrich error:', err.message)
       }
     }
 
     const result = { bill }
-    setCache(cacheKey, result)
+    setCache(cacheKey, result, enrichFailed ? STATE_FALLBACK_CACHE_TTL : undefined)
     res.json(result)
   } catch (err) {
     console.error('[state-bill] error:', err.message)
