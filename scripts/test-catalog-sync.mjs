@@ -82,7 +82,7 @@ const oldSession = `${year - 2}${year - 1}`
 const table = [
   { id: 'a', jurisdiction: 'CA', bill_type: 'ab', bill_number: 1, session: oldSession, legiscan_bill_id: 11, title: 'Old AB 1', change_hash: 'x' },
   { id: 'b', jurisdiction: 'CA', bill_type: 'ab', bill_number: 2, session: oldSession, legiscan_bill_id: 22, title: 'Overwritten AB 2', change_hash: 'x' },
-  { id: 'c', jurisdiction: 'CA', bill_type: 'ab', bill_number: 3, session: `${year}${year + 1}`, legiscan_bill_id: null, title: 'Open States AB 3', change_hash: null },
+  { id: 'c', jurisdiction: 'CA', bill_type: 'ab', bill_number: 3, session: `${year}${year + 1}`, legiscan_bill_id: null, title: 'Open States AB 3', change_hash: null, origin_chamber: 'Senate' },
 ]
 const assertUnique = () => {
   for (const key of [r => r.legiscan_bill_id, r => `${r.session}|${r.bill_type}|${r.bill_number}`]) {
@@ -97,6 +97,7 @@ const supabase = {
     insert: async rows => { table.push(...rows.map((r, i) => ({ id: `n${table.length + i}`, ...r }))); assertUnique(); return { error: null } },
     upsert: async rows => {
       assert.equal(new Set(rows.map(r => r.id)).size, rows.length, 'one row updated twice in a batch')
+      assert.ok(rows.every(r => 'origin_chamber' in r), 'a batch upsert nulls a column only some rows carry')
       for (const r of rows) Object.assign(table.find(t => t.id === r.id), r)
       assertUnique()
       return { error: null }
@@ -119,6 +120,10 @@ assert.equal(table.find(r => r.id === 'a').title, 'Old AB 1')
 assert.equal(table.find(r => r.legiscan_bill_id === 21).session, `${year}-${year + 1} Regular Session`)
 assert.equal(table.find(r => r.id === 'c').legiscan_bill_id, 23)
 assert.equal(table.length, 4)
+assert.equal(table.find(r => r.legiscan_bill_id === 21).origin_chamber, 'House', 'set on insert')
+assert.equal(table.find(r => r.id === 'b').origin_chamber, 'House', 'a missing chamber is filled on update')
+assert.equal(table.find(r => r.id === 'a').origin_chamber, undefined, 'untouched row')
+assert.equal(table.find(r => r.id === 'c').origin_chamber, 'Senate', 'a stored chamber is kept')
 
 // Repair detection: only what the stored columns prove.
 for (const [jurisdiction, session, urlYear, expected] of [

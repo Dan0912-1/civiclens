@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import {
   parseBillNumberQuery, exactBillMatches, attachStateSessions,
   narrowSearchHits, searchHasMore, storedBillTypes, billRowToSearchCard,
+  keywordTerms, termFilter, compareKeywordHits, chamberFromBillType,
 } from '../api/billSearch.js'
-import { searchLocalBills } from '../api/billBrowse.js'
+import { searchLocalBills, browseBills, parseBrowseParams } from '../api/billBrowse.js'
 import { billHref } from '../src/lib/billUrl.js'
 import { makeBillId } from '../src/lib/billId.js'
 
@@ -134,5 +135,71 @@ assert.deepEqual(called(db, 'or'), [
 assert.deepEqual(await searchLocalBills(fakeDb({ data: [ctRow], error: null }), { level: 'CT', q: '住宅' }), [])
 await assert.rejects(searchLocalBills(fakeDb({ data: null, error: { message: 'down' } }), { level: 'CT', q: 'housing' }), /down/)
 await assert.rejects(searchLocalBills(null, { level: 'CT', q: 'housing' }))
+
+// State prefixes beyond HB / SB are bill numbers, matched against the spelling
+// either sync source stored. Federal searches don't learn any of them.
+for (const [q, level, types] of [
+  ['AB 5', 'CA', ['ab', 'a']], ['a1234', 'NY', ['a', 'ab']], ['S 1234', 'NY', ['sb', 's']],
+  ['H. 12', 'MA', ['hb', 'h']], ['HF 3', 'MN', ['hf']], ['SF 3', 'IA', ['sf']],
+  ['LB 7', 'NE', ['lb']], ['LD 9', 'ME', ['ld']], ['ACA 1', 'CA', ['aca']], ['SCA 1', 'CA', ['sca']],
+  ['AJR 2', 'CA', ['ajr']], ['ACR 2', 'CA', ['acr']], ['SJR 2', 'CA', ['sjr']], ['SCR 2', 'CA', ['scr']],
+  ['HJR 2', 'CT', ['hjr']], ['HCR 2', 'CT', ['hcr']], ['SR 4', 'GA', ['sr']], ['HR 4', 'GA', ['hr', 'hb', 'h']],
+]) assert.deepEqual(parseBillNumberQuery(q, level)?.types, types, `${level} ${q}`)
+for (const q of ['AB 5', 'A 5', 'H 5', 'HF 5', 'LB 5', 'LD 5', 'SR 5', 'ACA 5']) {
+  assert.equal(parseBillNumberQuery(q, 'US'), null, `federal ${q} stays a keyword`)
+}
+assert.deepEqual(parseBillNumberQuery('HR 1', 'US').types, ['hr'])
+assert.equal(parseBillNumberQuery('constructor 5', 'CA'), null)
+assert.equal(parseBillNumberQuery('covid 19', 'CA'), null)
+assert.deepEqual(
+  exactBillMatches([{ type: 's', number: 1234 }, { type: 'a', number: 1234 }], parseBillNumberQuery('S 1234', 'NY')),
+  [{ type: 's', number: 1234 }],
+)
+
+// Short words match whole words (plural allowed); long ones as substrings.
+const pg = (q) => keywordTerms(q).map((t) => t.pattern)
+assert.deepEqual(pg('AI'), ['\\yais?\\y'])
+assert.deepEqual(pg('guns'), ['\\ygun'])
+assert.deepEqual(keywordTerms('firearms taxes classes news').map((t) => t.stem), ['firearm', 'tax', 'class', 'news'])
+assert.deepEqual(keywordTerms('the Act of a bill for schools').map((t) => t.stem), ['school'])
+assert.deepEqual(keywordTerms('act').map((t) => t.stem), ['act'], 'only stopwords: still a filter')
+assert.deepEqual(pg('u.s.'), ['\\yu\\.s'])
+assert.deepEqual(pg('k-12'), [null], 'four characters: substring, as before')
+assert.deepEqual(keywordTerms('. - \' (*) ,'), [])
+// A backslash is doubled inside PostgREST's quoted value.
+assert.equal(termFilter(keywordTerms('ai')[0]), 'title.imatch."\\\\yais?\\\\y",description.imatch."\\\\yais?\\\\y"')
+assert.equal(termFilter(keywordTerms('firearms')[0]), 'title.ilike."%firearm%",description.ilike."%firearm%"')
+// Filter syntax and regex characters in a query never reach the filter raw.
+assert.doesNotMatch(keywordTerms('a),id.gt.0 "x*y" [z+').map(termFilter).join(' '), /[[\]*+"]x|\),id|\[z|z\+/)
+
+// Keyword order: every word in the title, then LegiScan relevance, then date.
+const kw = (title, searchRelevance, updateDate) => ({ title, searchRelevance, updateDate })
+const order = (q, bills) => [...bills].sort(compareKeywordHits(q)).map((b) => b.title)
+assert.deepEqual(order('minimum wage', [
+  kw('Budget', 40, '2026-12-01'),
+  kw('Raise the Wage Act', 99, '2025-01-01'),
+  kw('Wage floor: a new minimum', 60, '2025-01-01'),
+  kw('Minimum Wage Study', 60, '2026-01-01'),
+]), ['Minimum Wage Study', 'Wage floor: a new minimum', 'Raise the Wage Act', 'Budget'])
+assert.deepEqual(order('AI', [kw('Maintaining supply chains', 90), kw('AI Safety Act', 10)]), ['AI Safety Act', 'Maintaining supply chains'])
+
+// Chamber implied by the type, for rows stored without origin_chamber.
+for (const [type, want] of [['s', 'Senate'], ['sf', 'Senate'], ['jrs', 'Senate'], ['h', 'House'], ['ab', 'House'], ['a', 'House'], ['jrh', 'House'], ['ld', null], ['gm', null]]) {
+  assert.equal(chamberFromBillType(type, 'VT'), want, type)
+}
+assert.equal(chamberFromBillType('lb', 'NE'), null)
+const browseCalls = async (raw) => {
+  const calls = fakeDb({ data: [], error: null, count: 0 })
+  await browseBills(calls, parseBrowseParams(raw).params)
+  return calls
+}
+db = await browseCalls({ level: 'NC', chamber: 'senate' })
+assert.deepEqual(called(db, 'or'), [['origin_chamber.eq.Senate,and(origin_chamber.is.null,or(bill_type.like.s*,bill_type.eq.jrs))']])
+for (const level of ['NE', 'DC']) {
+  db = await browseCalls({ level, chamber: 'House' })
+  assert.deepEqual(called(db, 'or'), [], `${level} has one chamber: nothing to filter`)
+}
+db = await browseCalls({ level: 'NY', q: 'S 1234' })
+assert.deepEqual(called(db, 'in'), [['bill_type', ['sb', 's']]])
 
 console.log('✓ exact bill-number search identity tests passed')

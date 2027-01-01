@@ -62,6 +62,7 @@ class OpenStatesRateLimitError extends Error {
 //   3. No credentials, cookies, or auth headers on these requests.
 import { get as httpsGet } from 'node:https'
 import { get as httpGet } from 'node:http'
+import { chamberFromBillType } from './billSearch.js'
 
 function fetchInsecure(url, { timeoutMs = 20000, userAgent = BROWSER_UA } = {}) {
   return new Promise((resolve, reject) => {
@@ -970,7 +971,7 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
       for (let from = 0; ; from += PAGE) {
         const { data: page = [], error } = await supabase
           .from('bills')
-          .select('id, bill_type, bill_number, session, legiscan_bill_id, change_hash, source')
+          .select('id, bill_type, bill_number, session, legiscan_bill_id, change_hash, source, origin_chamber')
           .eq('jurisdiction', state)
           .order('id')
           .range(from, from + PAGE - 1)
@@ -999,6 +1000,7 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
             session,
             bill_type: type,
             bill_number: number,
+            origin_chamber: chamberFromBillType(type, state),
             title: ls.title || '',
             description: ls.description || null,
             // Title-only for now; fetchBillText upgrades this with full-text
@@ -1037,6 +1039,9 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
             // keep source='openstates' and retain hybrid-fallback access to
             // their openstates_id. LegiScan ID is additive, not a replacement.
             source: prev.source || 'legiscan',
+            // On every row: a batch upsert writes NULL for a column that only
+            // some of its rows carry, which would wipe stored chambers.
+            origin_chamber: prev.origin_chamber || chamberFromBillType(prev.bill_type, state),
             legiscan_bill_id: ls.bill_id,
             title: ls.title || '',
             status: ls.status != null ? String(ls.status) : null,

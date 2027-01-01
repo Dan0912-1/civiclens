@@ -78,7 +78,7 @@ import {
 import { civicsLinkFor } from './stateLegislatures.js'
 import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
-import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions } from './billSearch.js'
+import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits } from './billSearch.js'
 import { searchLocalBills } from './billBrowse.js'
 import { validateFundingClaims } from './personalizationValidation.js'
 import { representativesFor } from './representatives.js'
@@ -1026,6 +1026,7 @@ function transformLegiScanBill(hit, searchTerm = '') {
     updateDate: hit.last_action_date || '',
     searchTerm,
     legiscan_bill_id: hit.bill_id,
+    searchRelevance: Number(hit.relevance) || 0,
     state: hit.state || 'US',
     statusStage: deriveStage({ lastAction: hit.last_action || '', originChamber: type }),
   }
@@ -1052,6 +1053,7 @@ function transformLegiScanStateBill(hit, searchTerm = '') {
     updateDate: hit.last_action_date || '',
     searchTerm,
     legiscan_bill_id: hit.bill_id,
+    searchRelevance: Number(hit.relevance) || 0,
     state: hit.state || '',
     isStateBill: true,
     statusStage: deriveStage({ lastAction: hit.last_action || '', originChamber: chamber }),
@@ -1876,16 +1878,11 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
     // different bill such as HB 5225 for S 5225.
     let unique = narrowSearchHits(uniqueById, billNumberQuery, deduplicateCompanionBills)
 
-    // Sort: title-match relevance first, then recency. If bill number search, exact match goes first.
-    const termLower = q.toLowerCase()
-    unique.sort((a, b) => {
-      // Title contains search term gets next priority
-      const aInTitle = a.title.toLowerCase().includes(termLower) ? 1 : 0
-      const bInTitle = b.title.toLowerCase().includes(termLower) ? 1 : 0
-      if (aInTitle !== bInTitle) return bInTitle - aInTitle
-      // Then by recency
-      return new Date(b.updateDate) - new Date(a.updateDate)
-    })
+    // Keywords: title matches, then LegiScan's relevance, then recency. A bill
+    // number has already been narrowed to that bill: newest action first.
+    unique.sort(billNumberQuery
+      ? (a, b) => new Date(b.updateDate) - new Date(a.updateDate)
+      : compareKeywordHits(q))
 
     // State hits link straight to their canonical /states/... page when we
     // store the bill (billSearch.js attachStateSessions).
