@@ -126,7 +126,7 @@ import { dirname, join } from 'path'
 import { deriveFederalProgress } from './federalProgress.js'
 import { currentFederalCongress, previousCongressToSync, congressFromLegiscanUrl, federalBillCongress } from './federalCongress.js'
 import { endedCongressStatus } from '../src/lib/billStage.js'
-import { checkFederalBookmarks, normalizeActionText, isRecentAction, legiscanLatestAction } from './bookmarkUpdates.js'
+import { checkFederalBookmarks, normalizeActionText, isRecentAction, legiscanLatestAction, optedInToEmail } from './bookmarkUpdates.js'
 
 // Read version from package.json so /api/version never drifts from what we
 // actually shipped. Previously this endpoint was hardcoded to 1.0.0 while
@@ -5214,14 +5214,15 @@ async function checkBillUpdates() {
   if (!resend) console.log('[cron] Email sending skipped — Resend not configured')
   for (const [userId, changes] of resend ? userChanges : []) {
     try {
-      // Check if user wants notifications
+      // Email is opt-in: only someone who turned the toggle on gets one. No
+      // profile row, a failed read or anything but true means no email.
       const { data: profile } = await supabase
         .from('user_profiles')
         .select('email_notifications')
         .eq('id', userId)
-        .single()
+        .maybeSingle()
 
-      if (profile?.email_notifications === false) continue
+      if (!optedInToEmail(profile)) continue
 
       // Get user's email from Supabase Auth
       const { data: { user }, error: userErr } = await supabase.auth.admin.getUserById(userId)

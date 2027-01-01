@@ -34,6 +34,15 @@ export function legiscanLatestAction(b) {
   }
 }
 
+/**
+ * Has this user asked for status emails? Only an explicit yes counts: the
+ * toggle on the Saved page is off until they turn it on, so a missing profile
+ * or a missing value is a no.
+ */
+export function optedInToEmail(profile) {
+  return profile?.email_notifications === true
+}
+
 function savedBill(bookmark) {
   return bookmark?.bill_data?.bill || bookmark?.bill_data || {}
 }
