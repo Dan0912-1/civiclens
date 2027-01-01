@@ -944,8 +944,12 @@ async function lookUpLegiscanSearch(cacheKey, state, query, year, page) {
 
 // 3-layer cached searchRaw: returns up to 2000 results per page (vs 50 for search).
 // Uses the same caching infrastructure but with the searchRaw operation for bulk discovery.
-async function cachedLegiscanSearchRaw(state, query, year = '2', page = '1') {
+function cachedLegiscanSearchRaw(state, query, year = '2', page = '1') {
   const cacheKey = `ls-searchraw-${state}-${query.toLowerCase().trim()}-${year}-${page}`
+  return dedup(cacheKey, () => lookUpLegiscanSearchRaw(cacheKey, state, query, year, page))
+}
+
+async function lookUpLegiscanSearchRaw(cacheKey, state, query, year, page) {
 
   // L1: in-memory
   const memCached = getCache(cacheKey)
@@ -1019,7 +1023,13 @@ async function currentBillChangeHash(legiscanId) {
 // Returns the full LegiScan getBill response (with .bill property).
 // `bill-ls-<id>` only ever holds that raw response; the page payload built
 // from it lives under `bill-detail-ls-<id>` (GET /api/bill/...?legiscan_id=).
-async function cachedGetBill(legiscanId) {
+// Requests for the same bill that are in flight together share one lookup and
+// at most one LegiScan call: a class opening an uncached bill spends one query.
+function cachedGetBill(legiscanId) {
+  return dedup(`getbill-${legiscanId}`, () => lookUpBill(legiscanId))
+}
+
+async function lookUpBill(legiscanId) {
   const cacheKey = `bill-ls-${legiscanId}`
 
   // L1: in-memory
@@ -2562,7 +2572,7 @@ app.get('/api/state-bill/:state/:type/:number', billDetailLimiter, async (req, r
     let enrichFailed = false
     if (row.legiscan_bill_id && LEGISCAN_KEY) {
       try {
-        const enrichment = dedup(`getbill-${row.legiscan_bill_id}`, () => cachedGetBill(row.legiscan_bill_id))
+        const enrichment = cachedGetBill(row.legiscan_bill_id)
         const { value: data, error, timedOut } = await settleWithin(enrichment, STATE_ENRICH_DEADLINE_MS)
         if (timedOut) {
           const stored = { bill: { ...bill } }
