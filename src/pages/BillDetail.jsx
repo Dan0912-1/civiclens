@@ -28,6 +28,7 @@ import { describeLatestAction } from '../lib/actionDate'
 import { formatBillText } from '../lib/billText'
 import { officialSummaryExcerpt } from '../lib/billSummary'
 import { billSources, describeSource } from '../lib/billSources'
+import { formatSessionYears } from '../lib/sessionLabel'
 import useSkeletonTiming from '../lib/useSkeletonTiming'
 import BillDate from '../components/BillDate'
 import { Button, Card, EmptyState, ErrorState, Icon, IconButton, Skeleton, Tag } from '../components/ui'
@@ -838,7 +839,7 @@ export default function BillDetail() {
   // payloads), while the route already says it's a state bill.
   const isStateBillPage = isStateRoute || Boolean(bill?.isStateBill || detail?.isStateBill)
   const headerState = String(state || bill?.state || detail?.state || '').toUpperCase()
-  const rawSession = String([bill?.session, detail?.session, session].find(s => s && typeof s === 'string') || '').trim()
+  const rawSession = formatSessionYears([bill?.session, detail?.session, session].find(s => s && typeof s === 'string')).trim()
   const sessionLabel = !rawSession ? ''
     : /session|assembly|legislature|general court/i.test(rawSession) ? rawSession
     : `${rawSession.replace(/-/g, '–')} Session`
@@ -1511,6 +1512,13 @@ export default function BillDetail() {
                 </li>
               ))}
             </ul>
+          )}
+          {/* CC BY 4.0 asks for the credit wherever LegiScan data is shown. */}
+          {Boolean(detail?.legiscan_bill_id || bill?.legiscan_bill_id) && (
+            <p className={styles.sourceNote}>
+              Legislative data from LegiScan,{' '}
+              <a href="https://legiscan.com" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>legiscan.com</a>.
+            </p>
           )}
         </Card>
 

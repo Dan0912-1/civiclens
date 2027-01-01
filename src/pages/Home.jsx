@@ -36,7 +36,7 @@ export default function Home() {
   const { user } = useAuth()
   const [searchQuery, setSearchQuery] = useState('')
   const [searchError, setSearchError] = useState('')
-  // One fetch for the hero's bill and "Moving this week".
+  // One fetch for the hero's bill and "Moving lately".
   const featured = useFeaturedBills()
   // Treat a logged-in user OR an anonymous sessionStorage profile as "returning"
   // so the hero CTA re-labels from "Get Started" → "See my bills" and skips the
@@ -157,7 +157,7 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Moving this week: the rest of /api/featured */}
+      {/* Moving lately: the rest of /api/featured */}
       <FeaturedBills featured={featured} showProfileHint={!hasExistingProfile} />
 
       {/* Search */}

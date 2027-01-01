@@ -22,7 +22,7 @@ CapitolKey takes real bills moving through Congress and your state legislature a
 See exactly how federal and state legislation could affect your daily life: your student loans, your part-time job, your environment, your future. Every explanation is strictly nonpartisan — we explain impact, never opinions.
 
 HOW IT WORKS:
-1. Tell us about yourself — your state, grade, and what issues matter to you
+1. Tell us about yourself — your state, age, and what issues matter to you
 2. We find the bills most relevant to your life from official sources: Congress.gov for federal bills, and Open States and LegiScan for state bills
 3. Each bill is explained in plain language: what changes if it passes, what stays the same if it fails
 
@@ -59,10 +59,10 @@ https://capitolkey.org/contact
 CapitolKey is a civic education tool for high school students. It pulls real legislation from Congress.gov (federal) and Open States / LegiScan (state legislatures), and uses AI to explain each bill in plain language personalized to the student's profile (state, age, interests). The primary model is openai/gpt-oss-120b served by Groq; Anthropic's Claude Haiku 4.5 (claude-haiku-4-5-20251001) is the fallback.
 
 To test the app:
-1. Tap "See my legislation" on the home screen
-2. Select any U.S. state, a grade (9-12), and at least one interest
-3. Tap "See my bills" — the app fetches real bills and personalizes each one
-4. Tap any bill card to expand it and see "If it passes" / "If it fails" analysis
+1. Tap "Get started" on the home screen
+2. Select a state (New Hampshire isn't supported yet), enter an age (13 or older), tap "Next" twice, and pick at least one interest
+3. Tap "Show me my legislation" — the app fetches real bills and personalizes each one
+4. Tap "See full impact" on any bill card to see "If it passes" / "If it fails" analysis
 5. Sign in (Google or email) to bookmark bills and receive status-change notifications
 
 No special credentials are needed. The app works fully without an account — sign-in is only required for bookmarks and notifications.

@@ -154,7 +154,6 @@ export default function JoinClassroom() {
             onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
             placeholder="ABC123"
             className={styles.codeInput}
-            maxLength={6}
             autoFocus
             autoComplete="off"
             spellCheck={false}

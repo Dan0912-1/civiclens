@@ -3,7 +3,9 @@
 // can return another session's bill. These rules decide which row's text an
 // explanation is written from (api/stateBills.js).
 import assert from 'node:assert/strict'
-import { pickRequestedStateBillRow, resolveStateBillRow, billIdentityKey } from '../api/stateBills.js'
+import { pickRequestedStateBillRow, resolveStateBillRow, billIdentityKey, sessionPhrase, slugifySession } from '../api/stateBills.js'
+import { formatSessionYears } from '../src/lib/sessionLabel.js'
+import { billUpdateEmail } from '../api/emailTemplates.js'
 
 const va2026 = { id: 'a', session: '2026 Regular Session', legiscan_bill_id: 111, latest_action_date: '2026-03-01' }
 const va2027 = { id: 'b', session: '2027', legiscan_bill_id: 222, latest_action_date: '2027-01-10' }
@@ -64,4 +66,26 @@ assert.equal(billIdentityKey({ ...hb, session: '2026-regular-session' }), billId
 assert.equal(billIdentityKey({ ...hb, session: undefined }), 'CT-any-hb5001-0')
 assert.equal(new Set([hb, { ...hb, state: 'MI' }, { ...hb, session: '2027' }].map(billIdentityKey)).size, 3)
 
-console.log('✓ state bill row and identity tests passed')
+// Session labels: two consecutive years run together get a dash, nothing else.
+assert.equal(formatSessionYears('20252026'), '2025–2026')
+assert.equal(formatSessionYears('20252026 Special Session 1'), '2025–2026 Special Session 1')
+assert.equal(formatSessionYears('20252026-special-session-1'), '2025–2026-special-session-1')
+for (const same of ['20252027', '20262025', '2025-2026', '2026 Regular Session', '114', '202520261', '']) {
+  assert.equal(formatSessionYears(same), same)
+}
+assert.equal(formatSessionYears(null), '')
+assert.equal(sessionPhrase('20252026'), '2025–2026 session')
+assert.equal(slugifySession('20252026'), '20252026') // URLs unchanged
+
+// Bill-update email: state bills have no Congress.
+const row = bill => billUpdateEmail('', [{ type: 'hb', number: 1, title: 't', oldAction: 'a', newAction: 'b', ...bill }]).html
+const ca = row({ congress: '?', state: 'CA', session: '20252026', isStateBill: true })
+assert.ok(ca.includes('&middot; CA, 2025–2026 session<'))
+assert.ok(!ca.includes('Congress</span>'))
+assert.ok(row({ congress: '?', state: 'CT' }).includes('&middot; CT<'))
+assert.ok(!row({ congress: '?' }).includes('&middot;'))
+for (const [n, label] of [[111, '111th'], [112, '112th'], [113, '113th'], [119, '119th'], [120, '120th'], [121, '121st'], [122, '122nd'], [123, '123rd']]) {
+  assert.ok(row({ congress: n, state: 'US' }).includes(`&middot; ${label} Congress<`), label)
+}
+
+console.log('✓ state bill row, identity, session label and email tests passed')

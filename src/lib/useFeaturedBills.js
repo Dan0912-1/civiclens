@@ -3,7 +3,7 @@ import { getApiBase } from './api'
 import useSkeletonTiming from './useSkeletonTiming'
 
 // GET /api/featured, fetched once for Home: the hero shows the first bill and
-// "Moving this week" the rest. A daily job (6:00 UTC, api/server.js
+// "Moving lately" the rest. A daily job (6:00 UTC, api/server.js
 // refreshCuratedBills) upserts the 50 most recently updated bills from
 // Congress.gov into the `curated_bills` table (rows are kept, not pruned).
 // /api/featured (api/server.js buildFeaturedBills) reads up to 120 of them
