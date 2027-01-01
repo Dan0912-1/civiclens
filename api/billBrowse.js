@@ -10,7 +10,7 @@
 // with text), the same pool the personalized feed draws from, so a browse list
 // never fills up with post-office namings.
 
-import { parseBillNumberQuery } from './billSearch.js'
+import { parseBillNumberQuery, storedBillTypes, billRowToSearchCard } from './billSearch.js'
 import { US_STATE_NAMES, stateBillPath, sessionPhrase } from './stateBills.js'
 import { deriveStage } from './billStatus.js'
 import { stageDisplayLabel } from '../src/lib/billStage.js'
@@ -79,6 +79,20 @@ function ilikeTerm(term) {
   // Double quotes let the value contain spaces and dots without being parsed
   // as filter syntax. sanitizeKeyword already removed any quote characters.
   return `"%${term.replace(/"/g, '')}%"`
+}
+
+// Words of a sanitized keyword that are long enough to filter on.
+function keywordWords(q) {
+  return q.split(' ').filter((w) => w.length >= 2).slice(0, 6)
+}
+
+// Every word must appear in the title or description (AND across words).
+function filterByWords(query, words) {
+  for (const w of words) {
+    const t = ilikeTerm(w)
+    query = query.or(`title.ilike.${t},description.ilike.${t}`)
+  }
+  return query
 }
 
 function clampText(s, n) {
@@ -239,12 +253,7 @@ export async function browseBills(supabase, params, topic = null) {
     if (billNum) {
       query = query.eq('bill_type', billNum.type).eq('bill_number', billNum.number)
     } else {
-      // Every word must appear in the title or description (AND across words).
-      const words = q.split(' ').filter((w) => w.length >= 2).slice(0, 6)
-      for (const w of words) {
-        const t = ilikeTerm(w)
-        query = query.or(`title.ilike.${t},description.ilike.${t}`)
-      }
+      query = filterByWords(query, keywordWords(q))
     }
   }
 
@@ -280,4 +289,38 @@ export async function browseBills(supabase, params, topic = null) {
     hasMore,
     nextOffset: offset + pageRows.length,
   }
+}
+
+const LOCAL_SEARCH_COLS = 'legiscan_bill_id, congress_bill_id, jurisdiction, session, bill_type, bill_number, title, status_stage, latest_action, latest_action_date, origin_chamber, url, text_version'
+const LOCAL_SEARCH_LIMIT = 50
+
+/**
+ * Answer /api/search from our own table: one bill number (`billNumber`, from
+ * parseBillNumberQuery; every session that has it) or a keyword. Newest action
+ * first. Unlike browseBills this is not limited to feed_eligible rows, because
+ * a student looking for a specific bill should find it even if the feed
+ * wouldn't show it. Throws when the table can't be read.
+ *
+ * @returns cards shaped like LegiScan search hits (billRowToSearchCard)
+ */
+export async function searchLocalBills(supabase, { level, q, billNumber = null }) {
+  if (!supabase) throw new Error('local bill search: no database')
+
+  let query = supabase.from('bills').select(LOCAL_SEARCH_COLS).eq('jurisdiction', level)
+  if (billNumber) {
+    query = query
+      .in('bill_type', storedBillTypes(billNumber.type, level))
+      .eq('bill_number', billNumber.number)
+  } else {
+    const words = keywordWords(sanitizeKeyword(q))
+    if (!words.length) return [] // no filter left: would list every bill
+    query = filterByWords(query, words)
+  }
+
+  const { data, error } = await query
+    .order('latest_action_date', { ascending: false, nullsFirst: false })
+    .order('id', { ascending: true })
+    .limit(LOCAL_SEARCH_LIMIT)
+  if (error) throw new Error(`local bill search failed: ${error.message}`)
+  return (data || []).map((row) => billRowToSearchCard(row, q)).filter(Boolean)
 }

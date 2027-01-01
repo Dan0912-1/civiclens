@@ -1,0 +1,141 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict'
+import { createCatalogMatcher, isSameSession, normalizeLegiScanSession, syncLegiScanCatalog } from '../api/billSync.js'
+import { overwriteVerdict } from './repair-session-overwrites.mjs'
+
+const ls = (title, year_start, year_end, extra = {}) => ({ session_title: title, session_name: title, year_start, year_end, special: 0, sine_die: 0, ...extra })
+let nextId = 0
+const row = (session, legiscan_bill_id = null, extra = {}) => ({ id: `row-${++nextId}`, bill_type: 'ab', bill_number: 1, session, legiscan_bill_id, ...extra })
+const matcher = (state, info, rows) => createCatalogMatcher(rows, { state, sessionInfo: info, session: normalizeLegiScanSession(info, state) })
+const match = (state, info, rows, id = 900) => matcher(state, info, rows)('ab', 1, id)
+
+const CA27 = ls('2027-2028 Regular Session', 2027, 2028)
+const CA25 = ls('2025-2026 Regular Session', 2025, 2026)
+const MA25 = ls('194th General Court', 2025, 2026)
+
+// A new session reusing a number is a new bill, whatever else is stored.
+assert.equal(match('CA', CA27, [row('20252026 Special Session 1', 100), row('20252026', 101), row('2025-2026 Regular Session', 102)]).action, 'insert')
+
+// Same session, same string.
+const same = row('2027-2028 Regular Session', 900)
+assert.deepEqual(match('CA', CA27, [row('20252026', 101), same]), { action: 'reuse', row: same })
+const sameNoId = row('2027-2028 Regular Session')
+assert.deepEqual(match('CA', CA27, [sameNoId]), { action: 'reuse', row: sameNoId })
+
+// Open States-only row, same session under another string. MA's normalizer
+// shortens LegiScan's name, so check the raw name against "194th" too.
+const ma = row('194th')
+assert.deepEqual(match('MA', MA25, [row('193rd'), ma]), { action: 'reuse', row: ma })
+assert.deepEqual(createCatalogMatcher([ma], { state: 'MA', sessionInfo: MA25, session: '194th General Court' })('ab', 1, 900), { action: 'reuse', row: ma })
+// Every candidate is considered, not the first one stored.
+const caNew = row('20272028')
+assert.deepEqual(match('CA', CA27, [row('20252026 Special Session 1'), row('20252026'), caNew]), { action: 'reuse', row: caNew })
+
+// Open States-only row from another session.
+assert.equal(match('CA', CA27, [row('20252026')]).action, 'insert')
+assert.equal(match('CT', ls('2027 Regular Session', 2027, 2027), [row('2026')]).action, 'insert')
+assert.equal(match('CA', CA25, [row('20252026 Special Session 1')]).action, 'insert')
+
+// The row carrying this id wins, over a same-session row without one.
+const own = row('194th General Court', 900)
+assert.deepEqual(match('MA', MA25, [row('194th'), own]), { action: 'reuse', row: own })
+
+// Already overwritten: new id, old session string. It must stay the bill's
+// row, since a second row with that id would break UNIQUE(legiscan_bill_id).
+// Moving it back to its old bill is the repair script's job.
+const corrupted = row('20252026 Special Session 1', 900)
+assert.deepEqual(match('CA', CA27, [corrupted]), { action: 'reuse', row: corrupted })
+
+// The natural key is held by a different bill: neither overwrite nor insert.
+assert.equal(match('CA', CA27, [row('2027-2028 Regular Session', 555)]).action, 'skip')
+// TN's normalizer stores a special session as "114", the regular one's string.
+assert.equal(match('TN', ls('114th General Assembly 1st Extraordinary Session', 2025, 2025, { special: 1 }), [row('114')]).action, 'skip')
+
+// Repeats inside one masterlist are handed out once.
+const once = matcher('CA', CA27, [])
+assert.deepEqual([once('ab', 1, 900), once('ab', 1, 901), once('ab', 2, 900)].map(m => m.action), ['insert', 'skip', 'skip'])
+
+// Session strings across sources.
+for (const [state, stored, info, expected] of [
+  ['TX', '89R', ls('89th Legislature Regular Session', 2025, 2025), true],
+  ['TX', '89R', ls('90th Legislature Regular Session', 2027, 2027), false],
+  ['TX', '892', ls('89th Legislature 2nd Special Session', 2025, 2025, { special: 1 }), true],
+  ['TX', '891', ls('89th Legislature 2nd Special Session', 2025, 2025, { special: 1 }), false],
+  ['TX', '89R', ls('89th Legislature 2nd Special Session', 2025, 2025, { special: 1 }), false],
+  ['CA', '20252026 Special Session 1', ls('2025-2026 First Extraordinary Session', 2025, 2026, { special: 1 }), true],
+  ['AL', '2026rs', ls('2026 Regular Session', 2026, 2026), true],
+  ['KY', '2026RS', ls('2027 Regular Session', 2027, 2027), false],
+  ['GA', '2025_26', ls('2025-2026 Regular Session', 2025, 2026), true],
+  ['NC', '2025', ls('2025-2026 Session', 2025, 2026), true],
+  ['NJ', '222', ls('2026-2027 Regular Session', 2026, 2027), true],
+  ['AZ', '57th-2nd-regular', ls('2026 Regular Session', 2026, 2026), true],
+  ['AZ', '57th-1st-regular', ls('2026 Regular Session', 2026, 2026), false],
+  ['FL', '2026C', ls('2026 Regular Session', 2026, 2026), false],
+  ['FL', '', ls('2026 Regular Session', 2026, 2026), false],
+]) assert.equal(isSameSession(stored, info, state), expected, `${state} "${stored}" vs "${info.session_name}"`)
+
+// End to end against an in-memory table that enforces the unique keys.
+const today = new Date().toISOString().slice(0, 10)
+const year = new Date().getUTCFullYear()
+const info = ls(`${year}-${year + 1} Regular Session`, year, year + 1)
+const oldSession = `${year - 2}${year - 1}`
+const table = [
+  { id: 'a', jurisdiction: 'CA', bill_type: 'ab', bill_number: 1, session: oldSession, legiscan_bill_id: 11, title: 'Old AB 1', change_hash: 'x' },
+  { id: 'b', jurisdiction: 'CA', bill_type: 'ab', bill_number: 2, session: oldSession, legiscan_bill_id: 22, title: 'Overwritten AB 2', change_hash: 'x' },
+  { id: 'c', jurisdiction: 'CA', bill_type: 'ab', bill_number: 3, session: `${year}${year + 1}`, legiscan_bill_id: null, title: 'Open States AB 3', change_hash: null },
+]
+const assertUnique = () => {
+  for (const key of [r => r.legiscan_bill_id, r => `${r.session}|${r.bill_type}|${r.bill_number}`]) {
+    const keys = table.map(key).filter(k => k != null)
+    assert.equal(new Set(keys).size, keys.length, 'unique constraint hit')
+  }
+}
+const supabase = {
+  from: () => ({
+    select() { return this }, eq() { return this }, order() { return this },
+    range: async (from, to) => ({ data: table.slice(from, to + 1).map(r => ({ ...r })), error: null }),
+    insert: async rows => { table.push(...rows.map((r, i) => ({ id: `n${table.length + i}`, ...r }))); assertUnique(); return { error: null } },
+    upsert: async rows => {
+      assert.equal(new Set(rows.map(r => r.id)).size, rows.length, 'one row updated twice in a batch')
+      for (const r of rows) Object.assign(table.find(t => t.id === r.id), r)
+      assertUnique()
+      return { error: null }
+    },
+  }),
+}
+const bill = (bill_id, number, title) => ({ bill_id, number, title, change_hash: `h${bill_id}`, last_action_date: today, status: 1 })
+const masterlist = { session: info, 0: bill(21, 'AB1', 'New AB 1'), 1: bill(22, 'AB2', 'New AB 2'), 2: bill(23, 'AB3', 'New AB 3'), 3: bill(24, 'AB3', 'Repeat AB 3') }
+const realFetch = globalThis.fetch
+globalThis.fetch = async () => ({ ok: true, json: async () => ({ status: 'OK', masterlist }) })
+try {
+  const first = await syncLegiScanCatalog(supabase, 'test', { states: ['CA'] })
+  assert.deepEqual([first.totalNew, first.totalUpdated], [1, 2])
+  const second = await syncLegiScanCatalog(supabase, 'test', { states: ['CA'] })
+  assert.deepEqual([second.totalNew, second.totalUpdated], [0, 0], 'a second run must be a no-op')
+} finally {
+  globalThis.fetch = realFetch
+}
+assert.equal(table.find(r => r.id === 'a').title, 'Old AB 1')
+assert.equal(table.find(r => r.legiscan_bill_id === 21).session, `${year}-${year + 1} Regular Session`)
+assert.equal(table.find(r => r.id === 'c').legiscan_bill_id, 23)
+assert.equal(table.length, 4)
+
+// Repair detection: only what the stored columns prove.
+for (const [jurisdiction, session, urlYear, expected] of [
+  ['CA', '20252026 Special Session 1', 2027, 'overwritten'],
+  ['CA', '20252026', 2025, 'ok'],
+  ['TX', '89R', 2027, 'overwritten'],
+  ['TX', '89R', 2025, 'ok'],
+  ['MA', '194th', 2025, 'ok'],
+  ['AL', '2026rs', 2027, 'overwritten'],
+  ['CT', '2026', 2027, 'overwritten'],
+  ['MN', '2026', 2025, 'ok'],
+  ['NH', '2025', 2026, 'possible'],
+  ['VA', '2026', 2027, 'possible'],
+  ['VA', '2025', 2026, 'overwritten'],
+  ['FL', '2026C', 2027, 'unreadable'],
+]) assert.equal(overwriteVerdict({ jurisdiction, session, legiscan_bill_id: 1, url: `https://legiscan.com/${jurisdiction}/bill/AB1/${urlYear}` }), expected, `${jurisdiction} ${session} /${urlYear}`)
+assert.equal(overwriteVerdict({ jurisdiction: 'CA', session: '20252026', legiscan_bill_id: 1, url: 'https://legiscan.com/CA/bill/AB1/2027/X1' }), 'overwritten')
+assert.equal(overwriteVerdict({ jurisdiction: 'CA', session: '20252026', legiscan_bill_id: 1, url: 'https://openstates.org/ca/bills/20252026/AB1/', latest_action_date: '2027-01-01' }), 'ok')
+
+console.log('✓ catalog sync session-matching tests passed')

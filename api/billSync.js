@@ -274,7 +274,7 @@ function classifyTopics(subjects, title, fullText = null) {
 // Free API, rate limit ~80/min. We pace at 1 req/sec to be safe.
 
 async function syncCongressGov(supabase, congressApiKey, options = {}) {
-  const { since, congress = 119, onProgress } = options
+  const { since, congress = 119, onProgress, metadataOnly = false } = options
   const BASE = 'https://api.congress.gov/v3'
   const headers = { 'X-Api-Key': congressApiKey }
   let totalSynced = 0
@@ -372,6 +372,10 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
     // Rate limit: 1 req/sec
     await sleep(1000)
   }
+
+  // Text and summary phases below aren't scoped to one Congress, so a second
+  // pass in the same run only needs the list above.
+  if (metadataOnly) return { synced: totalSynced, calls: totalCalls }
 
   // Phase 2: Fetch text for bills that don't have it yet
   const { data: needText } = await supabase
@@ -691,10 +695,8 @@ async function syncOpenStates(supabase, apiKey, options = {}) {
 // and the free tier's 30k queries/month covers all 50 states daily at a
 // negligible 1,500/month.
 //
-// Dedup strategy: match existing rows by (jurisdiction, bill_type, bill_number)
-// ignoring session — most states have one active session at a time, and this
-// avoids the cross-source session-format mismatch (Open States stores "194th"
-// where LegiScan has "194th General Court"). Existing row's enrichment
+// Dedup strategy: see createCatalogMatcher. Bill numbers restart every session,
+// so type + number alone never identifies a bill. An existing row's enrichment
 // (full_text, openstates_id, topics, subjects, sponsors) is preserved —
 // updates only touch the LegiScan-sourced fields.
 
@@ -739,6 +741,155 @@ function parseLegiScanBillNumber(number) {
 function sanitizeLegiScanDate(d) {
   if (!d || d === '0000-00-00') return null
   return d
+}
+
+// States whose session strings count legislatures ("194th", "114", "89R")
+// instead of naming years: the number of the two-year legislature that began
+// in 2025 (New Jersey: 2026).
+const LEGISLATURE_BEGUN_2025 = {
+  AK: 34, AZ: 57, DC: 26, DE: 153, IL: 104, MA: 194, ME: 132, ND: 69,
+  NE: 109, NV: 83, OH: 136, TN: 114, TX: 89, NJ: 222,
+}
+const SPECIAL_WORDS = '(?:special|extraordinary|called)'
+const ORDINAL_WORDS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth']
+
+// "1st Special Session", "Special Session 1", "First Extraordinary" → 1
+function specialSessionNumber(text) {
+  const digits = text.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)\\s+${SPECIAL_WORDS}`))
+    || text.match(new RegExp(`${SPECIAL_WORDS}(?:\\s+session)?\\s+(\\d{1,2})\\b`))
+  if (digits) return Number(digits[1])
+  const word = text.match(new RegExp(`\\b(${ORDINAL_WORDS.join('|')})\\s+${SPECIAL_WORDS}`))
+  return word ? ORDINAL_WORDS.indexOf(word[1]) + 1 : null
+}
+
+/**
+ * Read a stored bills.session string, in either source's format, as
+ * { start, end, special, specialNumber }. Returns null for any string it
+ * can't fully account for; callers must treat null as "unknown".
+ */
+function parseSessionString(session, state) {
+  const s = String(session ?? '').toLowerCase().trim()
+  let start, end, rest
+  const pair = s.match(/^((?:19|20)\d{2})[-_/ ]?(\d{4}|\d{2})(?!\d)/)
+  const pairEnd = pair && (pair[2].length === 2 ? Number(pair[1].slice(0, 2) + pair[2]) : Number(pair[2]))
+  const single = s.match(/^(?:19|20)\d{2}/)
+  if (pair && pairEnd === Number(pair[1]) + 1) {
+    start = Number(pair[1])
+    end = pairEnd
+    rest = s.slice(pair[0].length)
+  } else if (single) {
+    start = end = Number(single[0])
+    rest = s.slice(4)
+  } else {
+    const base = LEGISLATURE_BEGUN_2025[state]
+    // Texas appends the called session: "892" is the 89th's 2nd, not the 892nd.
+    const m = base && s.match(state === 'TX' ? /^(\d{2})(?:st|nd|rd|th)?/ : /^(\d{2,3})(?:st|nd|rd|th)?(?!\d)/)
+    if (!m) return null
+    start = (state === 'NJ' ? 2026 : 2025) + 2 * (Number(m[1]) - base)
+    end = start + 1
+    if (start < 1990 || start > 2100) return null
+    rest = s.slice(m[0].length)
+    if (state === 'TX' && /^\d$/.test(rest)) return { start, end, special: true, specialNumber: Number(rest) }
+    const az = state === 'AZ' && rest.match(/^-([12])(?:st|nd)-regular$/)
+    if (az) return { start: start + Number(az[1]) - 1, end: start + Number(az[1]) - 1, special: false, specialNumber: null }
+  }
+  rest = rest.replace(/[^a-z0-9]+/g, ' ').trim()
+
+  // Compact codes: "2025S1", "20261E", "2026SS", "114S1".
+  const code = rest.match(/^(\d?)(?:ss|es|s|e|x)(\d?)$/)
+  if (code) return { start, end, special: true, specialNumber: Number(code[1] || code[2]) || null }
+  if (new RegExp(`\\b${SPECIAL_WORDS}\\b`).test(rest)) {
+    return { start, end, special: true, specialNumber: specialSessionNumber(rest) }
+  }
+  const regular = rest.split(' ').every(w =>
+    /^(?:|r|rs|r1|regular|session|legislature|legislative|general|assembly|court|council|period|\d(?:st|nd))$/.test(w)
+    || (state === 'CO' && w === 'a')
+    || (state === 'AR' && /^(?:f|fiscal)$/.test(w)))
+  return regular ? { start, end, special: false, specialNumber: null } : null
+}
+
+// A LegiScan session object in the same shape as parseSessionString.
+function describeLegiScanSession(info) {
+  const names = `${info.session_title || ''} | ${info.session_name || ''}`.toLowerCase()
+  const start = Number(info.year_start)
+  return {
+    start,
+    end: Number(info.year_end) || start,
+    special: Number(info.special) === 1 || new RegExp(`\\b${SPECIAL_WORDS}\\b`).test(names),
+    specialNumber: specialSessionNumber(names),
+  }
+}
+
+/**
+ * True only when a stored session string clearly names this LegiScan session:
+ * one's years contain the other's (sources disagree on "2025" vs "2025-2026"),
+ * both are regular, or both are the same numbered special session.
+ */
+function isSameSession(storedSession, sessionInfo, state) {
+  const a = parseSessionString(storedSession, state)
+  const b = describeLegiScanSession(sessionInfo)
+  if (!a || !b.start) return false
+  const contained = (a.start >= b.start && a.end <= b.end) || (b.start >= a.start && b.end <= a.end)
+  if (!contained || a.special !== b.special) return false
+  return !a.special || (a.specialNumber != null && a.specialNumber === b.specialNumber)
+}
+
+/**
+ * Decides which stored row, if any, a masterlist bill belongs to. No I/O.
+ * `existing` must be every stored row for the state. Returns
+ * match(type, number, legiscanBillId) → { action, row }:
+ *
+ *   reuse   update `row`. Either it already carries this legiscan_bill_id
+ *           (whatever its session string says), or it has no LegiScan id yet
+ *           (Open States-only) and its session is this one, by exact string or
+ *           by isSameSession ("194th" vs "194th General Court").
+ *   insert  no stored row is this bill.
+ *   skip    the natural key (state, session, type, number) is held by a
+ *           different bill, so neither writing over it nor inserting is safe.
+ *
+ * A LegiScan bill_id is one bill in one session, so a row carrying a different
+ * id is never reused. Each id and each type+number is handed out once per
+ * matcher, so a batch can't collide with itself either.
+ */
+function createCatalogMatcher(existing, { session, sessionInfo, state }) {
+  const byLegiscanId = new Map()
+  const byNumber = new Map()
+  for (const row of existing) {
+    if (row.legiscan_bill_id != null) byLegiscanId.set(Number(row.legiscan_bill_id), row)
+    const nat = `${row.bill_type}-${row.bill_number}`
+    if (!byNumber.has(nat)) byNumber.set(nat, [])
+    byNumber.get(nat).push(row)
+  }
+  const seenIds = new Set()
+  const seenNumbers = new Set()
+
+  return (type, number, legiscanBillId) => {
+    const id = Number(legiscanBillId)
+    const nat = `${type}-${number}`
+    if (seenIds.has(id)) return { action: 'skip', row: null }
+    seenIds.add(id)
+    const repeated = seenNumbers.has(nat)
+    seenNumbers.add(nat)
+
+    // Includes rows the old number-only match overwrote, which hold this id
+    // under last session's string: a second row with the id can't exist, so
+    // they stay the bill's row until scripts/repair-session-overwrites.mjs.
+    const own = byLegiscanId.get(id)
+    if (own) return { action: 'reuse', row: own }
+    if (repeated) return { action: 'skip', row: null }
+
+    const candidates = byNumber.get(nat) || []
+    const exact = candidates.find(r => r.session === session)
+    if (exact) {
+      // Some normalizers drop the "special" part ("114th 1st Extraordinary" →
+      // "114"), so the same string can still be the regular session's bill.
+      const lossy = describeLegiScanSession(sessionInfo).special
+        && parseSessionString(exact.session, state)?.special === false
+      return { action: exact.legiscan_bill_id == null && !lossy ? 'reuse' : 'skip', row: exact }
+    }
+    const sameSession = candidates.find(r => r.legiscan_bill_id == null && isSameSession(r.session, sessionInfo, state))
+    return sameSession ? { action: 'reuse', row: sameSession } : { action: 'insert', row: null }
+  }
 }
 
 async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
@@ -810,11 +961,10 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
         }
       }
 
-      // Read existing rows to dedupe. Match by (bill_type, bill_number)
-      // ignoring session so we catch openstates-sourced rows with a
-      // different session string format. Supabase caps single SELECTs at
-      // 1000 rows silently — paginate with range() so we see every row,
-      // otherwise re-runs against states with >1000 bills double-insert.
+      // Read every stored row for the state to dedupe against. Supabase caps
+      // single SELECTs at 1000 rows silently, so paginate; the order keeps
+      // pages from overlapping or dropping rows. A partial read would look
+      // like missing bills and insert duplicates, so it aborts the state.
       const existing = []
       const PAGE = 1000
       for (let from = 0; ; from += PAGE) {
@@ -822,41 +972,27 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
           .from('bills')
           .select('id, bill_type, bill_number, session, legiscan_bill_id, change_hash, source')
           .eq('jurisdiction', state)
+          .order('id')
           .range(from, from + PAGE - 1)
-        if (error) { console.error(`[legiscan-catalog] ${state} existing-rows err:`, error.message); break }
+        if (error) throw new Error(`existing-rows read failed: ${error.message}`)
         existing.push(...page)
         if (page.length < PAGE) break
       }
-      // Two-tier map: session-scoped (authoritative) + session-agnostic (fallback
-      // for cross-source string-format mismatches like "194th" vs "194th General
-      // Court"). If multiple rows share the same natural key across sessions,
-      // prefer the session-matched one; otherwise take the first to avoid
-      // duplicate-key inserts. This is the fix for the dedup gap where an
-      // Open States row with a different session string would get re-inserted
-      // by LegiScan and trigger the UNIQUE(jurisdiction,session,bill_type,
-      // bill_number) violation.
-      const existingBySession = new Map()
-      const existingAnySession = new Map()
-      for (const b of existing) {
-        const nat = `${b.bill_type}-${b.bill_number}`
-        existingBySession.set(`${b.session}::${nat}`, b)
-        if (!existingAnySession.has(nat)) existingAnySession.set(nat, b)
-      }
-      const lookupExisting = (type, number) => {
-        const nat = `${type}-${number}`
-        return existingBySession.get(`${session}::${nat}`) || existingAnySession.get(nat) || null
-      }
+      const matchRow = createCatalogMatcher(existing, { session, sessionInfo, state })
 
       const toInsert = []
       const toUpdate = []
+      let skipped = 0
       const nowIso = new Date().toISOString()
 
       for (const ls of lsBills) {
         const { type, number } = parseLegiScanBillNumber(ls.number)
         if (!type || !number) continue
-        const prev = lookupExisting(type, number)
+        const { action, row: prev } = matchRow(type, number, ls.bill_id)
 
-        if (!prev) {
+        if (action === 'skip') {
+          skipped++
+        } else if (action === 'insert') {
           toInsert.push({
             legiscan_bill_id: ls.bill_id,
             jurisdiction: state,
@@ -933,7 +1069,7 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
       }
 
       const textInvalidated = toUpdate.filter(u => u.full_text === null).length
-      console.log(`[legiscan-catalog] ${state}: +${toInsert.length} new, ${toUpdate.length} refreshed, ${textInvalidated} text-invalidated (session=${session}, ${lsBills.length} LS total)`)
+      console.log(`[legiscan-catalog] ${state}: +${toInsert.length} new, ${toUpdate.length} refreshed, ${textInvalidated} text-invalidated, ${skipped} skipped as number conflicts (session=${session}, ${lsBills.length} LS total)`)
       totalNew += toInsert.length
       totalUpdated += toUpdate.length
       totalTextInvalidated += textInvalidated
@@ -1086,7 +1222,7 @@ async function runDailySync(supabase, config) {
   // congress: server.js passes currentFederalCongress(). Without it,
   // syncCongressGov falls back to its hard-coded default, which goes stale
   // when the 120th Congress convenes on 2027-01-03.
-  const { congressApiKey, openStatesApiKey, legiscanApiKey, states, congress } = config
+  const { congressApiKey, openStatesApiKey, legiscanApiKey, states, congress, previousCongress } = config
   const startTime = Date.now()
   const results = {}
 
@@ -1101,6 +1237,17 @@ async function runDailySync(supabase, config) {
     } catch (err) {
       console.error('[sync] Congress.gov sync failed:', err.message)
       results.congress = { error: err.message }
+    }
+
+    // Early in a new Congress the last one's bills still change (signatures),
+    // and listing only the new Congress would never revisit them.
+    if (previousCongress) {
+      try {
+        results.previousCongress = await syncCongressGov(supabase, congressApiKey, { congress: previousCongress, metadataOnly: true })
+      } catch (err) {
+        console.error('[sync] Previous-Congress sync failed:', err.message)
+        results.previousCongress = { error: err.message }
+      }
     }
   }
 
@@ -2800,6 +2947,12 @@ export {
   syncOpenStates,
   syncLegiScanTexts,
   syncLegiScanCatalog,
+  normalizeLegiScanSession,
+  parseLegiScanBillNumber,
+  sanitizeLegiScanDate,
+  parseSessionString,
+  isSameSession,
+  createCatalogMatcher,
   fetchBillText,
   runStateBackfill,
   backfillStateTexts,

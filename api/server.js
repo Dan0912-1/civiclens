@@ -35,7 +35,7 @@ import { verifyAccessToken } from './authVerify.js'
 import { registerSitemapRoutes } from './sitemap.js'
 import { registerBillRenderRoutes, createFederalBillCheck } from './billRenderer.js'
 import { registerTopicRoutes } from './topics.js'
-import { resolveStateBillRow, slugifySession, stateBillPath } from './stateBills.js'
+import { resolveStateBillRow, slugifySession, stateBillPath, billIdentityKey } from './stateBills.js'
 import {
   BILL_QA_SYSTEM_PROMPT,
   ELECTORAL_RESPONSE,
@@ -77,7 +77,8 @@ import {
 import { civicsLinkFor } from './stateLegislatures.js'
 import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
-import { parseBillNumberQuery, exactBillMatches, attachStateSessions } from './billSearch.js'
+import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions } from './billSearch.js'
+import { searchLocalBills } from './billBrowse.js'
 import { validateFundingClaims } from './personalizationValidation.js'
 import { representativesFor } from './representatives.js'
 import { classifyActionDate, todayIso } from '../src/lib/actionDate.js'
@@ -112,6 +113,7 @@ import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
 import { deriveFederalProgress } from './federalProgress.js'
+import { currentFederalCongress, previousCongressToSync, congressFromLegiscanUrl, federalBillCongress } from './federalCongress.js'
 
 // Read version from package.json so /api/version never drifts from what we
 // actually shipped. Previously this endpoint was hardcoded to 1.0.0 while
@@ -744,6 +746,7 @@ const supabase = SUPABASE_URL && SUPABASE_KEY
 // growth — previously the Map grew unbounded and would eventually OOM Railway.
 const cache = new Map()
 const CACHE_TTL = 1000 * 60 * 60 // 1 hour (default for bill details, search, etc.)
+const SEARCH_OUTAGE_CACHE_TTL = 1000 * 60 // 1 minute: local answers given while LegiScan is down
 const FEED_CACHE_TTL = 1000 * 60 * 60 * 4 // 4 hours for legislation feeds (bills change slowly)
 const CACHE_MAX_SIZE = 5000 // ~tens of MB worst case; Railway container has plenty of headroom
 
@@ -962,7 +965,9 @@ async function setBillCacheToSupabase(cacheKey, billData, changeHash, sessionId)
 }
 
 // 3-layer cached getBill: L1 (in-memory) → L2 (Supabase) → L3 (LegiScan API)
-// Returns the full LegiScan getBill response (with .bill property)
+// Returns the full LegiScan getBill response (with .bill property).
+// `bill-ls-<id>` only ever holds that raw response; the page payload built
+// from it lives under `bill-detail-ls-<id>` (GET /api/bill/...?legiscan_id=).
 async function cachedGetBill(legiscanId) {
   const cacheKey = `bill-ls-${legiscanId}`
 
@@ -1004,8 +1009,9 @@ function transformLegiScanBill(hit, searchTerm = '') {
   // Derive chamber from type prefix
   const chamber = rawType.startsWith('S') ? 'Senate' : 'House'
 
-  // Current Congress — see currentFederalCongress() for the date math.
-  const congress = currentFederalCongress()
+  // The hit's own Congress, not today's: a search still returns last
+  // Congress's bills after Jan 3.
+  const congress = congressFromLegiscanUrl(hit.url)
 
   return {
     congress,
@@ -1762,7 +1768,9 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
 })
 
 // ─── Search bills by keyword ─────────────────────────────────────────────────
-// Free-text search for bills via LegiScan — powers the /search page
+// Powers the /search page. A bill number is answered from our own bills table
+// when we store it; keywords go to LegiScan, with our table as the fallback
+// when it finds nothing or is unavailable.
 app.get('/api/search', legislationLimiter, async (req, res) => {
   const q = (req.query.q || '').trim()
   if (!q || q.length < 2) return res.status(400).json({ error: 'Search query must be at least 2 characters' })
@@ -1771,7 +1779,7 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
   const state = req.query.state || 'US'
   if (state !== 'US' && !US_STATES.includes(state)) return res.status(400).json({ error: 'Invalid state' })
 
-  const page = Math.max(1, Math.min(20, parseInt(req.query.page, 10) || 1))
+  const page = Math.max(1, Math.min(MAX_SEARCH_PAGE, parseInt(req.query.page, 10) || 1))
 
   const cacheKey = `search-${q.toLowerCase()}-${state}-${page}`
   const cached = getCache(cacheKey)
@@ -1780,23 +1788,66 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
   try {
     // Detect bill number patterns like "HR 1234", "H.R. 1234", "S 5678", "SB123"
     const billNumberQuery = parseBillNumberQuery(q, state)
+    const localResult = (bills) => ({ bills, pagination: { page, totalResults: bills.length, hasMore: false } })
+
+    // Exact bill number: our own table first, at no LegiScan cost.
+    let localExact = null // stays null if the lookup failed
+    if (billNumberQuery) {
+      try {
+        localExact = await searchLocalBills(supabase, { level: state, q, billNumber: billNumberQuery })
+      } catch (err) {
+        console.error('[search] local bill number lookup failed:', err.message)
+      }
+      if (localExact?.length) {
+        const result = localResult(localExact)
+        setCache(cacheKey, result)
+        return res.json(result)
+      }
+    }
 
     // LegiScan's keyword endpoint is fuzzy even for bill identities, so use a
     // natural-language query for discovery and enforce the exact type+number
     // after transformation below.
     const searchQuery = billNumberQuery?.searchQuery || q
 
-    const data = await cachedLegiscanSearch(state, searchQuery, '2', String(page))
-    if (!data.searchresult) return res.json({ bills: [], pagination: { page, totalResults: 0, hasMore: false } })
+    let data
+    try {
+      data = await cachedLegiscanSearch(state, searchQuery, '2', String(page))
+    } catch (err) {
+      // A later page can't switch sources: the client appends it to the
+      // LegiScan results it already shows, so it gets the error and a retry.
+      if (page > 1) throw err
+      console.error('[search] LegiScan unavailable, answering from the bills table:', err.message)
+      if (billNumberQuery && !localExact) throw err
+      const result = localResult(localExact || await searchLocalBills(supabase, { level: state, q }))
+      // Nothing of our own to show: say search is down, not "no bills match".
+      if (!result.bills.length) throw err
+      setCache(cacheKey, result, SEARCH_OUTAGE_CACHE_TTL)
+      return res.json(result)
+    }
 
-    const summary = data.searchresult.summary || {}
-    const totalResults = summary.count || 0
+    const searchresult = data.searchresult || {}
+    const totalResults = searchresult.summary?.count || 0
+    const hits = Object.values(searchresult).filter(r => r.bill_id)
 
-    const hits = Object.values(data.searchresult).filter(r => r.bill_id)
+    // LegiScan only searches a legislature's current session, so a keyword
+    // goes empty when a new one opens. Our table still has last session's.
+    if (!hits.length && page === 1 && !billNumberQuery) {
+      try {
+        const result = localResult(await searchLocalBills(supabase, { level: state, q }))
+        setCache(cacheKey, result)
+        return res.json(result)
+      } catch (err) {
+        console.error('[search] local keyword fallback failed:', err.message)
+        return res.json(localResult([])) // not cached, so the next search retries
+      }
+    }
+
     const transform = state === 'US' ? transformLegiScanBill : transformLegiScanStateBill
     const bills = hits.map(hit => transform(hit, q))
 
-    // Deduplicate by legiscan_bill_id then by similar titles (companion bills)
+    // Deduplicate by legiscan_bill_id, then (keywords only) by similar titles
+    // (companion bills).
     const seen = new Set()
     const uniqueById = bills.filter(b => {
       const id = b.legiscan_bill_id || `${b.state}-${b.type}${b.number}`
@@ -1804,13 +1855,12 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
       seen.add(id)
       return true
     })
-    let unique = deduplicateCompanionBills(uniqueById)
 
     // A student who enters a bill number asked for one identity, not every
     // search hit containing the same digits. Return an honest empty result if
     // the requested chamber/type was not found instead of substituting a
     // different bill such as HB 5225 for S 5225.
-    if (billNumberQuery) unique = exactBillMatches(unique, billNumberQuery)
+    let unique = narrowSearchHits(uniqueById, billNumberQuery, deduplicateCompanionBills)
 
     // Sort: title-match relevance first, then recency. If bill number search, exact match goes first.
     const termLower = q.toLowerCase()
@@ -1843,7 +1893,7 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
     }
 
     const displayedTotal = billNumberQuery ? unique.length : totalResults
-    const hasMore = !billNumberQuery && hits.length >= 20 && page * 20 < totalResults
+    const hasMore = !billNumberQuery && hits.length > 0 && searchHasMore(page, totalResults)
 
     const result = { bills: unique, pagination: { page, totalResults: displayedTotal, hasMore } }
     setCache(cacheKey, result)
@@ -1857,23 +1907,6 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
 
 // ─── Get single bill detail ───────────────────────────────────────────────────
 // Supports both LegiScan bill ID (?legiscan_id=123) and legacy congress/type/number URL
-// Compute the current U.S. Congress number from the calendar year. The
-// Nth Congress runs from Jan 3 of (1789 + 2*(N-1)) through Jan 3 two years
-// later, so `floor((year - 1787) / 2)` gives the current number. This
-// replaces the previously hardcoded `119` which would silently mislabel
-// federal bills once the 120th Congress begins on 2027-01-03.
-function currentFederalCongress() {
-  // A new Congress begins at noon on Jan 3 of every odd year. From Jan 1-2
-  // of an odd year, the calendar year already advanced but the previous
-  // Congress is still in session. Subtract one in that two-day window.
-  const now = new Date()
-  let year = now.getFullYear()
-  if (year % 2 === 1 && now.getMonth() === 0 && now.getDate() < 3) {
-    year -= 1
-  }
-  return Math.floor((year - 1787) / 2)
-}
-
 // Derive a bill's origin chamber from its type prefix. Works for federal
 // (hr, hres, hjres, hconres → House; s, sres, sjres, sconres → Senate) and
 // is at least stable for state bills that follow the HB/SB convention.
@@ -2164,7 +2197,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
   const legiscanId = req.query.legiscan_id
 
   if (legiscanId) {
-    const billCacheKey = `bill-ls-${legiscanId}`
+    const billCacheKey = `bill-detail-ls-${legiscanId}`
     const cached = getCache(billCacheKey)
     if (cached) return res.json(cached)
 
@@ -2172,11 +2205,12 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       const data = await cachedGetBill(legiscanId)
       const b = data.bill
       const isFederal = b.state === 'US'
+      const billCongress = isFederal ? federalBillCongress(b, congress) : 0
       const sponsors = mapLegiscanSponsors(b)
       // Transform to a shape the frontend expects
       const result = {
         bill: {
-          congress: isFederal ? currentFederalCongress() : 0,
+          congress: billCongress,
           type: type,
           number: parseInt(number, 10),
           title: b.title,
@@ -2185,7 +2219,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
           latestAction: { text: b.status_desc || b.last_action || '', actionDate: b.status_date || b.last_action_date || '' },
           url: b.url || '',
           textUrl: isFederal
-            ? (federalTextUrl(currentFederalCongress(), type, number) || legiscanTextUrl(b))
+            ? (federalTextUrl(billCongress, type, number) || legiscanTextUrl(b))
             : legiscanTextUrl(b),
           sponsors,
           cosponsors: { count: sponsors.filter(s => !s.isPrimary).length },
@@ -2219,7 +2253,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       // the member's party, state and district — LegiScan's federal sponsor
       // rows carry a numeric state_id we can't render.
       if (isFederal) {
-        const meta = await fetchCongressBillMeta(currentFederalCongress(), type, number)
+        const meta = await fetchCongressBillMeta(billCongress, type, number)
         if (meta?.sponsors?.length) {
           result.bill.sponsors = meta.sponsors
           result.bill.cosponsors = { count: meta.cosponsorCount }
@@ -2233,7 +2267,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
         if (supabase) {
           try {
             const { data: tv } = await supabase.from('bills').select('text_version')
-              .eq('congress_bill_id', `${currentFederalCongress()}-${String(type).toLowerCase()}-${number}`).maybeSingle()
+              .eq('congress_bill_id', `${billCongress}-${String(type).toLowerCase()}-${number}`).maybeSingle()
             result.bill.textVersion = tv?.text_version || null
           } catch { /* the badge falls back to "Passed both chambers" */ }
         }
@@ -2361,9 +2395,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       // HR 1's official summary is 169,000 characters, and this payload was
       // ~170 KB for it. The page shows a few sentences (src/lib/billSummary.js)
       // and links out for the rest, so send the first ~6,000 characters, cut
-      // at a sentence. Only this branch: the ?legiscan_id= branch above shares
-      // its cache key with cachedGetBill, whose description the bill-text
-      // fallback reads in full.
+      // at a sentence. Only this branch caps it.
       bill.description = capSummaryAtSentence(bill.description, BILL_DESCRIPTION_MAX_CHARS)
 
       const result = { bill }
@@ -2982,31 +3014,40 @@ function billStatusBucket(bill) {
 // client sent, for the reason api/civicLinks.js gives — a state bill link must
 // only ever come from our own database.
 async function fetchStateBillUrls(stateBills) {
-  const urls = new Map() // billKey -> url
+  const urls = new Map() // stateBillUrlKey -> url
   if (!supabase || !stateBills.length) return urls
-  const keyOf = b => `${b.state}-${String(b.type || '').toLowerCase()}-${b.number}`
-  try {
-    const results = await Promise.all(stateBills.map(async b => {
-      const { data } = await supabase
-        .from('bills')
-        .select('url')
-        .eq('jurisdiction', b.state)
-        .eq('bill_type', String(b.type || '').toLowerCase())
-        .eq('bill_number', b.number)
-        .limit(1)
-        .maybeSingle()
-      return [keyOf(b), data?.url || null]
-    }))
-    for (const [k, url] of results) if (url) urls.set(k, url)
-  } catch (err) {
-    console.error('[personalize] state bill URL lookup failed:', err.message)
-  }
+  const rows = await Promise.all(stateBills.map(b => findRequestedStateBill(b)))
+  rows.forEach((row, i) => { if (row?.url) urls.set(stateBillUrlKey(stateBills[i]), row.url) })
   return urls
 }
 
+// Session and LegiScan id included: one batch can hold the same number from
+// two sessions.
 function stateBillUrlKey(bill) {
-  return `${bill.state}-${String(bill.type || '').toLowerCase()}-${bill.number}`
+  return `${bill.state}-${String(bill.type || '').toLowerCase()}-${bill.number}-${slugifySession(bill.session)}-${bill.legiscan_bill_id || ''}`
 }
+
+// Our row for the state bill a client asked about, or null when we don't
+// store it or can't tell which session's bill it is. Numbers repeat across
+// sessions, so this never guesses (stateBills.js pickRequestedStateBillRow).
+// A failed read counts as "not stored": the analysis goes on without text.
+async function findRequestedStateBill(bill, extraColumns = '') {
+  try {
+    return await resolveStateBillRow(supabase, {
+      state: bill.state,
+      type: String(bill.type || '').replace(/\./g, ''),
+      number: bill.number,
+      sessionSlug: bill.session,
+      legiscanBillId: bill.legiscan_bill_id,
+      strict: true,
+      extraColumns,
+    })
+  } catch (err) {
+    console.error('[personalize] state bill lookup failed:', err.message)
+    return null
+  }
+}
+const STATE_TEXT_COLUMNS = 'source, full_text, section_topic_scores, structured_excerpt'
 
 function withSanitizedLinks(cachedResponse, bill, stateBillUrl = null) {
   const analysis = cachedResponse?.analysis
@@ -3151,13 +3192,6 @@ function latestActionPromptLines(bill) {
   return `- Latest Action: ${bill.latestAction}\n- Date of Last Action: ${date || bill.latestActionDate}`
 }
 
-// Build a stable identity key for a bill — preferring legiscan_bill_id which
-// uniquely identifies the bill regardless of attacker-controlled type/number.
-function billIdentityKey(bill) {
-  if (bill.legiscan_bill_id) return `ls-${bill.legiscan_bill_id}`
-  return `${bill.type}${bill.number}-${bill.congress}`
-}
-
 // ─── Personalization endpoint (Claude Haiku 4.5) ────────────────────────────
 app.post('/api/personalize', personalizeLimiter, async (req, res) => {
   const valErrors = validatePersonalizeBody(req.body)
@@ -3222,21 +3256,15 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
         // Only ever a DB-sourced URL — never the client's, never the model's.
         let stateBillUrl = null
         if (supabase) {
-          const { data: dbBill } = await supabase
-            .from('bills')
-            .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, url, full_text, section_topic_scores, structured_excerpt')
-            .eq('jurisdiction', bill.state)
-            .eq('bill_type', billType)
-            .eq('bill_number', bill.number)
-            .limit(1)
-            .single()
+          const dbBill = await findRequestedStateBill(bill, STATE_TEXT_COLUMNS)
           stateBillUrl = dbBill?.url || null
           if (dbBill?.full_text) {
             stateText = dbBill.full_text
             stateScores = dbBill.section_topic_scores || null
             stateExcerpt = dbBill.structured_excerpt || null
           } else if (dbBill?.openstates_id) {
-            stateText = await fetchBillText(supabase, dbBill)
+            // No LegiScan call on a reader's request (the Ask path's rule).
+            stateText = await fetchBillText(supabase, dbBill, { allowLegiscan: false })
           }
         }
         canonicalStateBillUrl = stateBillUrl
@@ -3449,7 +3477,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
 
   // 2. Fetch bill texts for uncached bills (check Supabase text cache first)
   const textCacheKeys = billsToPersonalize.map(b =>
-    b.bill.legiscan_bill_id ? `bt-ls-${b.bill.legiscan_bill_id}` : `bt-${b.bill.congress}-${b.billType}-${b.bill.number}`
+    b.bill.legiscan_bill_id || b.bill.isStateBill ? `bt-${billIdentityKey(b.bill)}` : `bt-${b.bill.congress}-${b.billType}-${b.bill.number}`
   )
   const textCache = await getBillTextsFromSupabase(textCacheKeys)
 
@@ -3476,14 +3504,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
     // Client-supplied _localText is deliberately ignored — see the same
     // decision in /api/personalize.
     if (b.bill.isStateBill && supabase) {
-      const { data: dbBill } = await supabase
-        .from('bills')
-        .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, url, full_text, section_topic_scores, structured_excerpt')
-        .eq('jurisdiction', b.bill.state)
-        .eq('bill_type', b.billType)
-        .eq('bill_number', b.bill.number)
-        .limit(1)
-        .single()
+      const dbBill = await findRequestedStateBill(b.bill, STATE_TEXT_COLUMNS)
       // DB-sourced bill URL, carried so civic-action links can point at the
       // actual state bill instead of a federal page for a like-numbered bill.
       const canonicalUrl = dbBill?.url || null
@@ -3501,7 +3522,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         return { ...b, billData }
       }
       if (dbBill?.openstates_id) {
-        const text = await fetchBillText(supabase, dbBill)
+        const text = await fetchBillText(supabase, dbBill, { allowLegiscan: false })
         if (text) {
           const billData = {
             text,
@@ -5137,6 +5158,7 @@ if (supabase) {
           const sync = await runDailySync(supabase, {
             congressApiKey: CONGRESS_API_KEY,
             congress: currentFederalCongress(),
+            previousCongress: previousCongressToSync(),
             openStatesApiKey: OPENSTATES_KEY,
             // LegiScan used daily for change-hash detection (~51 getMasterList
             // calls/day ≈ 1,530/month — ~15% of the 10K/month allowance that
@@ -6438,7 +6460,7 @@ function computeBillScore(bill, { interestTerms, interactionMap, discoveryTermSe
   // they come from Congress.gov), but it is deliberately not the only signal.
   let stateRelevance = 0
   if (userState) {
-    const cachedDetail = bill.legiscan_bill_id ? getCache(`bill-ls-${bill.legiscan_bill_id}`) : null
+    const cachedDetail = bill.legiscan_bill_id ? getCache(`bill-detail-ls-${bill.legiscan_bill_id}`) : null
     const sponsors = cachedDetail?.bill?.sponsors || []
     if (sponsors.length > 0 && sponsors[0].state === userState) {
       stateRelevance = 0.5 // primary sponsor from student's state
@@ -6848,7 +6870,10 @@ async function buildFeaturedBills() {
     }
   }
 
-  const rankedAt = new Date().toISOString()
+  // When the data was last refreshed, not when this response was built:
+  // refreshCuratedBills stamps fetched_at on every row it upserts.
+  const newestFetch = Math.max(0, ...data.map(row => Date.parse(row.fetched_at) || 0))
+  const rankedAt = newestFetch ? new Date(newestFetch).toISOString() : null
   return {
     bills: top3.map((item, i) => {
       const { label, kind, stage } = deriveStatusLabel(item.bill)
@@ -7484,6 +7509,34 @@ app.get('/api/classroom/:id/assignments', classroomLimiter, async (req, res) => 
   }
 })
 
+// Record a signed-in student's completion. Throws when it isn't saved.
+// Not an upsert: the unique index on (assignment_id, user_id) is partial
+// (add_anonymous_classroom_members.sql), which ON CONFLICT can't use (42P10).
+async function saveCompletion(assignmentId, userId, timeSpent) {
+  const values = { time_spent_sec: timeSpent, completed_at: new Date().toISOString() }
+
+  const { data: existing, error: findErr } = await supabase.from('assignment_completions')
+    .select('id')
+    .eq('assignment_id', assignmentId)
+    .eq('user_id', userId)
+    .maybeSingle()
+  if (findErr) throw findErr
+
+  if (!existing) {
+    const { error: insertErr } = await supabase.from('assignment_completions')
+      .insert({ assignment_id: assignmentId, user_id: userId, ...values })
+    if (!insertErr) return
+    // Two taps raced and the other insert won: update that row instead.
+    if (insertErr.code !== '23505') throw insertErr
+  }
+
+  const { error: updateErr } = await supabase.from('assignment_completions')
+    .update(values)
+    .eq('assignment_id', assignmentId)
+    .eq('user_id', userId)
+  if (updateErr) throw updateErr
+}
+
 // Mark assignment complete (student)
 app.post('/api/classroom/:id/assignments/:assignmentId/complete', classroomLimiter, async (req, res) => {
   try {
@@ -7491,8 +7544,9 @@ app.post('/api/classroom/:id/assignments/:assignmentId/complete', classroomLimit
     if (user.classroomRole !== 'student') return res.status(403).json({ error: 'Only students can mark assignments complete' })
 
     // Verify assignment belongs to this classroom
-    const { data: assignment } = await supabase.from('classroom_assignments')
-      .select('id').eq('id', req.params.assignmentId).eq('classroom_id', req.params.id).single()
+    const { data: assignment, error: assignmentErr } = await supabase.from('classroom_assignments')
+      .select('id').eq('id', req.params.assignmentId).eq('classroom_id', req.params.id).maybeSingle()
+    if (assignmentErr) throw assignmentErr
     if (!assignment) return res.status(404).json({ error: 'Assignment not found' })
 
     let timeSpent = null
@@ -7500,20 +7554,14 @@ app.post('/api/classroom/:id/assignments/:assignmentId/complete', classroomLimit
       timeSpent = Math.min(3600, Math.round(req.body.timeSpentSec / 30) * 30) // round to 30s, cap 1hr
     }
 
-    await supabase.from('assignment_completions')
-      .upsert({
-        assignment_id: req.params.assignmentId,
-        user_id: user.id,
-        time_spent_sec: timeSpent,
-        completed_at: new Date().toISOString(),
-      }, { onConflict: 'assignment_id,user_id' })
+    await saveCompletion(req.params.assignmentId, user.id, timeSpent)
 
     res.json({ completed: true })
   } catch (err) {
     if (err.message === 'Unauthorized' || err.message === 'Invalid token') return res.status(401).json({ error: err.message })
     if (err.message === 'Not found' || err.message === 'Forbidden') return res.status(err.message === 'Not found' ? 404 : 403).json({ error: err.message })
     console.error('[classroom] complete error:', err.message)
-    res.status(500).json({ error: 'Failed to mark assignment complete' })
+    res.status(500).json({ error: 'Your completion was not saved. Please try again.' })
   }
 })
 
@@ -8437,26 +8485,34 @@ app.post('/api/google/coursework/:assignmentId/complete', classroomLimiter, asyn
   try {
     const user = await requireAuth(req)
     if (!supabase) return res.status(503).json({ error: 'Service unavailable' })
-    const { data: assignment } = await supabase.from('classroom_assignments')
+    const { data: assignment, error: assignmentErr } = await supabase.from('classroom_assignments')
       .select('id, classroom_id, assigned_by, google_course_id, google_coursework_id, google_max_points')
       .eq('id', req.params.assignmentId).maybeSingle()
+    if (assignmentErr) throw assignmentErr
     if (!assignment || !assignment.google_coursework_id) return res.status(404).json({ error: 'Assignment not found' })
 
-    const { data: existingMember } = await supabase.from('classroom_members')
+    const { data: existingMember, error: memberErr } = await supabase.from('classroom_members')
       .select('id').eq('classroom_id', assignment.classroom_id).eq('user_id', user.id).maybeSingle()
+    if (memberErr) throw memberErr
     if (!existingMember) {
-      await supabase.from('classroom_members').insert({ classroom_id: assignment.classroom_id, user_id: user.id, role: 'student' })
+      const { error: joinErr } = await supabase.from('classroom_members')
+        .insert({ classroom_id: assignment.classroom_id, user_id: user.id, role: 'student' })
+      if (joinErr && joinErr.code !== '23505') throw joinErr
     }
 
     let timeSpent = null
     if (typeof req.body.timeSpentSec === 'number') timeSpent = Math.min(3600, Math.round(req.body.timeSpentSec / 30) * 30)
-    await supabase.from('assignment_completions').upsert({
-      assignment_id: assignment.id, user_id: user.id, time_spent_sec: timeSpent, completed_at: new Date().toISOString(),
-    }, { onConflict: 'assignment_id,user_id' })
+    // Throws before any grade passback if the completion wasn't saved.
+    await saveCompletion(assignment.id, user.id, timeSpent)
 
     let graded = { graded: false, reason: 'no_teacher_token' }
-    const { data: teacherTok } = await supabase.from('google_oauth_tokens').select('refresh_token_enc').eq('user_id', assignment.assigned_by).maybeSingle()
-    if (teacherTok?.refresh_token_enc && user.email) {
+    const { data: teacherTok, error: tokErr } = await supabase.from('google_oauth_tokens').select('refresh_token_enc').eq('user_id', assignment.assigned_by).maybeSingle()
+    if (tokErr) {
+      // The work is already saved, so this is a late grade, not a failure.
+      console.error('[google] teacher token lookup error:', tokErr.message)
+      // The nightly sweep picks up any completion with no grade sent.
+      graded = { graded: false, reason: 'lookup_failed' }
+    } else if (teacherTok?.refresh_token_enc && user.email) {
       graded = await passbackGrade(decryptSecret(teacherTok.refresh_token_enc), assignment, user.email)
       await recordGradeOutcome(assignment.id, user.id, graded)
       if (graded.reason === 'reconnect') await markGoogleHealth(assignment.assigned_by, 'reconnect')
@@ -8476,7 +8532,7 @@ app.post('/api/google/coursework/:assignmentId/complete', classroomLimiter, asyn
   } catch (err) {
     if (err.message === 'Unauthorized' || err.message === 'Invalid token') return res.status(401).json({ error: err.message })
     console.error('[google] complete error:', err.message)
-    res.status(500).json({ error: 'Failed to submit for credit' })
+    res.status(500).json({ error: 'Your work was not submitted. Please try again.' })
   }
 })
 

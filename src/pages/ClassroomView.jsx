@@ -4,6 +4,7 @@ import * as Sentry from '@sentry/react'
 import { peekClassroom, removeJoinedClassroom, leaveClassroomAnon } from '../lib/classroom'
 import styles from './ClassroomDetail.module.css'
 import { formatBillNumber } from '../lib/pageMeta'
+import { assignmentHref, assignmentBill } from '../lib/billUrl'
 
 export default function ClassroomView() {
   const { code } = useParams()
@@ -92,21 +93,17 @@ export default function ClassroomView() {
             <div className={styles.assignmentList}>
               {assignments.map(a => {
                 const bd = a.bill_data || {}
-                const congress = bd.congress
-                const billType = (bd.type || bd.bill_type || '').toLowerCase()
-                const billNum = bd.number || bd.bill_number
                 return (
                   <div key={a.id} className={styles.assignmentCard}>
                     <div className={styles.assignmentTop}>
                       <button
                         className={styles.assignmentTitle}
                         onClick={() => {
-                          if (congress && billType && billNum) {
-                            const legiscanParam = bd.legiscan_bill_id ? `?legiscan_id=${bd.legiscan_bill_id}` : ''
-                            const { analysis: _tAnalysis, ...billOnly } = bd
-                            navigate(`/bill/${congress}/${billType}/${billNum}${legiscanParam}`, {
+                          const href = assignmentHref(bd)
+                          if (href) {
+                            navigate(href, {
                               state: {
-                                bill: billOnly,
+                                bill: assignmentBill(bd),
                                 assignment: a.id,
                                 classroom: classroom?.id,
                                 assignmentInstructions: a.instructions || '',

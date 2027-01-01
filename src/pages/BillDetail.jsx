@@ -727,7 +727,8 @@ export default function BillDetail() {
           const resp = await fetch(`${API_BASE}/api/personalize`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ bill: billArg, profile }),
+            // A state number repeats each session, and a passed-in bill may lack one.
+            body: JSON.stringify({ bill: { ...billArg, session: [billArg.session, detail?.session, session].find(s => s && typeof s === 'string') }, profile }),
             signal: AbortSignal.timeout(PERSONALIZE_ATTEMPT_TIMEOUT_MS),
           })
           if (!isCurrent()) return
@@ -819,7 +820,7 @@ export default function BillDetail() {
   // payloads), while the route already says it's a state bill.
   const isStateBillPage = isStateRoute || Boolean(bill?.isStateBill || detail?.isStateBill)
   const headerState = String(state || bill?.state || detail?.state || '').toUpperCase()
-  const rawSession = String(bill?.session || detail?.session || session || '').trim()
+  const rawSession = String([bill?.session, detail?.session, session].find(s => s && typeof s === 'string') || '').trim()
   const sessionLabel = !rawSession ? ''
     : /session|assembly|legislature|general court/i.test(rawSession) ? rawSession
     : `${rawSession.replace(/-/g, '–')} Session`

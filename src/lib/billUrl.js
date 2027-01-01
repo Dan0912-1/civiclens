@@ -227,3 +227,47 @@ export function billHref(bill, { canonical = false } = {}) {
   const ls = (!canonical && bill.legiscan_bill_id) ? `?legiscan_id=${bill.legiscan_bill_id}` : ''
   return `/bill/${congress}/${type}/${number}${ls}`
 }
+
+/**
+ * Where a classroom assignment's stored bill_data opens, or null when it can't.
+ *
+ * bill_data comes in more than one shape, and every state bill carries
+ * congress 0, so a truthiness check on congress made state assignments dead
+ * buttons. The legacy /bill/ path (with ?legiscan_id=) is used whenever the
+ * data supports it; a state bill without an id needs state and session.
+ * AssignBillModal has stored jurisdiction 'Federal', so only a two-letter code
+ * counts as a state here (billHref would read 'Federal' as one).
+ */
+export function assignmentHref(billData) {
+  const bd = billData || {}
+  const type = String(bd.type || bd.bill_type || '').toLowerCase()
+  const number = bd.number || bd.bill_number
+  if (!type || !number) return null
+
+  const congress = Number(bd.congress) > 0 ? bd.congress : 0
+  if (congress || bd.legiscan_bill_id) {
+    const ls = bd.legiscan_bill_id ? `?legiscan_id=${bd.legiscan_bill_id}` : ''
+    return `/bill/${congress}/${type}/${number}${ls}`
+  }
+
+  const state = String(bd.state || bd.jurisdiction || '').toUpperCase()
+  if (/^[A-Z]{2}$/.test(state) && state !== 'US' && slugifySession(bd.session)) {
+    return billHref({ type, number, state, session: bd.session, isStateBill: true })
+  }
+  return null
+}
+
+/**
+ * The bill a classroom assignment hands to the bill page: bill_data without
+ * its stored analysis. Assignments saved before `state` and `isStateBill` were
+ * stored only say which state in `jurisdiction`; without them the page would
+ * explain a state bill as a federal one.
+ */
+export function assignmentBill(billData) {
+  const { analysis: _analysis, ...bill } = billData || {}
+  const code = String(bill.state || bill.jurisdiction || '').toUpperCase()
+  if (/^[A-Z]{2}$/.test(code) && code !== 'US' && !(Number(bill.congress) > 0)) {
+    return { ...bill, state: code, isStateBill: true }
+  }
+  return bill
+}

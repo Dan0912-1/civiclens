@@ -12,6 +12,7 @@ import AssignBillModal from '../components/AssignBillModal.jsx'
 import { syncGoogleGrades, syncSummary } from '../lib/googleClassroom'
 import styles from './ClassroomDetail.module.css'
 import { formatBillNumber } from '../lib/pageMeta'
+import { assignmentHref, assignmentBill } from '../lib/billUrl'
 import { haptic } from '../lib/haptics'
 import Icon from '../components/ui/Icon.jsx'
 
@@ -388,15 +389,11 @@ export default function ClassroomDetail() {
                         className={styles.assignmentTitle}
                         onClick={() => {
                           const bd = a.bill_data || {}
-                          const congress = bd.congress
-                          const type = (bd.type || bd.bill_type || '').toLowerCase()
-                          const number = bd.number || bd.bill_number
-                          if (congress && type && number) {
-                            const legiscanParam = bd.legiscan_bill_id ? `?legiscan_id=${bd.legiscan_bill_id}` : ''
-                            const { analysis: _tAnalysis, ...billOnly } = bd
-                            navigate(`/bill/${congress}/${type}/${number}${legiscanParam}`, {
+                          const href = assignmentHref(bd)
+                          if (href) {
+                            navigate(href, {
                               state: {
-                                bill: billOnly,
+                                bill: assignmentBill(bd),
                                 assignment: a.id,
                                 classroom: id,
                                 assignmentInstructions: a.instructions || '',

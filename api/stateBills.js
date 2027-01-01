@@ -124,11 +124,67 @@ export function stateBillPath(row) {
   return `/states/${state}/${session}/${type}/${number}`
 }
 
+// Stable identity for a bill, used to key personalizations. The LegiScan id
+// names one bill on its own. Without it a state bill needs its state and
+// session: "hb5001-0" was shared by every state and every session.
+export function billIdentityKey(bill) {
+  if (bill.legiscan_bill_id) return `ls-${bill.legiscan_bill_id}`
+  if (bill.isStateBill) {
+    const state = String(bill.state || '').toUpperCase()
+    const type = String(bill.type || '').toLowerCase().replace(/\./g, '')
+    return `${state}-${slugifySession(bill.session) || 'any'}-${type}${bill.number}-${bill.congress}`
+  }
+  return `${bill.type}${bill.number}-${bill.congress}`
+}
+
+// Which of the rows sharing a state + type + number IS the requested bill, or
+// null when that can't be told. Callers feed the row's text to the model, so
+// no row is better than another session's bill. In order:
+//   1. the row with the requested LegiScan id
+//   2. the row from the requested session
+//   3. the only row there is
+// A row carrying a different LegiScan id than the requested one is another
+// bill, so 2 and 3 never pick it.
+export function pickRequestedStateBillRow(rows, { legiscanBillId, sessionSlug } = {}) {
+  const all = rows || []
+  const wantId = legiscanBillId ? String(legiscanBillId) : ''
+  if (wantId) {
+    const byId = all.find(r => String(r.legiscan_bill_id || '') === wantId)
+    if (byId) return byId
+  }
+  const possible = wantId ? all.filter(r => !r.legiscan_bill_id) : all
+  const wantSession = slugifySession(sessionSlug)
+  const sameSession = wantSession ? possible.filter(r => slugifySession(r.session) === wantSession) : []
+  if (sameSession.length) return mostRecentlyActed(sameSession)
+  if (all.length !== 1 || possible.length !== 1) return null
+  // Spellings differ by source ("2025" vs "2025-2026"), so the lone row may
+  // still be the requested session. Not when the two name different years.
+  const wanted = sessionYears(wantSession)
+  const stored = sessionYears(possible[0].session)
+  if (wanted.length && stored.length && !wanted.some(y => stored.includes(y))) return null
+  return possible[0]
+}
+
+function sessionYears(session) {
+  return String(session || '').match(/(?:19|20)\d{2}/g) || []
+}
+
+function mostRecentlyActed(rows) {
+  return rows.slice().sort((a, b) =>
+    String(b.latest_action_date || '').localeCompare(String(a.latest_action_date || ''))
+  )[0]
+}
+
+const STATE_ROW_COLUMNS = 'id, legiscan_bill_id, openstates_id, title, description, session, bill_type, bill_number, jurisdiction, status_stage, latest_action, latest_action_date, origin_chamber, url, crs_summary, text_version'
+
 // Resolve a single bills row from the clean-URL params. State bill numbers repeat
 // across sessions, so a (jurisdiction, type, number) lookup can return several
 // rows; we disambiguate by matching the session slug, and fall back to the most
 // recently-acted row when the slug doesn't match (e.g. a stale shared link).
-export async function resolveStateBillRow(supabase, { state, type, number, sessionSlug }) {
+// `strict` returns null instead of that fallback (pickRequestedStateBillRow).
+// `extraColumns` adds to the select; the text columns are large, so only the
+// callers that need them ask.
+export async function resolveStateBillRow(supabase, { state, type, number, sessionSlug, legiscanBillId = null, strict = false, extraColumns = '' }) {
   if (!supabase) return null
   const jurisdiction = String(state || '').toUpperCase()
   const billType = String(type || '').toLowerCase()
@@ -137,7 +193,7 @@ export async function resolveStateBillRow(supabase, { state, type, number, sessi
 
   const { data, error } = await supabase
     .from('bills')
-    .select('id, legiscan_bill_id, openstates_id, title, description, session, bill_type, bill_number, jurisdiction, status_stage, latest_action, latest_action_date, origin_chamber, url, crs_summary, text_version')
+    .select(extraColumns ? `${STATE_ROW_COLUMNS}, ${extraColumns}` : STATE_ROW_COLUMNS)
     .eq('jurisdiction', jurisdiction)
     .eq('bill_type', billType)
     .eq('bill_number', billNumber)
@@ -147,13 +203,12 @@ export async function resolveStateBillRow(supabase, { state, type, number, sessi
   if (error) throw new Error(`state bill lookup failed: ${error.message}`)
   const rows = data || []
   if (rows.length === 0) return null
+  if (strict) return pickRequestedStateBillRow(rows, { legiscanBillId, sessionSlug })
   if (rows.length === 1) return rows[0]
 
   const want = slugifySession(sessionSlug)
   const matches = rows.filter(r => slugifySession(r.session) === want)
   const pool = matches.length ? matches : rows
   // Most recent action wins on a tie (or when the session slug doesn't match any).
-  return pool.slice().sort((a, b) =>
-    String(b.latest_action_date || '').localeCompare(String(a.latest_action_date || ''))
-  )[0]
+  return mostRecentlyActed(pool)
 }
