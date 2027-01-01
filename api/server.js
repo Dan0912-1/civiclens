@@ -77,7 +77,8 @@ import {
 import { civicsLinkFor } from './stateLegislatures.js'
 import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
-import { parseBillNumberQuery, exactBillMatches, attachStateSessions } from './billSearch.js'
+import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions } from './billSearch.js'
+import { searchLocalBills } from './billBrowse.js'
 import { validateFundingClaims } from './personalizationValidation.js'
 import { representativesFor } from './representatives.js'
 import { classifyActionDate, todayIso } from '../src/lib/actionDate.js'
@@ -745,6 +746,7 @@ const supabase = SUPABASE_URL && SUPABASE_KEY
 // growth — previously the Map grew unbounded and would eventually OOM Railway.
 const cache = new Map()
 const CACHE_TTL = 1000 * 60 * 60 // 1 hour (default for bill details, search, etc.)
+const SEARCH_OUTAGE_CACHE_TTL = 1000 * 60 // 1 minute: local answers given while LegiScan is down
 const FEED_CACHE_TTL = 1000 * 60 * 60 * 4 // 4 hours for legislation feeds (bills change slowly)
 const CACHE_MAX_SIZE = 5000 // ~tens of MB worst case; Railway container has plenty of headroom
 
@@ -1764,7 +1766,9 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
 })
 
 // ─── Search bills by keyword ─────────────────────────────────────────────────
-// Free-text search for bills via LegiScan — powers the /search page
+// Powers the /search page. A bill number is answered from our own bills table
+// when we store it; keywords go to LegiScan, with our table as the fallback
+// when it finds nothing or is unavailable.
 app.get('/api/search', legislationLimiter, async (req, res) => {
   const q = (req.query.q || '').trim()
   if (!q || q.length < 2) return res.status(400).json({ error: 'Search query must be at least 2 characters' })
@@ -1773,7 +1777,7 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
   const state = req.query.state || 'US'
   if (state !== 'US' && !US_STATES.includes(state)) return res.status(400).json({ error: 'Invalid state' })
 
-  const page = Math.max(1, Math.min(20, parseInt(req.query.page, 10) || 1))
+  const page = Math.max(1, Math.min(MAX_SEARCH_PAGE, parseInt(req.query.page, 10) || 1))
 
   const cacheKey = `search-${q.toLowerCase()}-${state}-${page}`
   const cached = getCache(cacheKey)
@@ -1782,23 +1786,66 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
   try {
     // Detect bill number patterns like "HR 1234", "H.R. 1234", "S 5678", "SB123"
     const billNumberQuery = parseBillNumberQuery(q, state)
+    const localResult = (bills) => ({ bills, pagination: { page, totalResults: bills.length, hasMore: false } })
+
+    // Exact bill number: our own table first, at no LegiScan cost.
+    let localExact = null // stays null if the lookup failed
+    if (billNumberQuery) {
+      try {
+        localExact = await searchLocalBills(supabase, { level: state, q, billNumber: billNumberQuery })
+      } catch (err) {
+        console.error('[search] local bill number lookup failed:', err.message)
+      }
+      if (localExact?.length) {
+        const result = localResult(localExact)
+        setCache(cacheKey, result)
+        return res.json(result)
+      }
+    }
 
     // LegiScan's keyword endpoint is fuzzy even for bill identities, so use a
     // natural-language query for discovery and enforce the exact type+number
     // after transformation below.
     const searchQuery = billNumberQuery?.searchQuery || q
 
-    const data = await cachedLegiscanSearch(state, searchQuery, '2', String(page))
-    if (!data.searchresult) return res.json({ bills: [], pagination: { page, totalResults: 0, hasMore: false } })
+    let data
+    try {
+      data = await cachedLegiscanSearch(state, searchQuery, '2', String(page))
+    } catch (err) {
+      // A later page can't switch sources: the client appends it to the
+      // LegiScan results it already shows, so it gets the error and a retry.
+      if (page > 1) throw err
+      console.error('[search] LegiScan unavailable, answering from the bills table:', err.message)
+      if (billNumberQuery && !localExact) throw err
+      const result = localResult(localExact || await searchLocalBills(supabase, { level: state, q }))
+      // Nothing of our own to show: say search is down, not "no bills match".
+      if (!result.bills.length) throw err
+      setCache(cacheKey, result, SEARCH_OUTAGE_CACHE_TTL)
+      return res.json(result)
+    }
 
-    const summary = data.searchresult.summary || {}
-    const totalResults = summary.count || 0
+    const searchresult = data.searchresult || {}
+    const totalResults = searchresult.summary?.count || 0
+    const hits = Object.values(searchresult).filter(r => r.bill_id)
 
-    const hits = Object.values(data.searchresult).filter(r => r.bill_id)
+    // LegiScan only searches a legislature's current session, so a keyword
+    // goes empty when a new one opens. Our table still has last session's.
+    if (!hits.length && page === 1 && !billNumberQuery) {
+      try {
+        const result = localResult(await searchLocalBills(supabase, { level: state, q }))
+        setCache(cacheKey, result)
+        return res.json(result)
+      } catch (err) {
+        console.error('[search] local keyword fallback failed:', err.message)
+        return res.json(localResult([])) // not cached, so the next search retries
+      }
+    }
+
     const transform = state === 'US' ? transformLegiScanBill : transformLegiScanStateBill
     const bills = hits.map(hit => transform(hit, q))
 
-    // Deduplicate by legiscan_bill_id then by similar titles (companion bills)
+    // Deduplicate by legiscan_bill_id, then (keywords only) by similar titles
+    // (companion bills).
     const seen = new Set()
     const uniqueById = bills.filter(b => {
       const id = b.legiscan_bill_id || `${b.state}-${b.type}${b.number}`
@@ -1806,13 +1853,12 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
       seen.add(id)
       return true
     })
-    let unique = deduplicateCompanionBills(uniqueById)
 
     // A student who enters a bill number asked for one identity, not every
     // search hit containing the same digits. Return an honest empty result if
     // the requested chamber/type was not found instead of substituting a
     // different bill such as HB 5225 for S 5225.
-    if (billNumberQuery) unique = exactBillMatches(unique, billNumberQuery)
+    let unique = narrowSearchHits(uniqueById, billNumberQuery, deduplicateCompanionBills)
 
     // Sort: title-match relevance first, then recency. If bill number search, exact match goes first.
     const termLower = q.toLowerCase()
@@ -1845,7 +1891,7 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
     }
 
     const displayedTotal = billNumberQuery ? unique.length : totalResults
-    const hasMore = !billNumberQuery && hits.length >= 20 && page * 20 < totalResults
+    const hasMore = !billNumberQuery && hits.length > 0 && searchHasMore(page, totalResults)
 
     const result = { bills: unique, pagination: { page, totalResults: displayedTotal, hasMore } }
     setCache(cacheKey, result)
