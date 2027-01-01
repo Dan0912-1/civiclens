@@ -27,7 +27,7 @@ const autoCorrected = []
 for (const [state, row] of Object.entries(STATE_SESSIONS)) {
   if (row.status !== 'in_session') continue
   const effective = getStateSession(state)
-  if (effective.status === 'adjourned') {
+  if (effective.status !== 'in_session') {
     autoCorrected.push(`${state} (scheduled ${row.scheduledAdjournment})`)
   } else if (!row.scheduledAdjournment) {
     unverifiable.push(`${state}${row.yearRound ? ' (year-round)' : ''}`)
@@ -37,7 +37,7 @@ for (const [state, row] of Object.entries(STATE_SESSIONS)) {
 console.log(`state session data as of ${DATA_AS_OF} (${age} days old, today ${today})`)
 
 if (autoCorrected.length) {
-  console.log(`\n  auto-corrected to adjourned (${autoCorrected.length}):`)
+  console.log(`\n  auto-corrected from in_session (${autoCorrected.length}):`)
   console.log(`    ${autoCorrected.join(', ')}`)
 }
 if (unverifiable.length) {
@@ -48,7 +48,7 @@ if (unverifiable.length) {
 if (age > STALE_AFTER_DAYS) {
   console.log(
     `\n⚠️  stateSessions.js is ${age} days old (threshold ${STALE_AFTER_DAYS}).` +
-    `\n   Refresh it against the NCSL session calendar and bump DATA_AS_OF.`
+    `\n   Refresh it against the MultiState or NCSL session calendar and bump DATA_AS_OF.`
   )
 } else {
   console.log('\n✓ session data is within the freshness window')
