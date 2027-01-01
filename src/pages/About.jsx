@@ -47,8 +47,8 @@ export default function About() {
               CapitolKey is <strong>strictly nonpartisan</strong>. We never tell
               you whether a bill is good or bad. We never advocate a position. We
               explain impact as fact: what would concretely change for someone
-              with your profile. The civic actions we suggest (contacting your
-              representative, attending a hearing, registering to vote) are
+              with your profile. The civic actions we suggest (reading or
+              tracking the bill, and contacting the people who vote on it) are
               available to everyone regardless of political view.
             </p>
           </div>
@@ -70,7 +70,7 @@ export default function About() {
               },
               {
                 name: 'Privacy-first design',
-                desc: 'No account required. Your profile stays in your browser by default. Optional sign-in stores your profile and bookmarks securely in our database, never shared or sold.',
+                desc: 'No account required. Your profile stays in your browser by default. Optional sign-in stores your profile and bookmarks securely in our database, never sold.',
                 badge: 'Privacy'
               },
             ].map(t => (
@@ -121,7 +121,7 @@ export default function About() {
               <summary>Do I need to create an account?</summary>
               <p>
                 No. You can set up a profile and browse personalized legislation
-                anonymously, with everything stored only in your browser.
+                anonymously, with your profile stored only in your browser.
                 Signing in with Google or email is optional and lets you sync
                 your profile, bookmarks, and notification preferences across
                 devices.
@@ -168,17 +168,19 @@ export default function About() {
               <p>
                 Your state determines which state legislature we track for you.
                 Age helps the AI choose examples and vocabulary that fit you.
-                Neither field is shared outside the app.
+                Both are sent, without your name or email, to the AI providers
+                that write your explanations.
               </p>
             </details>
 
             <details className={styles.faq}>
               <summary>Do you sell or share my data?</summary>
               <p>
-                No. We don't sell, rent, or share your personal information
-                with advertisers, data brokers, or third parties. Your profile
-                is used only to personalize the bills you see. Full details
-                are in our Privacy Policy.
+                No. We don't sell or rent your personal information, or share it
+                for marketing or advertising. Service providers such as our AI,
+                hosting, and analytics providers receive limited data so the app
+                can work. Your profile is used only to personalize the bills you
+                see. Full details are in our Privacy Policy.
               </p>
             </details>
 
@@ -197,9 +199,10 @@ export default function About() {
               <p>
                 Our pipeline refreshes federal and state bill data every day
                 from Congress.gov, Open States, and LegiScan, and pulls bill
-                text from each legislature's official site. Status
-                changes (introduced, in committee, passed, signed into law)
-                typically appear the same day they happen.
+                text from each legislature's official site. We check once a day,
+                so a status change (introduced, in committee, passed, signed
+                into law) typically appears by the morning after our sources
+                report it.
               </p>
             </details>
 

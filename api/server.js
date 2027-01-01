@@ -6870,7 +6870,10 @@ async function buildFeaturedBills() {
     }
   }
 
-  const rankedAt = new Date().toISOString()
+  // When the data was last refreshed, not when this response was built:
+  // refreshCuratedBills stamps fetched_at on every row it upserts.
+  const newestFetch = Math.max(0, ...data.map(row => Date.parse(row.fetched_at) || 0))
+  const rankedAt = newestFetch ? new Date(newestFetch).toISOString() : null
   return {
     bills: top3.map((item, i) => {
       const { label, kind, stage } = deriveStatusLabel(item.bill)

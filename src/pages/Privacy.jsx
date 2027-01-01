@@ -9,17 +9,26 @@ export default function Privacy() {
 
         <div className={styles.hero}>
           <h1>Privacy Policy</h1>
-          <p>Last updated: November 28, 2026</p>
+          <p>Last updated: January 1, 2027</p>
         </div>
 
         <div className={styles.section}>
           <h2>What we collect</h2>
           <p>
-            CapitolKey collects only the information you provide during
-            onboarding: your U.S. state, age range, employment status, family
-            situation, and topic interests. If you create an account, we also
-            store your email address for authentication and optional
-            notifications.
+            When you set up a profile, CapitolKey collects your U.S. state, your age,
+            whether you are working, your family situation, and the topics you care
+            about, plus any sub-topics, field of work or interest, and anything else
+            you choose to type in the optional “Anything else relevant?” box. If
+            you enter a ZIP code to find your U.S. representative, we send it to our
+            server for the lookup and keep it with your profile in your browser tab;
+            if you have an account and your profile is saved again from that tab, the
+            ZIP is saved with it. If you create an account, we store your email
+            address, used for sign-in and optional notifications, and your name if
+            your sign-in provider shares it. If you join a classroom without an
+            account, we store any name you enter and a random ID so your teacher can
+            see your progress. If you send a message through the Contact page, we
+            save your message and its type, plus your name and email if you give
+            them, and send a copy to our team.
           </p>
           <p>
             When you interact with bills (viewing details, saving, or expanding
@@ -50,9 +59,10 @@ export default function Privacy() {
             and any questions you ask about a bill, are sent to our AI providers
             (Groq and Anthropic) solely to generate bill explanations and answer
             your questions. Your data is anonymized before processing. No name,
-            email, or account ID is included. Aside from
-            the anonymous product-analytics events described below, no other
-            third party receives your data.
+            email, or account ID is included. Our hosting, analytics,
+            error-monitoring and other service providers, listed below, also
+            receive limited data. Aside from the AI providers and the services
+            listed below, no other third party receives your data.
           </p>
         </div>
 
@@ -69,9 +79,13 @@ export default function Privacy() {
             <li><strong>Google OAuth / Apple Sign-In</strong>: optional account authentication</li>
             <li><strong>Google Classroom API</strong>: optional; lets teachers assign bills and send grades back (see "Google Classroom integration" below)</li>
             <li><strong>Firebase Cloud Messaging</strong>: push notifications on mobile (if enabled)</li>
-            <li><strong>Resend</strong>: email notifications (if enabled)</li>
+            <li><strong>Resend</strong>: email notifications (if enabled), and delivery of Contact page messages to our team</li>
             <li><strong>PostHog</strong>: product analytics on the website (which features get used, where people drop off). Receives anonymous usage events and, for signed-in users, a random account identifier. It never receives your name, email, or onboarding profile, and session recording is disabled.</li>
             <li><strong>Cloudflare</strong>: network security and caching for the website, plus Cloudflare Web Analytics, which counts page views without cookies and without identifying you</li>
+            <li><strong>Google Analytics</strong>: visit statistics on the capitolkey.org website (not in the mobile apps). Receives page views, including page addresses (which can contain your search words), and browser and device information, and uses cookies to recognize returning browsers. We do not send it your name, email, account ID, or profile.</li>
+            <li><strong>Sentry</strong>: error and performance monitoring for the website, mobile apps, and our server. Receives details about errors and a sample of performance timings, which can include the page or request involved and browser or device information. Session replay is turned off, and we do not attach your name, email, or account ID.</li>
+            <li><strong>Vercel</strong>: hosts the website, and provides Vercel Web Analytics and Speed Insights, which measure page views and page loading speed</li>
+            <li><strong>Railway</strong>: hosts our server, which processes the requests the app sends</li>
           </ul>
           <p>
             These services may process limited data as necessary to provide their
@@ -115,11 +129,11 @@ export default function Privacy() {
             <p>
               If you are under 18 and using CapitolKey through a school, your
               parent or guardian should be aware that your anonymized profile
-              data (state, age range, interests), and any questions you ask about
-              a bill, are processed by AI to generate bill explanations and
-              answers. No account information is shared with AI providers, and we
-              ask students to leave personal details like names and schools out
-              of their questions.
+              data (state, age, interests, and your other profile answers), and
+              any questions you ask about a bill, are processed by AI to
+              generate bill explanations and answers. No account information is
+              shared with AI providers, and we ask students to leave personal
+              details like names and schools out of their questions.
             </p>
           </div>
         </div>
@@ -170,10 +184,13 @@ export default function Privacy() {
             Account data is stored securely in Supabase (hosted on AWS) with
             strict security policies ensuring users can only access their own
             data. Without an account, your profile is stored locally in your
-            browser's session storage and is not persisted on our servers. Your
-            anonymized profile (state, age range, interests) is transmitted to
-            our backend and AI providers each time we generate a personalized
-            bill explanation, but it is not saved to a user account.
+            browser's session storage and is not saved on our servers as a profile.
+            Your anonymized profile (state, age, interests, and your other profile
+            answers) is sent to our backend and AI providers when we generate a
+            personalized bill explanation, but it is not saved to a user account. We
+            keep generated explanations for up to 30 days so they can be reused,
+            stored with the age and topic interests they were written for, not with
+            your name, email, or account.
           </p>
           <p>
             We use industry-standard security measures including HTTPS encryption,
@@ -192,12 +209,13 @@ export default function Privacy() {
             may be retained for service improvement purposes.
           </p>
           <p>
-            If you use CapitolKey without an account, your profile data exists only
-            in your browser's session storage and is automatically cleared when you
+            If you use CapitolKey without an account, your profile is kept in
+            your browser's session storage and is automatically cleared when you
             close the browser tab. The anonymized profile sent with each request
-            and any questions you ask are not saved to an account and are
-            retained only as part of our AI providers' normal request logs,
-            subject to their own retention policies.
+            and any questions you ask are not saved to an account. Our AI
+            providers may keep them in their normal request logs, subject to
+            their own retention policies, and generated explanations are kept
+            for up to 30 days as described above.
           </p>
           <p>
             Answers you flag in Ask CapitolKey are deleted automatically one
