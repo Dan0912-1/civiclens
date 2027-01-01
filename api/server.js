@@ -35,7 +35,7 @@ import { verifyAccessToken } from './authVerify.js'
 import { registerSitemapRoutes } from './sitemap.js'
 import { registerBillRenderRoutes, createFederalBillCheck } from './billRenderer.js'
 import { registerTopicRoutes } from './topics.js'
-import { resolveStateBillRow, slugifySession, stateBillPath } from './stateBills.js'
+import { resolveStateBillRow, slugifySession, stateBillPath, billIdentityKey } from './stateBills.js'
 import {
   BILL_QA_SYSTEM_PROMPT,
   ELECTORAL_RESPONSE,
@@ -965,7 +965,9 @@ async function setBillCacheToSupabase(cacheKey, billData, changeHash, sessionId)
 }
 
 // 3-layer cached getBill: L1 (in-memory) → L2 (Supabase) → L3 (LegiScan API)
-// Returns the full LegiScan getBill response (with .bill property)
+// Returns the full LegiScan getBill response (with .bill property).
+// `bill-ls-<id>` only ever holds that raw response; the page payload built
+// from it lives under `bill-detail-ls-<id>` (GET /api/bill/...?legiscan_id=).
 async function cachedGetBill(legiscanId) {
   const cacheKey = `bill-ls-${legiscanId}`
 
@@ -2195,7 +2197,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
   const legiscanId = req.query.legiscan_id
 
   if (legiscanId) {
-    const billCacheKey = `bill-ls-${legiscanId}`
+    const billCacheKey = `bill-detail-ls-${legiscanId}`
     const cached = getCache(billCacheKey)
     if (cached) return res.json(cached)
 
@@ -2393,9 +2395,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       // HR 1's official summary is 169,000 characters, and this payload was
       // ~170 KB for it. The page shows a few sentences (src/lib/billSummary.js)
       // and links out for the rest, so send the first ~6,000 characters, cut
-      // at a sentence. Only this branch: the ?legiscan_id= branch above shares
-      // its cache key with cachedGetBill, whose description the bill-text
-      // fallback reads in full.
+      // at a sentence. Only this branch caps it.
       bill.description = capSummaryAtSentence(bill.description, BILL_DESCRIPTION_MAX_CHARS)
 
       const result = { bill }
@@ -3014,31 +3014,40 @@ function billStatusBucket(bill) {
 // client sent, for the reason api/civicLinks.js gives — a state bill link must
 // only ever come from our own database.
 async function fetchStateBillUrls(stateBills) {
-  const urls = new Map() // billKey -> url
+  const urls = new Map() // stateBillUrlKey -> url
   if (!supabase || !stateBills.length) return urls
-  const keyOf = b => `${b.state}-${String(b.type || '').toLowerCase()}-${b.number}`
-  try {
-    const results = await Promise.all(stateBills.map(async b => {
-      const { data } = await supabase
-        .from('bills')
-        .select('url')
-        .eq('jurisdiction', b.state)
-        .eq('bill_type', String(b.type || '').toLowerCase())
-        .eq('bill_number', b.number)
-        .limit(1)
-        .maybeSingle()
-      return [keyOf(b), data?.url || null]
-    }))
-    for (const [k, url] of results) if (url) urls.set(k, url)
-  } catch (err) {
-    console.error('[personalize] state bill URL lookup failed:', err.message)
-  }
+  const rows = await Promise.all(stateBills.map(b => findRequestedStateBill(b)))
+  rows.forEach((row, i) => { if (row?.url) urls.set(stateBillUrlKey(stateBills[i]), row.url) })
   return urls
 }
 
+// Session and LegiScan id included: one batch can hold the same number from
+// two sessions.
 function stateBillUrlKey(bill) {
-  return `${bill.state}-${String(bill.type || '').toLowerCase()}-${bill.number}`
+  return `${bill.state}-${String(bill.type || '').toLowerCase()}-${bill.number}-${slugifySession(bill.session)}-${bill.legiscan_bill_id || ''}`
 }
+
+// Our row for the state bill a client asked about, or null when we don't
+// store it or can't tell which session's bill it is. Numbers repeat across
+// sessions, so this never guesses (stateBills.js pickRequestedStateBillRow).
+// A failed read counts as "not stored": the analysis goes on without text.
+async function findRequestedStateBill(bill, extraColumns = '') {
+  try {
+    return await resolveStateBillRow(supabase, {
+      state: bill.state,
+      type: String(bill.type || '').replace(/\./g, ''),
+      number: bill.number,
+      sessionSlug: bill.session,
+      legiscanBillId: bill.legiscan_bill_id,
+      strict: true,
+      extraColumns,
+    })
+  } catch (err) {
+    console.error('[personalize] state bill lookup failed:', err.message)
+    return null
+  }
+}
+const STATE_TEXT_COLUMNS = 'source, full_text, section_topic_scores, structured_excerpt'
 
 function withSanitizedLinks(cachedResponse, bill, stateBillUrl = null) {
   const analysis = cachedResponse?.analysis
@@ -3183,13 +3192,6 @@ function latestActionPromptLines(bill) {
   return `- Latest Action: ${bill.latestAction}\n- Date of Last Action: ${date || bill.latestActionDate}`
 }
 
-// Build a stable identity key for a bill — preferring legiscan_bill_id which
-// uniquely identifies the bill regardless of attacker-controlled type/number.
-function billIdentityKey(bill) {
-  if (bill.legiscan_bill_id) return `ls-${bill.legiscan_bill_id}`
-  return `${bill.type}${bill.number}-${bill.congress}`
-}
-
 // ─── Personalization endpoint (Claude Haiku 4.5) ────────────────────────────
 app.post('/api/personalize', personalizeLimiter, async (req, res) => {
   const valErrors = validatePersonalizeBody(req.body)
@@ -3254,21 +3256,15 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
         // Only ever a DB-sourced URL — never the client's, never the model's.
         let stateBillUrl = null
         if (supabase) {
-          const { data: dbBill } = await supabase
-            .from('bills')
-            .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, url, full_text, section_topic_scores, structured_excerpt')
-            .eq('jurisdiction', bill.state)
-            .eq('bill_type', billType)
-            .eq('bill_number', bill.number)
-            .limit(1)
-            .single()
+          const dbBill = await findRequestedStateBill(bill, STATE_TEXT_COLUMNS)
           stateBillUrl = dbBill?.url || null
           if (dbBill?.full_text) {
             stateText = dbBill.full_text
             stateScores = dbBill.section_topic_scores || null
             stateExcerpt = dbBill.structured_excerpt || null
           } else if (dbBill?.openstates_id) {
-            stateText = await fetchBillText(supabase, dbBill)
+            // No LegiScan call on a reader's request (the Ask path's rule).
+            stateText = await fetchBillText(supabase, dbBill, { allowLegiscan: false })
           }
         }
         canonicalStateBillUrl = stateBillUrl
@@ -3481,7 +3477,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
 
   // 2. Fetch bill texts for uncached bills (check Supabase text cache first)
   const textCacheKeys = billsToPersonalize.map(b =>
-    b.bill.legiscan_bill_id ? `bt-ls-${b.bill.legiscan_bill_id}` : `bt-${b.bill.congress}-${b.billType}-${b.bill.number}`
+    b.bill.legiscan_bill_id || b.bill.isStateBill ? `bt-${billIdentityKey(b.bill)}` : `bt-${b.bill.congress}-${b.billType}-${b.bill.number}`
   )
   const textCache = await getBillTextsFromSupabase(textCacheKeys)
 
@@ -3508,14 +3504,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
     // Client-supplied _localText is deliberately ignored — see the same
     // decision in /api/personalize.
     if (b.bill.isStateBill && supabase) {
-      const { data: dbBill } = await supabase
-        .from('bills')
-        .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, url, full_text, section_topic_scores, structured_excerpt')
-        .eq('jurisdiction', b.bill.state)
-        .eq('bill_type', b.billType)
-        .eq('bill_number', b.bill.number)
-        .limit(1)
-        .single()
+      const dbBill = await findRequestedStateBill(b.bill, STATE_TEXT_COLUMNS)
       // DB-sourced bill URL, carried so civic-action links can point at the
       // actual state bill instead of a federal page for a like-numbered bill.
       const canonicalUrl = dbBill?.url || null
@@ -3533,7 +3522,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         return { ...b, billData }
       }
       if (dbBill?.openstates_id) {
-        const text = await fetchBillText(supabase, dbBill)
+        const text = await fetchBillText(supabase, dbBill, { allowLegiscan: false })
         if (text) {
           const billData = {
             text,
@@ -6471,7 +6460,7 @@ function computeBillScore(bill, { interestTerms, interactionMap, discoveryTermSe
   // they come from Congress.gov), but it is deliberately not the only signal.
   let stateRelevance = 0
   if (userState) {
-    const cachedDetail = bill.legiscan_bill_id ? getCache(`bill-ls-${bill.legiscan_bill_id}`) : null
+    const cachedDetail = bill.legiscan_bill_id ? getCache(`bill-detail-ls-${bill.legiscan_bill_id}`) : null
     const sponsors = cachedDetail?.bill?.sponsors || []
     if (sponsors.length > 0 && sponsors[0].state === userState) {
       stateRelevance = 0.5 // primary sponsor from student's state
