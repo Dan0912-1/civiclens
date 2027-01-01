@@ -29,6 +29,19 @@ function mayHaveClasses() {
   } catch { return false }
 }
 
+// Also written into the page's built HTML, for visitors who may have classes
+// (scripts/prerender.mjs).
+export function ClassroomsLoading() {
+  return (
+    <main className={styles.page}>
+      <div className={styles.loading}>
+        <div className={styles.spinner} />
+        <span>Loading classrooms...</span>
+      </div>
+    </main>
+  )
+}
+
 export default function TeacherDashboard() {
   const navigate = useNavigate()
   const { user, loading: authLoading, getToken } = useAuth()
@@ -216,14 +229,7 @@ export default function TeacherDashboard() {
   // Wait for the session check too, or a signed-in teacher's refresh flashes
   // the signed-out page first.
   if ((loading || authLoading) && (expectClasses || user)) {
-    return (
-      <main className={styles.page}>
-        <div className={styles.loading}>
-          <div className={styles.spinner} />
-          <span>Loading classrooms...</span>
-        </div>
-      </main>
-    )
+    return <ClassroomsLoading />
   }
 
   if (!user && !hasAnything) {

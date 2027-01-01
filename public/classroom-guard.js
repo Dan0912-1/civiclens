@@ -1,7 +1,8 @@
 // /classroom arrives with the signed-out introduction already in its HTML.
 // Someone with a saved sign-in or joined classes would see it flash before
-// their classes load, so hide it for them. Loaded in <head>, before the page
-// draws (scripts/prerender.mjs). Same question as mayHaveClasses() in
+// their classes load, so they get "Loading classrooms..." instead and no
+// sign-in buttons. Loaded in <head>, before the page draws; the styles are in
+// scripts/prerender.mjs. Same question as mayHaveClasses() in
 // src/pages/TeacherDashboard.jsx.
 try {
   for (var i = 0; i < localStorage.length; i++) {

@@ -137,7 +137,9 @@ export default function Nav() {
           </div>
 
           {/* Auth — pushed to far right */}
-          <div className={styles.auth}>
+          {/* data-nav-auth: scripts/prerender.mjs hides the signed-out buttons
+              in /classroom's built HTML for visitors who may be signed in. */}
+          <div className={styles.auth} data-nav-auth>
             {user ? (
               <>
                 <Link
