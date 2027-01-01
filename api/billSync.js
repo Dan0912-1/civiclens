@@ -893,6 +893,17 @@ function createCatalogMatcher(existing, { session, sessionInfo, state }) {
   }
 }
 
+// Rows grouped so that every row in a group has exactly the same columns.
+function groupBySameColumns(rows) {
+  const groups = new Map()
+  for (const row of rows) {
+    const shape = Object.keys(row).sort().join(',')
+    if (!groups.has(shape)) groups.set(shape, [])
+    groups.get(shape).push(row)
+  }
+  return [...groups.values()]
+}
+
 async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
   const { states = [] } = options
   if (!apiKey) {
@@ -1066,11 +1077,16 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
         if (error) console.error(`[legiscan-catalog] ${state} insert err:`, error.message)
       }
 
-      // Batch updates — upsert by id preserves untouched columns.
-      for (let i = 0; i < toUpdate.length; i += 500) {
-        const chunk = toUpdate.slice(i, i + 500)
-        const { error } = await supabase.from('bills').upsert(chunk, { onConflict: 'id' })
-        if (error) console.error(`[legiscan-catalog] ${state} update err:`, error.message)
+      // Batch updates — upsert by id preserves untouched columns, but only
+      // columns NO row in the request carries: supabase-js sends the union of
+      // the batch's keys and fills the gaps with NULL. Rows that reset
+      // full_text must not share a request with rows that keep theirs.
+      for (const rows of groupBySameColumns(toUpdate)) {
+        for (let i = 0; i < rows.length; i += 500) {
+          const chunk = rows.slice(i, i + 500)
+          const { error } = await supabase.from('bills').upsert(chunk, { onConflict: 'id' })
+          if (error) console.error(`[legiscan-catalog] ${state} update err:`, error.message)
+        }
       }
 
       const textInvalidated = toUpdate.filter(u => u.full_text === null).length
@@ -2958,6 +2974,7 @@ export {
   parseSessionString,
   isSameSession,
   createCatalogMatcher,
+  groupBySameColumns,
   fetchBillText,
   runStateBackfill,
   backfillStateTexts,

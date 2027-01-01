@@ -98,6 +98,8 @@ const supabase = {
     upsert: async rows => {
       assert.equal(new Set(rows.map(r => r.id)).size, rows.length, 'one row updated twice in a batch')
       assert.ok(rows.every(r => 'origin_chamber' in r), 'a batch upsert nulls a column only some rows carry')
+      const shape = r => Object.keys(r).sort().join(',')
+      assert.ok(rows.every(r => shape(r) === shape(rows[0])), 'rows in one upsert must carry the same columns, or the missing ones are written as NULL')
       for (const r of rows) Object.assign(table.find(t => t.id === r.id), r)
       assertUnique()
       return { error: null }
