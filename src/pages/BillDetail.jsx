@@ -9,7 +9,7 @@ import { getApiBase } from '../lib/api'
 import { trackInteraction } from '../lib/interactions'
 import { haptic } from '../lib/haptics'
 import {
-  addBookmark, removeBookmark, getBookmarks,
+  addBookmark, removeBookmarks, getBookmarks,
   readCachedProfile, resolveProfile, isPersonalizable,
 } from '../lib/userProfile'
 import { useToast } from '../context/ToastContext'
@@ -17,7 +17,7 @@ import { relevanceTone } from '../lib/relevance'
 import { markComplete, markCompleteAnon, getMyClassrooms, createAssignment } from '../lib/classroom'
 import { completeGoogleAssignment, gradeReasonMessage, googleErrorMessage, getGoogleAssignmentMeta } from '../lib/googleClassroom'
 import GoogleAssignModal from '../components/GoogleAssignModal.jsx'
-import { makeBillId, makeCongressBillId, sameBillId } from '../lib/billId'
+import { makeBillId, makeCongressBillId, sameBillId, savedBillIds } from '../lib/billId'
 import { billHref, congressGovUrl, congressGovTextUrl, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from '../components/RepsPanel'
 import BillQA from '../components/BillQA'
@@ -163,6 +163,15 @@ export default function BillDetail() {
   const billTextTriggerRef = useRef(null)
   const billTextDialogRef = useRef(null)
   const billTextCloseRef = useRef(null)
+  // The bill's page, one id per URL. type + number + congress isn't enough:
+  // congress is "0" for every state bill, so CT and VA HB 5001 would match.
+  const routeCongressId = makeCongressBillId(type, number, congress)
+  const currentRouteId = [routeCongressId, state, session].filter(Boolean).join('|')
+  const currentRouteIdRef = useRef(currentRouteId)
+  currentRouteIdRef.current = currentRouteId
+  // The route the per-bill state below belongs to. It trails currentRouteId for
+  // one render after a navigation, while `bill` is still the previous bill.
+  const [stateRouteId, setStateRouteId] = useState(currentRouteId)
   // Route id we've already POSTed to /api/personalize for. The effect below
   // re-runs when auth resolves (null → signed-in user), and without this a
   // request already in flight would be duplicated.
@@ -191,7 +200,8 @@ export default function BillDetail() {
   const [personalizeSlow, setPersonalizeSlow] = useState(false)
   const [noProfile, setNoProfile] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
-  const [bookmarked, setBookmarked] = useState(false)
+  const [savedIds, setSavedIds] = useState([]) // ids this bill is bookmarked under
+  const bookmarked = savedIds.length > 0
   const [bookmarkBusy, setBookmarkBusy] = useState(false)
   const [shareMsg, setShareMsg] = useState('')
   const [assignmentCompleted, setAssignmentCompleted] = useState(false)
@@ -237,6 +247,7 @@ export default function BillDetail() {
   useEffect(() => {
     trackedRef.current = false
     requestedRef.current = null
+    setStateRouteId(currentRouteId)
     setAnalysis(passedAnalysis)
     setBill(passedBill)
     setDetail(null)
@@ -246,7 +257,7 @@ export default function BillDetail() {
     setPersonalizeSlow(false)
     setNoProfile(false)
     setShareMsg('')
-    setBookmarked(false)
+    setSavedIds([])
     setBookmarkBusy(false)
     setHistoryOpen(false)
     setFullText(null)
@@ -331,11 +342,21 @@ export default function BillDetail() {
     }
   }, [readerClosing])
 
+  // The id this bill is saved, assigned and tracked under (the same one its
+  // card uses), and the bill it is built from.
+  const identityBill = bill?.legiscan_bill_id ? bill : {
+    type, number, congress,
+    state: bill?.state || bill?.jurisdiction || state,
+    session: bill?.session || detail?.session || session,
+  }
+  const pageBillId = makeBillId(identityBill)
+
   // Track view_detail interaction once we have analysis (for topic_tag)
   useEffect(() => {
-    if (trackedRef.current || !analysis) return
+    if (trackedRef.current || !analysis || stateRouteId !== currentRouteId) return
     trackedRef.current = true
-    const billId = makeCongressBillId(type, number, congress)
+    // LegiScan-backed bills keep the type-number-congress id here.
+    const billId = bill?.legiscan_bill_id ? routeCongressId : pageBillId
     const doTrack = async () => {
       let token = null
       if (user && supabase) {
@@ -349,20 +370,20 @@ export default function BillDetail() {
       })
     }
     doTrack()
-  }, [analysis, user, congress, type, number])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analysis, user, currentRouteId, stateRouteId])
 
   // Check if bill is bookmarked
   useEffect(() => {
     if (!user) return
-    const bId = bill?.legiscan_bill_id
-      ? makeBillId(bill)
-      : makeCongressBillId(type, number, congress)
+    let cancelled = false
     getBookmarks(user.id).then(bms => {
-      // Use case-insensitive compare so legacy uppercase bookmarks still match
-      // the new canonical lowercase id produced by makeCongressBillId.
-      setBookmarked(bms.some(b => sameBillId(b.bill_id, bId)))
+      if (!cancelled) setSavedIds(savedBillIds(bms, identityBill))
     })
-  }, [user, bill, congress, type, number])
+    return () => { cancelled = true }
+    // identityBill is rebuilt every render; pageBillId changes when it does.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, pageBillId, currentRouteId])
 
   // Assignment completion: start timer when page loads with assignment context.
   // Anonymous students need the timer too so the teacher's "avg time" metric
@@ -468,12 +489,9 @@ export default function BillDetail() {
     const session = await getSessionSafe()
     const token = session?.access_token
     if (!token) return
-    const billId = bill?.legiscan_bill_id
-      ? makeBillId(bill)
-      : makeCongressBillId(type, number, congress)
     try {
       await createAssignment(token, classroom.id, {
-        billId,
+        billId: pageBillId,
         billData: { ...bill, analysis },
       })
       showToast(`Assigned to ${classroom.name}`)
@@ -699,10 +717,6 @@ export default function BillDetail() {
   // response for the bill on screen is always used. Each attempt has its own
   // timeout, a timeout or server error gets one retry, a "still working" note
   // shows after a few seconds, and a failure ends in a message with a retry.
-  const currentRouteId = makeCongressBillId(type, number, congress)
-  const currentRouteIdRef = useRef(currentRouteId)
-  currentRouteIdRef.current = currentRouteId
-
   async function requestPersonalization(billArg, routeId) {
     const isCurrent = () => currentRouteIdRef.current === routeId
     // A profile lookup that waits on the network can't hold the page hostage.
@@ -756,7 +770,7 @@ export default function BillDetail() {
 
   // Ask for personalization once bill data loads.
   useEffect(() => {
-    if (!bill || analysis) return
+    if (!bill || analysis || stateRouteId !== currentRouteId) return
     // Abort if the loaded bill doesn't match the current route — can happen
     // mid-navigation before the route-param effect has reset bill state.
     // Compare on the Congress (type/number/congress) axis, not makeBillId,
@@ -769,7 +783,7 @@ export default function BillDetail() {
       bill.number ?? bill.bill_number,
       bill.congress,
     )
-    if (!sameBillId(billCongressId, currentRouteId)) return
+    if (!sameBillId(billCongressId, routeCongressId)) return
     if (requestedRef.current === currentRouteId) return
     // Wait for the detail payload: its stored stage decides the tense the
     // summary is written in, and a bill passed in from search may carry a
@@ -786,7 +800,7 @@ export default function BillDetail() {
     requestedRef.current = currentRouteId
     requestPersonalization(billWithDetailStage(bill, detail), currentRouteId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bill, detail, loading, analysis, currentRouteId, user, authLoading])
+  }, [bill, detail, loading, analysis, currentRouteId, stateRouteId, user, authLoading])
 
   // Manual retry handler used by the "Try again" button in the UI.
   function retryPersonalization() {
@@ -1617,16 +1631,13 @@ export default function BillDetail() {
                   if (bookmarkBusy) return
                   setBookmarkBusy(true)
                   try {
-                    const bId = bill?.legiscan_bill_id
-                      ? makeBillId(bill)
-                      : makeCongressBillId(type, number, congress)
                     if (bookmarked) {
-                      const ok = await removeBookmark(user.id, bId)
-                      if (ok) { setBookmarked(false); showToast('Bookmark removed') }
+                      const ok = await removeBookmarks(user.id, savedIds)
+                      if (ok) { setSavedIds([]); showToast('Bookmark removed') }
                       else { haptic.error(); showToast('Could not remove bookmark', 'error') }
                     } else {
-                      const ok = await addBookmark(user.id, bId, { bill: { ...bill }, analysis })
-                      if (ok) { haptic.success(); setBookmarked(true); showToast('Bill saved to bookmarks') }
+                      const ok = await addBookmark(user.id, pageBillId, { bill: { ...bill }, analysis })
+                      if (ok) { haptic.success(); setSavedIds([pageBillId]); showToast('Bill saved to bookmarks') }
                       else { haptic.error(); showToast('Could not save bookmark', 'error') }
                     }
                   } finally { setBookmarkBusy(false) }

@@ -362,6 +362,12 @@ export async function removeBookmark(userId, billId) {
   }
 }
 
+/** Remove a bill saved under one or more ids (savedBillIds in billId.js). */
+export async function removeBookmarks(userId, billIds) {
+  const removed = await Promise.all(billIds.map(id => removeBookmark(userId, id)))
+  return removed.every(Boolean)
+}
+
 export async function getNotificationPrefs(token) {
   try {
     const resp = await fetch(`${getApiBase()}/api/notifications/preferences`, {

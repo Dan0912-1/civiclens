@@ -36,6 +36,7 @@ import { registerSitemapRoutes } from './sitemap.js'
 import { registerBillRenderRoutes, createFederalBillCheck } from './billRenderer.js'
 import { registerTopicRoutes } from './topics.js'
 import { resolveStateBillRow, slugifySession, stateBillPath, billIdentityKey } from './stateBills.js'
+import { makeBillId, legacyBillId, isSavedBill, withLegacyBillIds } from '../src/lib/billId.js'
 import {
   BILL_QA_SYSTEM_PROMPT,
   ELECTORAL_RESPONSE,
@@ -1099,6 +1100,19 @@ async function findBillRow(billId) {
     return data || null
   }
   return null
+}
+
+// The classroom's existing assignment of this bill, or null. A state bill
+// without a LegiScan id may have been assigned under either id format (see
+// legacyBillId); older app builds still send the old one.
+async function findAssignedBill(classroomId, billId, billData, columns) {
+  const bill = billData && typeof billData === 'object' ? billData : {}
+  const twoFormats = makeBillId(bill) !== legacyBillId(bill)
+    && [makeBillId(bill), legacyBillId(bill)].includes(billId)
+  const query = supabase.from('classroom_assignments').select(columns).eq('classroom_id', classroomId)
+  if (!twoFormats) return (await query.eq('bill_id', billId).maybeSingle()).data || null
+  const { data } = await query.in('bill_id', [makeBillId(bill), legacyBillId(bill)])
+  return (data || []).find(row => isSavedBill(row, bill)) || null
 }
 
 async function pinBillForAssignment(billId, billData) {
@@ -3472,7 +3486,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
   }
 
   if (!billsToPersonalize.length) {
-    return res.json({ results, errors })
+    return res.json({ results: withLegacyBillIds(results, bills), errors: withLegacyBillIds(errors, bills) })
   }
 
   // 2. Fetch bill texts for uncached bills (check Supabase text cache first)
@@ -3718,7 +3732,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
   if (ok < 3) {
     console.warn(`[metrics] empty-feed feedHash=${feedHash} state=${studentState} ok=${ok} — bucket may have thin inventory`)
   }
-  res.json({ results, errors })
+  res.json({ results: withLegacyBillIds(results, bills), errors: withLegacyBillIds(errors, bills) })
 })
 
 // ─── Advocacy share-post generation ─────────────────────────────────────────
@@ -6105,11 +6119,6 @@ function deduplicateCompanionBills(bills) {
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-function makeBillId(bill) {
-  if (bill.legiscan_bill_id) return `ls-${bill.legiscan_bill_id}`
-  return `${bill.type}${bill.number}-${bill.congress}`
-}
-
 // Map a grade/age-bucket label to a representative age. Covers both the
 // numeric school-grade options ('7'..'12') and the age-range options shown
 // in the profile picker. Returns null for unknown values AND for the open-
@@ -7386,8 +7395,7 @@ app.post('/api/classroom/:id/assignments', classroomLimiter, async (req, res) =>
     }
 
     // Check for duplicate assignment
-    const { data: existing } = await supabase.from('classroom_assignments')
-      .select('id').eq('classroom_id', req.params.id).eq('bill_id', billId).single()
+    const existing = await findAssignedBill(req.params.id, billId, billData, 'id, bill_id, bill_data')
     if (existing) return res.status(409).json({ error: 'This bill is already assigned to this classroom' })
 
     const row = {
@@ -8331,9 +8339,8 @@ app.post('/api/google/coursework', classroomLimiter, async (req, res) => {
 
     // Create or reuse the CapitolKey assignment (dedupe by classroom+bill).
     let assignment
-    const { data: existingA } = await supabase.from('classroom_assignments')
-      .select('id, bill_id, bill_data, instructions, due_date, created_at, google_course_id, google_coursework_id, google_alternate_link')
-      .eq('classroom_id', classroomId).eq('bill_id', billId).maybeSingle()
+    const existingA = await findAssignedBill(classroomId, billId, billData,
+      'id, bill_id, bill_data, instructions, due_date, created_at, google_course_id, google_coursework_id, google_alternate_link')
 
     if (existingA?.google_coursework_id) {
       // "Already assigned" is only true if the post still exists. A teacher who
