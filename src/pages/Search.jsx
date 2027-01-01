@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useSearchParams, useNavigate, useLocation, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import {
-  getBookmarks, addBookmark, removeBookmark,
+  getBookmarks, addBookmark, removeBookmarks,
   readCachedProfile, resolveProfile,
 } from '../lib/userProfile'
 import { getApiBase } from '../lib/api'
@@ -17,7 +17,7 @@ import FilterBar from '../components/FilterBar'
 import LoadMore from '../components/LoadMore'
 import BillCardSkeleton from '../components/BillCardSkeleton'
 import { formatCount, countNoun } from '../lib/formatCount'
-import { makeBillId, stripBillForPersonalize } from '../lib/billId'
+import { makeBillId, savedBillIds, stripBillForPersonalize } from '../lib/billId'
 import useFocusAfterLoad from '../lib/useFocusAfterLoad'
 import { sentenceCase } from '../lib/sentenceCase'
 import styles from './Search.module.css'
@@ -133,11 +133,11 @@ export default function Search() {
   const [analyses, setAnalyses] = useState({})
   const [personalizingBills, setPersonalizingBills] = useState(new Set())
   const [failedBills, setFailedBills] = useState(new Set())
-  const [bookmarkedIds, setBookmarkedIds] = useState(new Set())
+  const [bookmarks, setBookmarks] = useState([])
 
   useEffect(() => {
     if (!user) return
-    getBookmarks(user.id).then(bm => setBookmarkedIds(new Set(bm.map(b => b.bill_id))))
+    getBookmarks(user.id).then(setBookmarks)
   }, [user])
 
   // Fetch when URL search param changes
@@ -472,8 +472,8 @@ export default function Search() {
 
   // Ref mirror keeps this callback stable (see Results.jsx for rationale —
   // memoized BillCards need stable handler identities).
-  const bookmarkedIdsRef = useRef(bookmarkedIds)
-  useEffect(() => { bookmarkedIdsRef.current = bookmarkedIds }, [bookmarkedIds])
+  const bookmarksRef = useRef(bookmarks)
+  useEffect(() => { bookmarksRef.current = bookmarks }, [bookmarks])
 
   // Resolves 'added' | 'removed' | 'failed' so BillCard can pick the haptic
   // for the outcome (src/lib/haptics.js).
@@ -481,15 +481,17 @@ export default function Search() {
     if (!user) return
     // Optimistic, rolled back on failure (as in Results.jsx) so the star
     // matches the error haptic BillCard plays.
-    if (bookmarkedIdsRef.current.has(billId)) {
-      setBookmarkedIds(prev => { const next = new Set(prev); next.delete(billId); return next })
-      const ok = await removeBookmark(user.id, billId)
-      if (!ok) setBookmarkedIds(prev => new Set(prev).add(billId))
+    const savedIds = savedBillIds(bookmarksRef.current, bill)
+    if (savedIds.length) {
+      const removed = bookmarksRef.current.filter(b => savedIds.includes(b.bill_id))
+      setBookmarks(prev => prev.filter(b => !savedIds.includes(b.bill_id)))
+      const ok = await removeBookmarks(user.id, savedIds)
+      if (!ok) setBookmarks(prev => [...prev, ...removed])
       return ok ? 'removed' : 'failed'
     } else {
-      setBookmarkedIds(prev => new Set(prev).add(billId))
+      setBookmarks(prev => [...prev, { bill_id: billId, bill_data: { bill, analysis } }])
       const ok = await addBookmark(user.id, billId, { bill, analysis })
-      if (!ok) setBookmarkedIds(prev => { const next = new Set(prev); next.delete(billId); return next })
+      if (!ok) setBookmarks(prev => prev.filter(b => b.bill_id !== billId))
       return ok ? 'added' : 'failed'
     }
   }, [user])
@@ -745,7 +747,7 @@ export default function Search() {
                     personalizationFailed={failedBills.has(billId)}
                     personalizing={personalizingBills.has(billId)}
                     onPersonalize={personalizeBill}
-                    isBookmarked={bookmarkedIds.has(billId)}
+                    isBookmarked={savedBillIds(bookmarks, bill).length > 0}
                     onToggleBookmark={user ? toggleBookmark : undefined}
                     onTrackInteraction={handleTrackInteraction}
                   />

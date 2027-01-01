@@ -36,6 +36,7 @@ import { registerSitemapRoutes } from './sitemap.js'
 import { registerBillRenderRoutes, createFederalBillCheck } from './billRenderer.js'
 import { registerTopicRoutes } from './topics.js'
 import { resolveStateBillRow, slugifySession, stateBillPath, billIdentityKey } from './stateBills.js'
+import { makeBillId, legacyBillId, isSavedBill, withLegacyBillIds } from '../src/lib/billId.js'
 import {
   BILL_QA_SYSTEM_PROMPT,
   ELECTORAL_RESPONSE,
@@ -75,11 +76,14 @@ import {
   stripReplacedPreamble,
 } from './billQuestions.js'
 import { civicsLinkFor } from './stateLegislatures.js'
+import { assignedBillIds, isTeacherPreview, planCompletionMerge, MIN_STUDENTS_FOR_TOPICS } from './classroomRules.js'
 import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
-import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions } from './billSearch.js'
+import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits } from './billSearch.js'
 import { searchLocalBills } from './billBrowse.js'
 import { validateFundingClaims } from './personalizationValidation.js'
+import { cleanShareDrafts } from './sharePostGuards.js'
+import { isBillCacheStale } from './billCacheFreshness.js'
 import { representativesFor } from './representatives.js'
 import { classifyActionDate, todayIso } from '../src/lib/actionDate.js'
 import { stripMarginLineNumbers } from '../src/lib/billText.js'
@@ -114,6 +118,7 @@ import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
 import { deriveFederalProgress } from './federalProgress.js'
 import { currentFederalCongress, previousCongressToSync, congressFromLegiscanUrl, federalBillCongress } from './federalCongress.js'
+import { endedCongressStatus } from '../src/lib/billStage.js'
 
 // Read version from package.json so /api/version never drifts from what we
 // actually shipped. Previously this endpoint was hardcoded to 1.0.0 while
@@ -964,6 +969,21 @@ async function setBillCacheToSupabase(cacheKey, billData, changeHash, sessionId)
   }
 }
 
+// The nightly catalog sync's change_hash for one bill (unique index on
+// legiscan_bill_id). Null when we have no row or can't read it.
+async function currentBillChangeHash(legiscanId) {
+  const id = Number(legiscanId)
+  if (!supabase || !Number.isInteger(id)) return null
+  try {
+    const { data } = await supabase
+      .from('bills')
+      .select('change_hash')
+      .eq('legiscan_bill_id', id)
+      .maybeSingle()
+    return data?.change_hash || null
+  } catch { return null }
+}
+
 // 3-layer cached getBill: L1 (in-memory) → L2 (Supabase) → L3 (LegiScan API)
 // Returns the full LegiScan getBill response (with .bill property).
 // `bill-ls-<id>` only ever holds that raw response; the page payload built
@@ -975,20 +995,34 @@ async function cachedGetBill(legiscanId) {
   const memCached = getCache(cacheKey)
   if (memCached) { lsMetrics.cacheHitL1++; return memCached }
 
-  // L2: Supabase persistent (bill data doesn't expire — change_hash validates freshness)
+  // L2: Supabase persistent. No expiry: the copy stands until the bill's
+  // change_hash moves.
   const dbCached = await getBillCacheFromSupabase(cacheKey)
+  let currentHash = null
   if (dbCached?.bill_data) {
-    lsMetrics.cacheHitL2++
-    setCache(cacheKey, dbCached.bill_data)
-    return dbCached.bill_data
+    currentHash = await currentBillChangeHash(legiscanId)
+    if (!isBillCacheStale(dbCached, currentHash)) {
+      lsMetrics.cacheHitL2++
+      setCache(cacheKey, dbCached.bill_data)
+      return dbCached.bill_data
+    }
   }
 
   // L3: LegiScan API
   lsMetrics.cacheMiss++
-  const data = await legiscanRequest('getBill', { id: legiscanId })
+  let data
+  try {
+    data = await legiscanRequest('getBill', { id: legiscanId })
+  } catch (err) {
+    if (!dbCached?.bill_data) throw err
+    // An old copy beats an error page. L1 holds it for an hour before retrying.
+    console.error(`[bill_cache] Refresh failed for ${legiscanId}, serving stored copy:`, err.message)
+    setCache(cacheKey, dbCached.bill_data)
+    return dbCached.bill_data
+  }
 
   // Store in both layers (capture change_hash and session_id for bookmark cron)
-  const changeHash = data.bill?.change_hash || ''
+  const changeHash = currentHash || data.bill?.change_hash || ''
   const sessionId = data.bill?.session_id || data.bill?.session?.session_id || null
   setCache(cacheKey, data)
   setBillCacheToSupabase(cacheKey, data, changeHash, sessionId) // fire-and-forget
@@ -1025,6 +1059,7 @@ function transformLegiScanBill(hit, searchTerm = '') {
     updateDate: hit.last_action_date || '',
     searchTerm,
     legiscan_bill_id: hit.bill_id,
+    searchRelevance: Number(hit.relevance) || 0,
     state: hit.state || 'US',
     statusStage: deriveStage({ lastAction: hit.last_action || '', originChamber: type }),
   }
@@ -1051,6 +1086,7 @@ function transformLegiScanStateBill(hit, searchTerm = '') {
     updateDate: hit.last_action_date || '',
     searchTerm,
     legiscan_bill_id: hit.bill_id,
+    searchRelevance: Number(hit.relevance) || 0,
     state: hit.state || '',
     isStateBill: true,
     statusStage: deriveStage({ lastAction: hit.last_action || '', originChamber: chamber }),
@@ -1099,6 +1135,19 @@ async function findBillRow(billId) {
     return data || null
   }
   return null
+}
+
+// The classroom's existing assignment of this bill, or null. A state bill
+// without a LegiScan id may have been assigned under either id format (see
+// legacyBillId); older app builds still send the old one.
+async function findAssignedBill(classroomId, billId, billData, columns) {
+  const bill = billData && typeof billData === 'object' ? billData : {}
+  const twoFormats = makeBillId(bill) !== legacyBillId(bill)
+    && [makeBillId(bill), legacyBillId(bill)].includes(billId)
+  const query = supabase.from('classroom_assignments').select(columns).eq('classroom_id', classroomId)
+  if (!twoFormats) return (await query.eq('bill_id', billId).maybeSingle()).data || null
+  const { data } = await query.in('bill_id', [makeBillId(bill), legacyBillId(bill)])
+  return (data || []).find(row => isSavedBill(row, bill)) || null
 }
 
 async function pinBillForAssignment(billId, billData) {
@@ -1862,16 +1911,11 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
     // different bill such as HB 5225 for S 5225.
     let unique = narrowSearchHits(uniqueById, billNumberQuery, deduplicateCompanionBills)
 
-    // Sort: title-match relevance first, then recency. If bill number search, exact match goes first.
-    const termLower = q.toLowerCase()
-    unique.sort((a, b) => {
-      // Title contains search term gets next priority
-      const aInTitle = a.title.toLowerCase().includes(termLower) ? 1 : 0
-      const bInTitle = b.title.toLowerCase().includes(termLower) ? 1 : 0
-      if (aInTitle !== bInTitle) return bInTitle - aInTitle
-      // Then by recency
-      return new Date(b.updateDate) - new Date(a.updateDate)
-    })
+    // Keywords: title matches, then LegiScan's relevance, then recency. A bill
+    // number has already been narrowed to that bill: newest action first.
+    unique.sort(billNumberQuery
+      ? (a, b) => new Date(b.updateDate) - new Date(a.updateDate)
+      : compareKeywordHits(q))
 
     // State hits link straight to their canonical /states/... page when we
     // store the bill (billSearch.js attachStateSessions).
@@ -1962,6 +2006,22 @@ function legiscanOrigin(b) {
   if (body === 'S') return 'Senate'
   const prefix = String(b?.bill_number || '').match(/^[A-Z]+/)?.[0] || ''
   return prefix.startsWith('S') ? 'Senate' : prefix ? 'House' : null
+}
+
+// How to show a federal bill whose Congress ended without it becoming law, or
+// null (src/lib/billStage.js). Display only: never written to status_stage,
+// never read by checkBillUpdates.
+function endedStatus(bill, stage) {
+  if (!bill || bill.isStateBill) return null
+  return endedCongressStatus({
+    congress: bill.congress,
+    type: bill.type,
+    stage,
+    textVersion: bill.textVersion,
+    // LegiScan's short status ("Engrossed") can stand in for the latest
+    // action, so the newest history entry goes along.
+    latestAction: [bill.history?.at(-1)?.action, bill.latestAction?.text ?? bill.latestAction].filter(Boolean).join(' '),
+  })
 }
 
 // The stage for a bill built from a stored bills row.
@@ -2271,7 +2331,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
             result.bill.textVersion = tv?.text_version || null
           } catch { /* the badge falls back to "Passed both chambers" */ }
         }
-        result.bill.stageNote = stageBadge(result.bill.statusStage, type, { textVersion: result.bill.textVersion, latestAction: result.bill.latestAction.text }).note || null
+        result.bill.stageNote = endedStatus(result.bill, result.bill.statusStage)?.label || stageBadge(result.bill.statusStage, type, { textVersion: result.bill.textVersion, latestAction: result.bill.latestAction.text }).note || null
       }
 
       setCache(billCacheKey, result)
@@ -2391,7 +2451,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       // Last resort so the field is never blank: the earliest date we know of.
       if (!bill.introducedDate) bill.introducedDate = row.latest_action_date || ''
       // "Senate amendment pending in the House" needs the long form somewhere.
-      bill.stageNote = stageBadge(bill.statusStage, bill.originChamber || type, { textVersion: bill.textVersion, latestAction: bill.latestAction.text }).note || null
+      bill.stageNote = endedStatus(bill, bill.statusStage)?.label || stageBadge(bill.statusStage, bill.originChamber || type, { textVersion: bill.textVersion, latestAction: bill.latestAction.text }).note || null
       // HR 1's official summary is 169,000 characters, and this payload was
       // ~170 KB for it. The page shows a few sentences (src/lib/billSummary.js)
       // and links out for the rest, so send the first ~6,000 characters, cut
@@ -2954,10 +3014,16 @@ async function textVersionTags(bills) {
 //   passed_one  — passed one chamber, other chamber still debating
 //   passed_both — passed both chambers, awaiting executive signature
 //   enacted     — signed into law / became law without signature
-//   dead        — vetoed, failed, withdrawn, tabled
+//   dead        — vetoed, failed, withdrawn, tabled, or its Congress ended
 // Values align with billSync.normalizeStatus() so cache keys match the DB
 // status_stage column 1:1 when the bill record carries an explicit stage.
 function billStatusBucket(bill) {
+  const bucket = recordedStatusBucket(bill)
+  // A bill that died with its Congress gets a new summary, not the cached
+  // "if it passes" one.
+  return endedStatus(bill, bucket === 'pending' ? 'introduced' : bucket)?.dead ? 'dead' : bucket
+}
+function recordedStatusBucket(bill) {
   if (!bill) return 'pending'
   const s = typeof bill.statusStage === 'string' ? bill.statusStage.toLowerCase() : ''
   if (s === 'enacted' || s === 'signed') return 'enacted'
@@ -3171,13 +3237,18 @@ const OUTCOME_PROMPTS = {
 // The prompt and the tense guard (personalizeGuards.js) both read this.
 function outcomeBucket(bill) {
   const stage = deriveStage({ storedStage: bill.statusStage, lastAction: bill.latestAction, originChamber: bill.originChamber || bill.type })
-  return billStatusBucket({ statusStage: stage })
+  return billStatusBucket({ ...bill, statusStage: stage })
 }
 // bill.textVersion (set from the fetched text, not the client) adds the
 // "passed in different versions" line: the next step for HR 2347 was the
 // House agreeing to the Senate substitute, not a signature.
 function outcomePromptLine(bill) {
   const bucket = outcomeBucket(bill)
+  const ended = endedStatus(bill, deriveStage({ storedStage: bill.statusStage, lastAction: bill.latestAction, originChamber: bill.originChamber || bill.type }))
+  if (ended?.dead) {
+    return `- Stage for the outcome fields: ${ended.label}, so it can no longer pass. "if_it_passes" = what would have changed; "if_it_fails" = what stays in place now. Don't say it could still pass, and don't suggest asking anyone to vote on it.`
+  }
+  if (ended) return `- Stage for the outcome fields: ${OUTCOME_PROMPTS.passed_both}\n- Where it stands: ${ended.label}, and the ${bill.congress}th Congress has ended.`
   const amended = bucket === 'passed_both' ? amendedStageLine(bill.textVersion, bill.latestAction) : null
   const line = `- Stage for the outcome fields: ${OUTCOME_PROMPTS[bucket] || OUTCOME_PROMPTS.pending}`
   return amended ? `${line}\n- Where it stands: ${amended} Don't say it is waiting on the President.` : line
@@ -3472,7 +3543,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
   }
 
   if (!billsToPersonalize.length) {
-    return res.json({ results, errors })
+    return res.json({ results: withLegacyBillIds(results, bills), errors: withLegacyBillIds(errors, bills) })
   }
 
   // 2. Fetch bill texts for uncached bills (check Supabase text cache first)
@@ -3718,7 +3789,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
   if (ok < 3) {
     console.warn(`[metrics] empty-feed feedHash=${feedHash} state=${studentState} ok=${ok} — bucket may have thin inventory`)
   }
-  res.json({ results, errors })
+  res.json({ results: withLegacyBillIds(results, bills), errors: withLegacyBillIds(errors, bills) })
 })
 
 // ─── Advocacy share-post generation ─────────────────────────────────────────
@@ -3751,10 +3822,10 @@ RULES
    - Draft B: a single surprising fact from the bill + why it matters
    - Draft C: a direct call to action (contact rep, register to vote, show up)
 2. Stay under the platform's character limit. Count characters carefully.
-3. Use facts from the bill summary provided. Never invent numbers or claims.
-4. Always include ONE call to action somewhere across the 3 drafts (link to congress.gov, "text your rep", etc.). The CTA goes in the draft, not as separate field.
-5. No hashtag spam. 0-3 hashtags max, only if natural for the platform.
-6. NEVER use slurs, partisan attack lines, or call any group evil/stupid/etc. Critique policy, not people.
+3. Use facts from the bill summary provided. No statistics, numbers or factual claims that are not in that summary, even ones you believe are true.
+4. Always include ONE call to action somewhere across the 3 drafts ("look up the bill", "text your rep", etc.). The CTA goes in the draft, not as separate field. Never include a URL, web link or domain name (not even congress.gov); they are removed from the draft.
+5. No hashtag spam. 0-3 hashtags max, only if natural for the platform. Never a hashtag that names a political party or a candidate.
+6. NEVER use slurs, partisan attack lines, or call any group evil/stupid/etc. No attacks on any person or group. Critique policy, not people.
 7. NEVER claim the student said something they didn't say. If they gave no perspective, don't put words in their mouth — keep it factual + curious.
 
 OUTPUT — return ONLY this JSON, nothing else:
@@ -3890,9 +3961,7 @@ app.post('/api/share-post', personalizeLimiter, async (req, res) => {
       if (!Array.isArray(parsed.drafts) || !parsed.drafts.length) {
         throw new Error('LLM returned no drafts')
       }
-      const drafts = parsed.drafts
-        .filter(d => d && typeof d.text === 'string' && d.text.trim())
-        .map(d => ({ angle: d.angle || 'draft', text: d.text.trim() }))
+      const drafts = cleanShareDrafts(parsed.drafts)
       if (!drafts.length) throw new Error('All drafts were empty')
       return res.json({ drafts, platform })
     } catch (err) {
@@ -4189,6 +4258,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
     if (substitute && !blocks.replaced) {
       contextNote += ' This version replaced the bill\'s earlier text in full ("strike all after the enacting clause"). Describe only the text below.'
     }
+    const ended = endedStatus({ ...trustedBill, textVersion: billData?.version }, deriveStage({ storedStage: trustedBill.statusStage, lastAction: trustedBill.latestAction, originChamber: trustedBill.originChamber || trustedBill.type }))
     const billLines = [
       `- Bill: ${trustedBill.type.toUpperCase()} ${trustedBill.number} (${trustedBill.isStateBill ? `${trustedBill.state} State Legislature` : `${trustedBill.congress}th Congress`})`,
       `- Title: ${trustedBill.title || 'Not available'}`,
@@ -4196,7 +4266,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       latestActionPromptLines(trustedBill),
       // The stored text version can say more than the stage bucket: a
       // bill passed in two different versions isn't headed to the President.
-      `- Current stage: ${((bucket === 'passed_both' || bucket === 'passed_one') && amendedStageLine(billData?.version, trustedBill.latestAction)) || ASK_STAGE_LABELS[bucket]}`,
+      `- Current stage: ${(ended && `${ended.label}. That Congress is over${ended.dead ? ', so the bill can no longer pass' : ''}`) || ((bucket === 'passed_both' || bucket === 'passed_one') && amendedStageLine(billData?.version, trustedBill.latestAction)) || ASK_STAGE_LABELS[bucket]}`,
       // Without it the model writes "takes effect October 1" about a date
       // that has already passed.
       `- Today's date: ${new Date().toISOString().slice(0, 10)}`,
@@ -4984,6 +5054,9 @@ async function checkBillUpdates() {
         type: bill.type || '?',
         number: bill.number || '?',
         congress: bill.congress || '?',
+        state: bill.state,
+        session: bill.session,
+        isStateBill: bill.isStateBill,
         title: bill.title || 'Unknown bill',
         oldAction,
         newAction,
@@ -5384,19 +5457,45 @@ function normaliseCongressGovType(raw) {
 async function refreshCuratedBills() {
   if (!supabase || !CONGRESS_API_KEY) return { skipped: 'no_supabase_or_congress_key' }
   const congress = currentFederalCongress()
-  console.log(`[congress-cron] Refreshing curated bills for ${congress}th Congress...`)
+  // Early in a new Congress its list is short or empty, and the last one's
+  // bills can still be signed, so both are refreshed.
+  const previousCongress = previousCongressToSync()
+  const congresses = [congress, previousCongress].filter(Boolean)
+  console.log(`[congress-cron] Refreshing curated bills for Congress ${congresses.join(' and ')}...`)
 
-  // 1. Fetch the 50 most recently updated bills
-  let bills = []
-  try {
-    const listUrl = `${CONGRESS_BASE}/bill/${congress}?api_key=${CONGRESS_API_KEY}&sort=updateDate+desc&limit=50&offset=0&format=json`
-    const resp = await fetch(listUrl)
-    if (!resp.ok) throw new Error(`Congress.gov list: ${resp.status}`)
-    const data = await resp.json()
-    bills = data.bills || []
-  } catch (err) {
-    console.error('[congress-cron] Failed to fetch bill list:', err.message)
-    throw err
+  // 1. Fetch the 50 most recently updated bills of each Congress
+  const bills = []
+  const listErrors = []
+  for (const c of congresses) {
+    try {
+      const listUrl = `${CONGRESS_BASE}/bill/${c}?api_key=${CONGRESS_API_KEY}&sort=updateDate+desc&limit=50&offset=0&format=json`
+      const resp = await fetch(listUrl)
+      if (!resp.ok) throw new Error(`Congress.gov list: ${resp.status}`)
+      const data = await resp.json()
+      bills.push(...(data.bills || []).map(b => ({ ...b, congress: c })))
+    } catch (err) {
+      console.error(`[congress-cron] Failed to fetch bill list for Congress ${c}:`, err.message)
+      listErrors.push(err)
+    }
+  }
+  if (listErrors.length === congresses.length) throw listErrors[0]
+
+  // The homepage can still show last-Congress rows that have dropped out of
+  // those 50; refresh them too, so a late signature or final vote shows up.
+  if (previousCongress) {
+    const { data: shown, error } = await supabase
+      .from('curated_bills')
+      .select('congress, bill_type, bill_number, api_url')
+      .eq('congress', previousCongress)
+      .gte('latest_action_date', featuredCutoff())
+      .order('latest_action_date', { ascending: false })
+      .limit(FEATURED_ROW_LIMIT)
+    if (error) console.error('[congress-cron] Could not list shown last-Congress bills:', error.message)
+    const listed = new Set(bills.map(b => `${b.congress}-${normaliseCongressGovType(b.type)}-${b.number}`))
+    for (const r of shown || []) {
+      if (!r.api_url || listed.has(`${r.congress}-${normaliseCongressGovType(r.bill_type)}-${r.bill_number}`)) continue
+      bills.push({ url: r.api_url, type: r.bill_type, number: r.bill_number, congress: r.congress })
+    }
   }
 
   if (!bills.length) {
@@ -5429,8 +5528,8 @@ async function refreshCuratedBills() {
       const apiUrl = entry.url || ''
 
       rows.push({
-        id: `${billType}${billNumber}-${congress}`,
-        congress,
+        id: `${billType}${billNumber}-${entry.congress}`,
+        congress: entry.congress,
         bill_type: billType,
         bill_number: billNumber,
         title: b.title || '',
@@ -5482,7 +5581,7 @@ async function refreshCuratedBills() {
   const cats = {}
   for (const r of unique) cats[r.interest_category] = (cats[r.interest_category] || 0) + 1
   console.log(`[congress-cron] Upserted ${unique.length} bills (${rows.length - unique.length} dupes skipped). Categories: ${JSON.stringify(cats)}`)
-  return { congress, fetched: bills.length, upserted: unique.length, dupesSkipped: rows.length - unique.length, categories: cats }
+  return { congress, fetched: bills.length, upserted: unique.length, dupesSkipped: rows.length - unique.length, categories: cats, ...(listErrors.length ? { listErrors: listErrors.map(e => e.message) } : {}) }
 }
 
 if (supabase && CONGRESS_API_KEY) {
@@ -5854,9 +5953,9 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
   // Try to reuse bill data from bill_cache to avoid a redundant getBill call
   let textResult = null
   if (legiscanBillId) {
-    const cachedBill = getCache(`bill-ls-${legiscanBillId}`) || await getBillCacheFromSupabase(`bill-ls-${legiscanBillId}`)
-    const billData = cachedBill?.bill_data || (cachedBill?.bill ? cachedBill : null)
-    textResult = await fetchBillTextFromLegiScan(legiscanBillId, billData)
+    // Reads the bill through cachedGetBill, so a changed bill doesn't get the
+    // document list of its old version.
+    textResult = await fetchBillTextFromLegiScan(legiscanBillId)
   } else {
     // Try to find the bill on LegiScan by searching
     try {
@@ -6105,11 +6204,6 @@ function deduplicateCompanionBills(bills) {
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-function makeBillId(bill) {
-  if (bill.legiscan_bill_id) return `ls-${bill.legiscan_bill_id}`
-  return `${bill.type}${bill.number}-${bill.congress}`
-}
-
 // Map a grade/age-bucket label to a representative age. Covers both the
 // numeric school-grade options ('7'..'12') and the age-range options shown
 // in the profile picker. Returns null for unknown values AND for the open-
@@ -6477,7 +6571,7 @@ function computeBillScore(bill, { interestTerms, interactionMap, discoveryTermSe
   }
 
   // MomentumScore (0–1): bills further in the legislative process are more impactful
-  const momentumScore = STATUS_MOMENTUM[bill.statusStage] || 0.3
+  const momentumScore = endedStatus(bill, bill.statusStage)?.dead ? STATUS_MOMENTUM.failed : STATUS_MOMENTUM[bill.statusStage] || 0.3
 
   const total = (interestScore * SCORE_WEIGHTS.interest)
     + (freshnessScore * SCORE_WEIGHTS.freshness)
@@ -6745,6 +6839,11 @@ async function ensureBillTextCache() {
 // populated from the Congress.gov API by an upstream job. This endpoint just
 // scores, diversifies, and picks the top 3 — no extra cron or API key needed.
 
+const FEATURED_ROW_LIMIT = 120
+// "Moving this week" only takes bills with an action in the last 14 days.
+function featuredCutoff() {
+  return new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10)
+}
 const FEATURED_CACHE_TTL = 1000 * 60 * 15 // 15 min — scoring is cheap, curated_bills changes slowly
 
 // Map curated_bills.interest_category → display topic tag
@@ -6790,6 +6889,8 @@ function transformCuratedBill(row) {
 // (api/billStatus.js), not a separate regex. HR 2347 read "In Congress" here.
 function deriveStatusLabel(bill) {
   const stage = deriveStage({ storedStage: bill.statusStage, lastAction: bill.latestAction, originChamber: bill.originChamber || bill.type })
+  const ended = endedStatus(bill, stage)
+  if (ended) return { label: ended.label, kind: 'committee', stage, dead: ended.dead }
   return { ...stageBadge(stage, bill.originChamber || bill.type), stage }
 }
 
@@ -6827,18 +6928,17 @@ async function buildFeaturedBills() {
   // latest_action_date (actual legislative action) rather than update_date
   // (Congress.gov record-touch), and apply a hard 14-day cutoff so bills that
   // Congress.gov merely re-indexed don't surface as "Moving this week".
-  const movingCutoff = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10)
   const { data, error } = await supabase
     .from('curated_bills')
     .select('*')
-    .gte('latest_action_date', movingCutoff)
+    .gte('latest_action_date', featuredCutoff())
     .order('latest_action_date', { ascending: false })
-    .limit(120)
+    .limit(FEATURED_ROW_LIMIT)
   if (error || !data || !data.length) return null
 
   // Transform, score, and dedupe by (type, number, congress)
   const seen = new Set()
-  const scored = []
+  let scored = []
   for (const row of data) {
     const bill = transformCuratedBill(row)
     const id = `${bill.congress}-${bill.type}-${bill.number}`
@@ -6849,9 +6949,13 @@ async function buildFeaturedBills() {
       bill,
       topicTag,
       civicScore: computeCivicImpactScore(bill, topicTag),
+      dead: !!deriveStatusLabel(bill).dead,
     })
   }
-  scored.sort((a, b) => b.civicScore - a.civicScore)
+  // Bills that died with the last Congress only fill slots live ones can't.
+  scored.sort((a, b) => a.dead - b.dead || b.civicScore - a.civicScore)
+  const live = scored.filter(item => !item.dead)
+  if (live.length >= 3) scored = live
 
   // Topic diversity: prefer 3 different topics
   const top3 = []
@@ -7201,8 +7305,17 @@ app.post('/api/classroom/join', classroomLimiter, async (req, res) => {
     if (!classroom) return res.status(404).json({ error: 'Invalid join code' })
     if (classroom.archived) return res.status(400).json({ error: 'This classroom is no longer accepting new members' })
 
-    const { data: existing } = await supabase.from('classroom_members')
-      .select('id').eq('classroom_id', classroom.id).eq('user_id', user.id).maybeSingle()
+    const { data: existing, error: existingErr } = await supabase.from('classroom_members')
+      .select('id, role').eq('classroom_id', classroom.id).eq('user_id', user.id).maybeSingle()
+    if (existingErr) throw existingErr
+
+    // This device may already be in the class without an account. Move that
+    // row to the account so the student isn't listed twice.
+    const anonymousId = typeof req.body.anonymousId === 'string' ? req.body.anonymousId.trim() : ''
+    if (ANON_ID_RE.test(anonymousId) && (!existing || existing.role === 'student')) {
+      const claimed = await claimAnonymousMember(classroom.id, anonymousId, user.id, !!existing)
+      if (claimed) return res.status(200).json({ classroom: { id: classroom.id, name: classroom.name }, alreadyMember: true })
+    }
     if (existing) return res.status(200).json({ classroom: { id: classroom.id, name: classroom.name }, alreadyMember: true })
 
     // Capture the insert error so a race between the check above and the
@@ -7231,6 +7344,51 @@ app.post('/api/classroom/join', classroomLimiter, async (req, res) => {
 // emit both randomUUID and legacy v4). Keeps arbitrary strings out of the
 // anonymous_id column.
 const ANON_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// Re-key a no-account member (and their completions) to a signed-in user.
+// Possession of the anonymous id is the same proof complete-anon and
+// leave-anon accept, and it must name a student row in THIS classroom.
+// Completions move first: if a step fails, the member row is still there for
+// the next attempt to find. Returns false when there was nothing to claim.
+async function claimAnonymousMember(classroomId, anonymousId, userId, alreadyMember) {
+  const { data: anon, error: anonErr } = await supabase.from('classroom_members')
+    .select('id')
+    .eq('classroom_id', classroomId).eq('anonymous_id', anonymousId).eq('role', 'student')
+    .maybeSingle()
+  if (anonErr) throw anonErr
+  if (!anon) return false
+
+  const { data: assignments, error: assignmentsErr } = await supabase.from('classroom_assignments')
+    .select('id').eq('classroom_id', classroomId)
+  if (assignmentsErr) throw assignmentsErr
+  const assignmentIds = (assignments || []).map(a => a.id)
+  if (assignmentIds.length > 0) {
+    const [anonRes, userRes] = await Promise.all([
+      supabase.from('assignment_completions')
+        .select('id, assignment_id').eq('anonymous_id', anonymousId).in('assignment_id', assignmentIds),
+      supabase.from('assignment_completions')
+        .select('assignment_id').eq('user_id', userId).in('assignment_id', assignmentIds),
+    ])
+    if (anonRes.error) throw anonRes.error
+    if (userRes.error) throw userRes.error
+    const { move, drop } = planCompletionMerge(anonRes.data, userRes.data)
+    if (move.length > 0) {
+      const { error } = await supabase.from('assignment_completions')
+        .update({ user_id: userId, anonymous_id: null }).in('id', move)
+      if (error) throw error
+    }
+    if (drop.length > 0) {
+      const { error } = await supabase.from('assignment_completions').delete().in('id', drop)
+      if (error) throw error
+    }
+  }
+
+  const { error: memberErr } = alreadyMember
+    ? await supabase.from('classroom_members').delete().eq('id', anon.id)
+    : await supabase.from('classroom_members').update({ user_id: userId, anonymous_id: null }).eq('id', anon.id)
+  if (memberErr) throw memberErr
+  return true
+}
 
 // Join classroom without an account. The client generates a stable UUID in
 // localStorage and sends it as anonymousId so the teacher's analytics page
@@ -7386,8 +7544,7 @@ app.post('/api/classroom/:id/assignments', classroomLimiter, async (req, res) =>
     }
 
     // Check for duplicate assignment
-    const { data: existing } = await supabase.from('classroom_assignments')
-      .select('id').eq('classroom_id', req.params.id).eq('bill_id', billId).single()
+    const existing = await findAssignedBill(req.params.id, billId, billData, 'id, bill_id, bill_data')
     if (existing) return res.status(409).json({ error: 'This bill is already assigned to this classroom' })
 
     const row = {
@@ -7654,6 +7811,13 @@ app.get('/api/classroom/:id/stats', classroomLimiter, async (req, res) => {
     let topicEngagement = {}
     const weeklyActivity = []
 
+    // Topic engagement covers assigned bills only (students' other reading is
+    // private), and only in a class big enough not to single anyone out.
+    // Only students with accounts have reading history, so they are the ones
+    // counted: five students of whom one has an account would show that one's.
+    const topicsHidden = studentUserIds.length < MIN_STUDENTS_FOR_TOPICS
+    const billIds = topicsHidden ? [] : assignedBillIds(assignments)
+
     // Completions and topic engagement are independent too. Note there is only
     // ONE completions read now: the weekly-activity bucketing used to re-query
     // the same rows with the same filter for a column this result already has.
@@ -7663,10 +7827,11 @@ app.get('/api/classroom/:id/stats', classroomLimiter, async (req, res) => {
             .select('assignment_id, user_id, anonymous_id, time_spent_sec, completed_at')
             .in('assignment_id', assignmentIds)
         : Promise.resolve({ data: [] }),
-      studentUserIds.length > 0
+      studentUserIds.length > 0 && billIds.length > 0
         ? supabase.from('bill_interactions')
             .select('topic_tag')
             .in('user_id', studentUserIds)
+            .in('bill_id', billIds)
             // Topic engagement is a rolling picture, not all-time. Bounding it
             // keeps a long-running class from dragging tens of thousands of
             // rows over the wire to be counted in JS.
@@ -7724,6 +7889,7 @@ app.get('/api/classroom/:id/stats', classroomLimiter, async (req, res) => {
       activeThisWeek: activeThisWeek.size,
       assignments: assignmentStats,
       topicEngagement: Object.entries(topicEngagement).sort((a, b) => b[1] - a[1]).slice(0, 10),
+      topicsMinStudents: topicsHidden ? MIN_STUDENTS_FOR_TOPICS : undefined,
       weeklyActivity,
     })
   } catch (err) {
@@ -8331,9 +8497,8 @@ app.post('/api/google/coursework', classroomLimiter, async (req, res) => {
 
     // Create or reuse the CapitolKey assignment (dedupe by classroom+bill).
     let assignment
-    const { data: existingA } = await supabase.from('classroom_assignments')
-      .select('id, bill_id, bill_data, instructions, due_date, created_at, google_course_id, google_coursework_id, google_alternate_link')
-      .eq('classroom_id', classroomId).eq('bill_id', billId).maybeSingle()
+    const existingA = await findAssignedBill(classroomId, billId, billData,
+      'id, bill_id, bill_data, instructions, due_date, created_at, google_course_id, google_coursework_id, google_alternate_link')
 
     if (existingA?.google_coursework_id) {
       // "Already assigned" is only true if the post still exists. A teacher who
@@ -8445,15 +8610,19 @@ app.get('/api/google/coursework/:assignmentId/meta', googleStudentLimiter, async
   try {
     if (!supabase) return res.status(503).json({ error: 'Service unavailable' })
     const options = await hasCourseworkOptionCols()
-    const cols = 'id, classroom_id, instructions, due_date, google_coursework_id, google_max_points'
+    const cols = 'id, classroom_id, assigned_by, instructions, due_date, google_coursework_id, google_max_points'
       + (options ? ', google_title, google_auto_submit, due_at' : '')
     const { data: a } = await supabase.from('classroom_assignments')
       .select(cols).eq('id', req.params.assignmentId).maybeSingle()
     if (!a || !a.google_coursework_id) return res.status(404).json({ error: 'Assignment not found' })
 
     let completed = false
+    let preview = false
     try {
       const user = await requireAuth(req)
+      const { data: member } = await supabase.from('classroom_members')
+        .select('role').eq('classroom_id', a.classroom_id).eq('user_id', user.id).maybeSingle()
+      preview = isTeacherPreview(user.id, a.assigned_by, member?.role)
       const { data: done } = await supabase.from('assignment_completions')
         .select('completed_at, google_grade_sent_at')
         .eq('assignment_id', a.id).eq('user_id', user.id).maybeSingle()
@@ -8471,6 +8640,7 @@ app.get('/api/google/coursework/:assignmentId/meta', googleStudentLimiter, async
       // a class mid-semester.
       autoSubmit: options ? a.google_auto_submit !== false : true,
       completed,
+      preview,
     })
   } catch (err) {
     console.error('[google] coursework meta error:', err.message)
@@ -8492,8 +8662,10 @@ app.post('/api/google/coursework/:assignmentId/complete', classroomLimiter, asyn
     if (!assignment || !assignment.google_coursework_id) return res.status(404).json({ error: 'Assignment not found' })
 
     const { data: existingMember, error: memberErr } = await supabase.from('classroom_members')
-      .select('id').eq('classroom_id', assignment.classroom_id).eq('user_id', user.id).maybeSingle()
+      .select('id, role').eq('classroom_id', assignment.classroom_id).eq('user_id', user.id).maybeSingle()
     if (memberErr) throw memberErr
+    // The teacher trying their own link: don't enrol, record or grade them.
+    if (isTeacherPreview(user.id, assignment.assigned_by, existingMember?.role)) return res.json({ preview: true })
     if (!existingMember) {
       const { error: joinErr } = await supabase.from('classroom_members')
         .insert({ classroom_id: assignment.classroom_id, user_id: user.id, role: 'student' })

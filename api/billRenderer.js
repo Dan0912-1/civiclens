@@ -28,7 +28,7 @@
 
 import { SITE_URL } from './seoConfig.js'
 import { deriveStage } from './billStatus.js'
-import { stageDisplayLabel, amendedStage, amendedStageSentence } from '../src/lib/billStage.js'
+import { stageDisplayLabel, endedCongressStatus, amendedStage, amendedStageSentence } from '../src/lib/billStage.js'
 import { resolveSummary } from './crsFreshness.js'
 import { classifyActionDate, describeLatestAction } from '../src/lib/actionDate.js'
 import {
@@ -55,8 +55,11 @@ const STAGE_LABELS = {
 
 // The Status line: STAGE_LABELS, except a bill whose chambers passed
 // different versions ("Senate amendment pending in the House", HR 2347),
-// which also gets the long sentence.
-function statusLines(stage, row) {
+// which also gets the long sentence, and a federal bill whose Congress ended
+// without it becoming law (state callers pass no `federal`).
+function statusLines(stage, row, federal = null) {
+  const ended = federal && endedCongressStatus({ ...federal, stage, textVersion: row?.text_version, latestAction: row?.latest_action })
+  if (ended) return { label: ended.label, note: null }
   const versions = { textVersion: row?.text_version, latestAction: row?.latest_action }
   const label = stageDisplayLabel(stage, versions, STAGE_LABELS) || ''
   const note = stage === 'passed_both' ? amendedStageSentence(amendedStage(versions.textVersion, versions.latestAction)) : null
@@ -127,7 +130,7 @@ export function renderBillHtml({ congress, type, number, bill }) {
   const summary = String(bill?.summary ?? resolveSummary({ crsSummary: bill?.crs_summary, description: bill?.description, text: bill?.full_text, billType: type }).summary).trim()
   // Same stage as the app shows (api/billStatus.js), not the raw stored one.
   const { label: stageLabel, note: stageNote } = bill
-    ? statusLines(deriveStage({ storedStage: bill.status_stage, lastAction: bill.latest_action, originChamber: bill.origin_chamber || type }), bill)
+    ? statusLines(deriveStage({ storedStage: bill.status_stage, lastAction: bill.latest_action, originChamber: bill.origin_chamber || type }), bill, { congress, type })
     : { label: '', note: null }
   const metaDesc = summary
     ? clamp(summary, 155)

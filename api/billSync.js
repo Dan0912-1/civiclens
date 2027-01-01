@@ -62,6 +62,7 @@ class OpenStatesRateLimitError extends Error {
 //   3. No credentials, cookies, or auth headers on these requests.
 import { get as httpsGet } from 'node:https'
 import { get as httpGet } from 'node:http'
+import { chamberFromBillType } from './billSearch.js'
 
 function fetchInsecure(url, { timeoutMs = 20000, userAgent = BROWSER_UA } = {}) {
   return new Promise((resolve, reject) => {
@@ -892,6 +893,17 @@ function createCatalogMatcher(existing, { session, sessionInfo, state }) {
   }
 }
 
+// Rows grouped so that every row in a group has exactly the same columns.
+function groupBySameColumns(rows) {
+  const groups = new Map()
+  for (const row of rows) {
+    const shape = Object.keys(row).sort().join(',')
+    if (!groups.has(shape)) groups.set(shape, [])
+    groups.get(shape).push(row)
+  }
+  return [...groups.values()]
+}
+
 async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
   const { states = [] } = options
   if (!apiKey) {
@@ -970,7 +982,7 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
       for (let from = 0; ; from += PAGE) {
         const { data: page = [], error } = await supabase
           .from('bills')
-          .select('id, bill_type, bill_number, session, legiscan_bill_id, change_hash, source')
+          .select('id, bill_type, bill_number, session, legiscan_bill_id, change_hash, source, origin_chamber')
           .eq('jurisdiction', state)
           .order('id')
           .range(from, from + PAGE - 1)
@@ -999,6 +1011,7 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
             session,
             bill_type: type,
             bill_number: number,
+            origin_chamber: chamberFromBillType(type, state),
             title: ls.title || '',
             description: ls.description || null,
             // Title-only for now; fetchBillText upgrades this with full-text
@@ -1037,6 +1050,9 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
             // keep source='openstates' and retain hybrid-fallback access to
             // their openstates_id. LegiScan ID is additive, not a replacement.
             source: prev.source || 'legiscan',
+            // On every row: a batch upsert writes NULL for a column that only
+            // some of its rows carry, which would wipe stored chambers.
+            origin_chamber: prev.origin_chamber || chamberFromBillType(prev.bill_type, state),
             legiscan_bill_id: ls.bill_id,
             title: ls.title || '',
             status: ls.status != null ? String(ls.status) : null,
@@ -1061,11 +1077,16 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
         if (error) console.error(`[legiscan-catalog] ${state} insert err:`, error.message)
       }
 
-      // Batch updates — upsert by id preserves untouched columns.
-      for (let i = 0; i < toUpdate.length; i += 500) {
-        const chunk = toUpdate.slice(i, i + 500)
-        const { error } = await supabase.from('bills').upsert(chunk, { onConflict: 'id' })
-        if (error) console.error(`[legiscan-catalog] ${state} update err:`, error.message)
+      // Batch updates — upsert by id preserves untouched columns, but only
+      // columns NO row in the request carries: supabase-js sends the union of
+      // the batch's keys and fills the gaps with NULL. Rows that reset
+      // full_text must not share a request with rows that keep theirs.
+      for (const rows of groupBySameColumns(toUpdate)) {
+        for (let i = 0; i < rows.length; i += 500) {
+          const chunk = rows.slice(i, i + 500)
+          const { error } = await supabase.from('bills').upsert(chunk, { onConflict: 'id' })
+          if (error) console.error(`[legiscan-catalog] ${state} update err:`, error.message)
+        }
       }
 
       const textInvalidated = toUpdate.filter(u => u.full_text === null).length
@@ -2953,6 +2974,7 @@ export {
   parseSessionString,
   isSameSession,
   createCatalogMatcher,
+  groupBySameColumns,
   fetchBillText,
   runStateBackfill,
   backfillStateTexts,

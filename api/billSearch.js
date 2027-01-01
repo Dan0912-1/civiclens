@@ -23,6 +23,15 @@ const STATE_TYPES = {
   SJRES: 'sjr', SJR: 'sjr',
   HCONRES: 'hcr', HCR: 'hcr',
   SCONRES: 'scr', SCR: 'scr',
+  // Prefixes only states use (AB 5, A 1234, H 12, HF 3, LB 7, LD 9), spelled
+  // as both sync sources store them: the number's own prefix, lower-cased.
+  H: 'hb',
+  A: 'a', AB: 'ab',
+  SR: 'sr',
+  ACA: 'aca', SCA: 'sca',
+  AJR: 'ajr', ACR: 'acr',
+  HF: 'hf', SF: 'sf',
+  LB: 'lb', LD: 'ld',
 }
 
 const CHAMBER_TERMS = {
@@ -45,19 +54,22 @@ export function parseBillNumberQuery(query, jurisdiction = 'US') {
     .replace(/\s+/g, ' ')
     .trim()
     .toUpperCase()
-  const match = normalized.match(
-    /^(HR|S|HB|SB|HRES|SRES|HJRES|SJRES|HCONRES|SCONRES|HJR|SJR|HCR|SCR)\s*(\d+)$/
-  )
+  const match = normalized.match(/^([A-Z]+)\s*(\d+)$/)
   if (!match) return null
 
   const prefix = match[1]
   const number = Number.parseInt(match[2], 10)
-  const type = (jurisdiction === 'US' ? FEDERAL_TYPES : STATE_TYPES)[prefix]
+  const table = jurisdiction === 'US' ? FEDERAL_TYPES : STATE_TYPES
+  const type = Object.hasOwn(table, prefix) ? table[prefix] : null
   if (!type || !Number.isFinite(number)) return null
 
+  // A state "HR 5" is often typed for House Bill 5 (the federal habit), and in
+  // many states is House Resolution 5: answer with whichever exist.
+  const types = storedBillTypes(type, jurisdiction)
   return {
     prefix,
     type,
+    types: prefix === 'HR' && jurisdiction !== 'US' ? ['hr', ...types] : types,
     number,
     searchQuery: `${CHAMBER_TERMS[prefix] || prefix.toLowerCase()} ${number}`,
   }
@@ -67,7 +79,7 @@ export function exactBillMatches(bills, query) {
   if (!query) return bills
   return (bills || []).filter(bill =>
     Number(bill?.number) === query.number
-    && normalizeType(bill?.type) === query.type
+    && (query.types || [query.type]).includes(normalizeType(bill?.type))
   )
 }
 
@@ -115,11 +127,119 @@ export function searchHasMore(page, totalResults) {
 /**
  * bill_type values a parsed bill number may be stored under. Some legislatures
  * (NY, NJ, MA, NC) number bills "S 12" / "H 12", stored as 's' / 'h', while
- * parseBillNumberQuery always answers 'sb' / 'hb' for a state.
+ * parseBillNumberQuery answers 'sb' / 'hb' for those. Assembly bills are 'a'
+ * in NY and NJ and 'ab' in CA, NV and WI, and students type either.
  */
 export function storedBillTypes(type, jurisdiction) {
   if (jurisdiction === 'US') return [type]
-  return { hb: ['hb', 'h'], sb: ['sb', 's'] }[type] || [type]
+  return {
+    hb: ['hb', 'h'], sb: ['sb', 's'],
+    a: ['a', 'ab'], ab: ['ab', 'a'],
+  }[type] || [type]
+}
+
+// Legislatures with one chamber: a House/Senate filter can't apply to them.
+export const UNICAMERAL_LEVELS = new Set(['NE', 'DC'])
+
+/**
+ * "House" / "Senate" as a bill-type prefix implies it, or null when it doesn't
+ * (ME's LD, NH's CACR, governor's messages). s… is the Senate; h… and a… the
+ * House or Assembly; Vermont's JRH / JRS name the chamber at the end.
+ */
+export function chamberFromBillType(type, jurisdiction) {
+  if (UNICAMERAL_LEVELS.has(jurisdiction)) return null
+  const t = normalizeType(type)
+  if (t.startsWith('s') || t === 'jrs') return 'Senate'
+  if (t.startsWith('h') || t.startsWith('a') || t === 'jrh') return 'House'
+  return null
+}
+
+// ─── Keyword matching ───────────────────────────────────────────────────────
+
+// Keep only characters that are safe inside a PostgREST or=() filter value and
+// meaningful for a bill search. Commas, parentheses, quotes and wildcards would
+// otherwise change the filter's structure.
+export function sanitizeKeyword(raw) {
+  return String(raw ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s'\-.]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100)
+}
+
+// Words that say nothing about which bill is meant.
+const SEARCH_STOPWORDS = new Set(['the', 'of', 'and', 'a', 'an', 'for', 'to', 'in', 'on', 'act', 'bill'])
+// End in "s" but are not plurals of the shorter word.
+const NOT_PLURALS = new Set(['news', 'aids'])
+// Stems this short sit inside unrelated words ("ai" in "maintain", "age" in
+// "language"). Up to two letters must be a whole word; three letters must start
+// one, which still finds "taxpayer" for "tax" but not "award" for "war".
+// Longer stems stay substrings, so "care" still finds "healthcare".
+const WHOLE_WORD_MAX = 2
+const WORD_START_MAX = 3
+
+// "guns" → "gun", "taxes" → "tax", "women's" → "women". Longer stems match as
+// substrings, so trimming an ending only ever widens them.
+function singular(word) {
+  const w = word.replace(/'s$/, '')
+  if (NOT_PLURALS.has(w) || w.length <= 3) return w
+  if (/(ss|x|ch|sh)es$/.test(w)) return w.slice(0, -2)
+  if (/[^sui]s$/.test(w)) return w.slice(0, -1)
+  return w
+}
+
+/**
+ * The words of a keyword query to match on: { stem, pattern }. `pattern` is
+ * null for a plain substring match, else a regular expression body that matches
+ * the stem as a whole word (optionally plural) or at the start of a word. It
+ * uses Postgres's \y word boundary; every metacharacter from the query is
+ * escaped.
+ */
+export function keywordTerms(query) {
+  const words = sanitizeKeyword(query)
+    .split(' ')
+    .map((w) => w.replace(/^['\-.]+|['\-.]+$/g, ''))
+    .filter((w) => w.length >= 2)
+  const meaningful = words.filter((w) => !SEARCH_STOPWORDS.has(w))
+  // A query of only stopwords ("act") still filters on them.
+  return (meaningful.length ? meaningful : words).slice(0, 6).map((word) => {
+    const stem = singular(word)
+    if (stem.length > WORD_START_MAX) return { stem, pattern: null }
+    const escaped = stem.replace(/[\\^$.*+?()[\]{}|-]/g, '\\$&')
+    if (stem.length > WHOLE_WORD_MAX) return { stem, pattern: `\\y${escaped}` }
+    return { stem, pattern: `\\y${escaped}s?\\y` }
+  })
+}
+
+/** PostgREST or=() body: this term appears in the title or the description. */
+export function termFilter({ stem, pattern }) {
+  // Double quotes keep spaces, dots and parentheses out of the filter syntax.
+  // Inside them PostgREST reads a backslash as an escape, so each is doubled.
+  const [op, value] = pattern ? ['imatch', pattern] : ['ilike', `%${stem}%`]
+  const quoted = `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+  return `title.${op}.${quoted},description.${op}.${quoted}`
+}
+
+/**
+ * Order keyword results: every query word in the title first, then LegiScan's
+ * relevance score (0-100; absent on our own rows), then the latest action.
+ */
+export function compareKeywordHits(query) {
+  const tests = keywordTerms(query).map(({ stem, pattern }) => {
+    if (!pattern) return (title) => title.includes(stem)
+    const re = new RegExp(pattern.replaceAll('\\y', '\\b'), 'i')
+    return (title) => re.test(title)
+  })
+  const inTitle = (bill) => {
+    const title = String(bill?.title || '').toLowerCase()
+    return tests.length && tests.every((t) => t(title)) ? 1 : 0
+  }
+  const date = (bill) => Date.parse(bill?.updateDate) || 0
+  return (a, b) =>
+    inTitle(b) - inTitle(a)
+    || (Number(b?.searchRelevance) || 0) - (Number(a?.searchRelevance) || 0)
+    || date(b) - date(a)
 }
 
 /**

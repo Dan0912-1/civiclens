@@ -4,7 +4,7 @@ import BillDate from './BillDate'
 import { stateNameFor } from '../lib/usStates'
 import styles from './BrowseBillCard.module.css'
 
-// The one bill card for lists: Home ("Moving this week" and the hero), topic
+// The one bill card for lists: Home ("Moving lately" and the hero), topic
 // pages and Search with no keyword. Same order as the bill page header:
 // jurisdiction Tag first, then bill label, status and date, then the title
 // and an optional summary.

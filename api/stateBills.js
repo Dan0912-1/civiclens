@@ -24,6 +24,8 @@
 // and imported elsewhere (imports are ignored by the scan). Notably the name is
 // US_STATE_NAMES, not STATE_NAMES, because billSync.js already owns STATE_NAMES.
 
+import { formatSessionYears } from '../src/lib/sessionLabel.js'
+
 // Jurisdictions we do NOT sitemap. NH blocks scraping, so its rows are thin and
 // we keep them out of the indexable surface. (They still render if hit directly;
 // they just are not advertised.)
@@ -103,7 +105,7 @@ export function stateBillTypeLabel(type) {
 // already-descriptive labels ("2025 Regular Session") as-is and appends
 // "session" to bare years/ranges ("2025-2026" -> "2025-2026 session").
 export function sessionPhrase(session) {
-  const s = String(session ?? '').trim()
+  const s = formatSessionYears(session).trim()
   if (!s) return ''
   if (/session|assembly|legislature|regular|special/i.test(s)) return s
   return `${s} session`

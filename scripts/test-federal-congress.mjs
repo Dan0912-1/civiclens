@@ -5,7 +5,12 @@ import {
   previousCongressToSync,
   congressFromLegiscanUrl,
   federalBillCongress,
+  PREVIOUS_CONGRESS_SYNC_DAYS,
 } from '../api/federalCongress.js'
+import { endedCongressStatus, SIGNING_WINDOW_DAYS } from '../src/lib/billStage.js'
+import { computeScore } from '../api/billRanker.js'
+import { buildBillView } from '../api/billBrowse.js'
+import { renderBillHtml, renderStateBillHtml } from '../api/billRenderer.js'
 
 // Local-time dates, matching how the helpers read the clock.
 const at = (y, m, d, h = 12) => new Date(y, m - 1, d, h)
@@ -39,5 +44,76 @@ for (const day of [at(2027, 1, 3, 0), at(2027, 2, 1), at(2027, 3, 3, 23)]) {
 assert.equal(previousCongressToSync(at(2027, 3, 4, 0)), null)
 assert.equal(previousCongressToSync(at(2027, 6, 1)), null)
 assert.equal(previousCongressToSync(at(2028, 1, 10)), null)
+
+// ── Bills whose Congress has ended ──
+// The 119th ends at noon Eastern on Jan 3, 2027 = 17:00 UTC.
+const jan2 = Date.UTC(2027, 0, 2, 17)
+const beforeNoon = Date.UTC(2027, 0, 3, 16, 59)
+const noon = Date.UTC(2027, 0, 3, 17)
+const inWindow = Date.UTC(2027, 1, 1)
+const afterWindow = Date.UTC(2027, 2, 5)
+const ended = (over, now) => endedCongressStatus({ congress: 119, type: 'hr', stage: 'in_committee', latestAction: 'Referred to the House Committee on Ways and Means.', ...over }, now)
+const DIED = 'Did not pass before the 119th Congress ended'
+
+assert.equal(SIGNING_WINDOW_DAYS, PREVIOUS_CONGRESS_SYNC_DAYS)
+for (const now of [jan2, beforeNoon]) {
+  for (const stage of ['introduced', 'in_committee', 'passed_one', 'passed_both']) assert.equal(ended({ stage }, now), null)
+}
+for (const now of [noon, inWindow, afterWindow]) {
+  for (const stage of ['introduced', 'in_committee', 'floor_vote', 'passed_one']) {
+    const s = ended({ stage }, now)
+    assert.equal(s.label, DIED)
+    assert.equal(s.dead, true)
+    assert.equal(s.outcomes.passes, 'If it had passed')
+  }
+  // Outcomes that stand, and things that aren't an ended federal bill
+  for (const stage of ['enacted', 'vetoed', 'failed', '', null, 'bogus']) assert.equal(ended({ stage }, now), null)
+  for (const congress of [120, '120', 0, null, undefined, 'abc']) assert.equal(ended({ congress }, now), null)
+  // An adopted resolution did pass; one still in committee didn't.
+  assert.equal(ended({ type: 'sres', stage: 'passed_one' }, now), null)
+  assert.equal(ended({ type: 'hconres', stage: 'passed_both' }, now), null)
+  assert.equal(ended({ type: 'sres' }, now).label, DIED)
+  assert.equal(ended({ type: 'hconres', stage: 'passed_one' }, now).label, DIED)
+}
+// Passed both chambers: may still be signed in the window, never "did not pass"
+const presented = { stage: 'passed_both', textVersion: 'Enrolled Bill', latestAction: 'Presented to President.' }
+assert.equal(ended(presented, noon), null)
+assert.equal(ended(presented, inWindow), null)
+assert.equal(ended(presented, afterWindow).label, 'Did not become law in the 119th Congress')
+// In different versions: no longer "pending in the House", not called dead
+const amended = { stage: 'passed_both', textVersion: 'Engrossed Amendment Senate', latestAction: 'Message on Senate action sent to the House.' }
+assert.equal(ended(amended, beforeNoon), null)
+assert.deepEqual([ended(amended, noon).dead, ended(amended, noon).label], [false, 'Passed both chambers in different versions'])
+assert.equal(ended(amended, afterWindow).dead, true)
+// A last action that can follow the second chamber's vote: wait for the sync
+const reconsider = { stage: 'passed_one', type: 's', latestAction: 'Motion to reconsider laid on the table Agreed to without objection.' }
+assert.equal(ended(reconsider, inWindow), null)
+assert.equal(ended(reconsider, afterWindow).label, DIED)
+assert.equal(ended({ congress: 121 }, Date.UTC(2031, 0, 4)).label, 'Did not pass before the 121st Congress ended')
+
+// Surfaces that read the clock themselves
+const realNow = Date.now
+try {
+  const row = { jurisdiction: 'US', session: '119', congress_bill_id: '119-hr-7', bill_type: 'hr', bill_number: 7, title: 'Test Act', topics: ['education'], full_text: true, text_word_count: 600, status_stage: 'in_committee', latest_action: 'Referred to the Subcommittee on Health.', latest_action_date: '2026-12-20', origin_chamber: 'House' }
+  const law = { ...row, status_stage: 'enacted', latest_action: 'Became Public Law No: 119-99.' }
+  const html = bill => renderBillHtml({ congress: '119', type: 'hr', number: '7', bill })
+  Date.now = () => jan2
+  const stateBill = { ...row, jurisdiction: 'CT', bill_type: 'hb' }
+  const before = { dead: computeScore(row), law: computeScore(law), state: computeScore(stateBill) }
+  assert.equal(buildBillView(row).statusLabel, 'In committee')
+  assert.match(html(row), /Status: In committee/)
+  Date.now = () => noon
+  assert.equal(computeScore(row), before.dead - 25, 'no recency for a bill that died with its Congress')
+  assert.equal(computeScore(law), before.law)
+  assert.equal(computeScore({ ...row, session: '120' }), before.dead)
+  assert.equal(computeScore(stateBill), before.state)
+  const view = buildBillView(row)
+  assert.deepEqual([view.statusLabel, view.statusStage], [DIED, 'in_committee'], 'the label changes, the stage does not')
+  assert.match(html(row), new RegExp(`Status: ${DIED}`))
+  assert.match(html(law), /Status: Signed into law/)
+  assert.match(renderStateBillHtml({ state: 'ct', session: '2026', type: 'hb', number: '7', row: { ...row, jurisdiction: 'CT', session: '2026', bill_type: 'hb' } }), /Status: In committee/)
+} finally {
+  Date.now = realNow
+}
 
 console.log('✓ federal Congress turnover tests passed')

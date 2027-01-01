@@ -49,7 +49,9 @@ export default function About() {
               explain impact as fact: what would concretely change for someone
               with your profile. The civic actions we suggest (reading or
               tracking the bill, and contacting the people who vote on it) are
-              available to everyone regardless of political view.
+              available to everyone regardless of political view. Our explanations never
+              take a side. The optional share tool is different: it helps you word your
+              own view in a draft post, which you can edit or discard.
             </p>
           </div>
         </div>

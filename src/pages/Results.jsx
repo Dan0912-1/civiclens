@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import {
-  saveProfile, getBookmarks, addBookmark, removeBookmark,
+  saveProfile, getBookmarks, addBookmark, removeBookmarks,
   readCachedProfile, cacheProfile, isPersonalizable, getProfileAge,
   readProfileRow, PROFILE_READ_FAILED,
 } from '../lib/userProfile'
@@ -16,7 +16,7 @@ import { supabase, getSessionSafe } from '../lib/supabase'
 import { getMyClassrooms, getAssignments, getJoinedClassrooms, peekClassroom } from '../lib/classroom'
 import usePullToRefresh from '../hooks/usePullToRefresh'
 import BillCard from '../components/BillCard.jsx'
-import { makeBillId, stripBillForPersonalize } from '../lib/billId'
+import { makeBillId, savedBillIds, batchEntry, stripBillForPersonalize } from '../lib/billId'
 import { getSessionNote } from '../lib/stateSessions'
 import Icon from '../components/ui/Icon.jsx'
 import styles from './Results.module.css'
@@ -39,7 +39,7 @@ function readProfileSync() {
 
 export default function Results() {
   const navigate = useNavigate()
-  const { user } = useAuth()
+  const { user, loading: authLoading } = useAuth()
   const [profile, setProfile] = useState(readProfileSync)
   const [bills, setBills] = useState([])
   const [analyses, setAnalyses] = useState({}) // billId → analysis
@@ -48,7 +48,7 @@ export default function Results() {
   const [activeFilter, setActiveFilter] = useState('All')
   const [settledBills, setSettledBills] = useState(new Set())
   const [failedBills, setFailedBills] = useState(new Set())
-  const [bookmarkedIds, setBookmarkedIds] = useState(new Set())
+  const [bookmarks, setBookmarks] = useState([])
   // Anonymous users' interaction summary is computed synchronously from
   // sessionStorage so the FIRST feed fetch already carries it. Previously it
   // arrived via an effect after the first fetch had fired, triggering a
@@ -87,6 +87,10 @@ export default function Results() {
     let cancelled = false
     async function sync() {
       const cached = readProfileSync()
+      // Nothing cached and auth hasn't settled yet: wait. A signed-in student
+      // in a fresh tab still has `user` null here, and their profile is in
+      // Supabase. The effect re-runs when authLoading flips.
+      if (!cached && authLoading) return
       if (user) {
         let cloud = await readProfileRow(user.id)
         if (cancelled) return
@@ -136,7 +140,7 @@ export default function Results() {
     }
     sync()
     return () => { cancelled = true }
-  }, [navigate, user])
+  }, [navigate, user, authLoading])
 
   // Sync anonymous local interactions up to the account on login. No summary
   // fetch-back needed: the feed endpoint scores signed-in users from
@@ -157,7 +161,7 @@ export default function Results() {
   // Load bookmarks for logged-in users
   useEffect(() => {
     if (!user) return
-    getBookmarks(user.id).then(bm => setBookmarkedIds(new Set(bm.map(b => b.bill_id))))
+    getBookmarks(user.id).then(setBookmarks)
   }, [user])
 
   // Load pending classroom assignments for students (logged-in or anonymous).
@@ -258,17 +262,14 @@ export default function Results() {
           if (isCancelled?.()) return { ok, failed: bills }
           setAnalyses(prev => {
             const next = { ...prev }
-            for (const [billId, result] of Object.entries(data.results)) {
-              if (result?.analysis) {
-                next[billId] = result.analysis
-                ok.add(billId)
-              }
+            for (const b of bills) {
+              const result = batchEntry(data.results, b, bills)
+              if (result?.analysis) next[makeBillId(b)] = result.analysis
             }
             return next
           })
-          // Make sure ok set reflects results even if state batching delayed
-          for (const [billId, result] of Object.entries(data.results)) {
-            if (result?.analysis) ok.add(billId)
+          for (const b of bills) {
+            if (batchEntry(data.results, b, bills)?.analysis) ok.add(makeBillId(b))
           }
         }
 
@@ -428,8 +429,8 @@ export default function Results() {
   // state update re-rendered every visible card anyway. Refs hold the
   // current bookmark set / busy flag so the callbacks never need to change
   // identity.
-  const bookmarkedIdsRef = useRef(bookmarkedIds)
-  useEffect(() => { bookmarkedIdsRef.current = bookmarkedIds }, [bookmarkedIds])
+  const bookmarksRef = useRef(bookmarks)
+  useEffect(() => { bookmarksRef.current = bookmarks }, [bookmarks])
   const bookmarkBusyRef = useRef(false)
 
   // Resolves 'added' | 'removed' | 'failed' so BillCard can pick the haptic
@@ -438,15 +439,17 @@ export default function Results() {
     if (!user || bookmarkBusyRef.current) return
     bookmarkBusyRef.current = true
     try {
-      if (bookmarkedIdsRef.current.has(billId)) {
-        setBookmarkedIds(prev => { const next = new Set(prev); next.delete(billId); return next })
-        const ok = await removeBookmark(user.id, billId)
-        if (!ok) setBookmarkedIds(prev => new Set(prev).add(billId))
+      const savedIds = savedBillIds(bookmarksRef.current, bill)
+      if (savedIds.length) {
+        const removed = bookmarksRef.current.filter(b => savedIds.includes(b.bill_id))
+        setBookmarks(prev => prev.filter(b => !savedIds.includes(b.bill_id)))
+        const ok = await removeBookmarks(user.id, savedIds)
+        if (!ok) setBookmarks(prev => [...prev, ...removed])
         return ok ? 'removed' : 'failed'
       } else {
-        setBookmarkedIds(prev => new Set(prev).add(billId))
+        setBookmarks(prev => [...prev, { bill_id: billId, bill_data: { bill, analysis } }])
         const ok = await addBookmark(user.id, billId, { bill, analysis })
-        if (!ok) setBookmarkedIds(prev => { const next = new Set(prev); next.delete(billId); return next })
+        if (!ok) setBookmarks(prev => prev.filter(b => b.bill_id !== billId))
         return ok ? 'added' : 'failed'
       }
     } finally { bookmarkBusyRef.current = false }
@@ -706,7 +709,7 @@ export default function Results() {
                     analysis={analyses[billId] || null}
                     personalizationFailed={failedBills.has(billId)}
                     onPersonalize={failedBills.has(billId) ? handleRetryPersonalize : undefined}
-                    isBookmarked={bookmarkedIds.has(billId)}
+                    isBookmarked={savedBillIds(bookmarks, bill).length > 0}
                     onToggleBookmark={toggleBookmark}
                     onTrackInteraction={handleTrackInteraction}
                   />

@@ -9,7 +9,7 @@ import BillCard from '../components/BillCard.jsx'
 import AuthModal from '../components/AuthModal.jsx'
 import Icon from '../components/ui/Icon.jsx'
 import styles from './Bookmarks.module.css'
-import { stageDisplayLabel } from '../lib/billStage'
+import { stageDisplayLabel, endedCongressStatus } from '../lib/billStage'
 
 function isNativePlatform() {
   try {
@@ -40,6 +40,27 @@ function prettyStage(stage, versions = null) {
   }
   const normalized = stage == null ? null : String(stage).toLowerCase()
   return map[normalized] || stage || 'Unknown'
+}
+
+// A saved federal bill carries the stage it had when it was saved. Give the
+// card today's, so a bill that has since become law isn't shown as one that
+// died with its Congress.
+function withCurrentStage(bm) {
+  const bill = bm.bill_data.bill
+  if (bill.isStateBill || !bm.current_status_stage) return bill
+  const now = bm.current_stage_versions
+  return {
+    ...bill,
+    statusStage: bm.current_status_stage,
+    textVersion: now?.textVersion || null,
+    ...(now?.latestAction ? { latestAction: now.latestAction, latestActionDate: now.latestActionDate || '' } : {}),
+  }
+}
+
+function currentStageLabel(bm) {
+  const bill = withCurrentStage(bm)
+  const ended = bill.isStateBill ? null : endedCongressStatus({ ...bill, stage: bill.statusStage })
+  return ended?.label || prettyStage(bm.current_status_stage, bm.current_stage_versions)
 }
 
 export default function Bookmarks() {
@@ -243,12 +264,13 @@ export default function Bookmarks() {
                   >
                     <Icon name="alert" size={16} className={styles.statusWarnIcon} />
                     Status changed from <strong>{prettyStage(bm.saved_status_stage)}</strong> to{' '}
-                    <strong>{prettyStage(bm.current_status_stage, bm.current_stage_versions)}</strong> since you saved this. The
+                    <strong>{currentStageLabel(bm)}</strong> since you saved this. The
                     analysis below reflects the earlier status. Open the bill for the latest take.
                   </div>
                 )}
                 <BillCard
-                  bill={bm.bill_data.bill}
+                  bill={withCurrentStage(bm)}
+                  stageMayBeOld={!bm.current_status_stage}
                   analysis={bm.bill_data.analysis}
                   isBookmarked={true}
                   onToggleBookmark={() => handleRemove(bm.bill_id)}

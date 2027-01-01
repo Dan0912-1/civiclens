@@ -16,6 +16,7 @@
  */
 
 import { classifyActionDate } from '../src/lib/actionDate.js'
+import { endedCongressStatus } from '../src/lib/billStage.js'
 
 // ─── Hard filter ─────────────────────────────────────────────────────────────
 // Bills that fail these are never eligible regardless of score.
@@ -90,7 +91,13 @@ function scoreStage(bill) {
 // says when a law kicks in, not that anything happened lately, so it earns no
 // recency. A scheduled event (hearing, mark-up) means the bill is live, so it
 // counts as today. See src/lib/actionDate.js.
+//
+// A federal bill that died with its Congress earns none: December's committee
+// referral isn't news once the bill can't move.
 function scoreRecency(bill) {
+  if (bill.jurisdiction === 'US' && endedCongressStatus({
+    congress: bill.session, type: bill.bill_type, stage: bill.status_stage, latestAction: bill.latest_action,
+  })?.dead) return 0
   const isEnacted = bill.status_stage === 'enacted'
   const { kind, date } = classifyActionDate(bill.latest_action, bill.latest_action_date)
   if (kind === 'effective') return isEnacted ? 8 : 0
@@ -251,7 +258,7 @@ async function runRanker(supabase, options = {}) {
   while (true) {
     const { data, error } = await supabase
       .from('bills')
-      .select('id, jurisdiction, bill_type, bill_number, title, topics, status_stage, latest_action, latest_action_date, updated_at, text_word_count, pinned_classroom_count')
+      .select('id, jurisdiction, session, bill_type, bill_number, title, topics, status_stage, latest_action, latest_action_date, updated_at, text_word_count, pinned_classroom_count')
       .not('full_text', 'is', null)
       .gte('text_word_count', 150)
       .order('id') // stable ordering for pagination

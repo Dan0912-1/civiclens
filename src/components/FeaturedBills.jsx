@@ -8,7 +8,7 @@ import { Button, ErrorState, Icon } from './ui'
 import styles from './FeaturedBills.module.css'
 
 /**
- * "Moving this week" on Home, and the bill in the hero card. Both read one
+ * "Moving lately" on Home, and the bill in the hero card. Both read one
  * fetch of GET /api/featured (src/lib/useFeaturedBills.js): the hero shows
  * the first bill and this section the rest, so no bill appears twice.
  *
@@ -109,7 +109,7 @@ const HERO_CAPTION = 'Recent action in Congress'
 // the hero doesn't reflow and the page below doesn't jump.
 export function HeroBill({ featured }) {
   // "Try again" goes away while the request runs: focus then moves to the
-  // "Moving this week" heading, or to this slot if that section is gone.
+  // "Moving lately" heading, or to this slot if that section is gone.
   const slotRef = useRef(null)
   const armFocus = useFocusAfterLoad(featured.status !== 'loading', () => document.getElementById('moving-heading') || slotRef.current)
   if (featured.status === 'loading') {
@@ -128,12 +128,12 @@ export function HeroBill({ featured }) {
         <p className={styles.heroCaption} aria-hidden="true" />
         <div className={styles.heroFallback}>
           <BrowseBillCardSkeleton footer={FOOTER_SPACE} className={styles.heroFallbackFrame} />
-          {/* No role=alert: the "Moving this week" ErrorState below already
+          {/* No role=alert: the "Moving lately" ErrorState below already
               announces the failure. */}
           <div className={styles.heroFallbackBody}>
             {failed ? (
               <>
-                <p className={styles.heroFallbackText}>This week’s bill isn’t available right now.</p>
+                <p className={styles.heroFallbackText}>The featured bill isn’t available right now.</p>
                 <Button variant="secondary" iconStart="refresh" onClick={() => { armFocus(); featured.retry() }}>Try again</Button>
               </>
             ) : (
@@ -178,7 +178,7 @@ export default function FeaturedBills({ featured, showProfileHint }) {
   return (
     <section className={styles.moving} aria-labelledby="moving-heading">
       <div className={styles.movingHead}>
-        <h2 id="moving-heading" ref={headingRef} tabIndex={-1} className={styles.movingTitle}>Moving this week</h2>
+        <h2 id="moving-heading" ref={headingRef} tabIndex={-1} className={styles.movingTitle}>Moving lately</h2>
         {/* Always rendered, so its line is there before the data is. */}
         <p className={styles.movingMeta}>
           {status !== 'error' && <>U.S. Congress{updated && <> · Updated <span className={styles.updated}>{updated}</span></>}</>}
@@ -187,14 +187,14 @@ export default function FeaturedBills({ featured, showProfileHint }) {
 
       {status === 'error' ? (
         <ErrorState
-          title="This week’s bills didn’t load"
+          title="Recent bills didn’t load"
           body="Try again in a moment."
           onRetry={() => { retriedRef.current = true; retry() }}
           headingLevel={3}
         />
       ) : status === 'loading' ? (
         <div role="status">
-          <span className={styles.srOnly}>Loading bills moving this week</span>
+          <span className={styles.srOnly}>Loading bills moving lately</span>
           <div className={`${styles.billGrid} ${skeletonVisible ? '' : styles.waiting}`} aria-hidden="true">
             {[0, 1].map(i => <BrowseBillCardSkeleton key={i} footer={FOOTER_SPACE} />)}
             {/* Holds the profile hint's line so it doesn't push Search down. */}

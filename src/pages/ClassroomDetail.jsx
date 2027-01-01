@@ -109,8 +109,9 @@ export default function ClassroomDetail() {
     // don't delete a teacher's real classwork out from under them. Say so,
     // because "Remove" reads like it removes everything.
     const a = assignments.find(x => x.id === assignmentId)
-    if (a?.google_coursework_id && !window.confirm(
-      'Remove this from CapitolKey?\n\nThe assignment and any grades already in Google Classroom stay there — delete it in Classroom too if you want it gone. Students following the Classroom link will no longer earn credit.'
+    if (!window.confirm(a?.google_coursework_id
+      ? 'Remove this from CapitolKey?\n\nThe assignment and any grades already in Google Classroom stay there — delete it in Classroom too if you want it gone. Students following the Classroom link will no longer earn credit.'
+      : 'Remove this assignment? Students will no longer see it, and its completion records are deleted.'
     )) return
     const t = await getToken()
     if (!t) return
@@ -196,6 +197,7 @@ export default function ClassroomDetail() {
   }
 
   async function handleRegenerateCode() {
+    if (!window.confirm('Create a new join code? The old code stops working right away, and students without an account will need the new one to get back into the class.')) return
     const t = await getToken()
     if (!t) return
     try {
@@ -207,6 +209,7 @@ export default function ClassroomDetail() {
   }
 
   async function handleArchive() {
+    if (!classroom.archived && !window.confirm('Archive this class? Students can no longer join it or open it by code, and it is permanently deleted after 30 days unless you unarchive it.')) return
     const t = await getToken()
     if (!t) return
     const wasArchived = classroom.archived
@@ -592,9 +595,15 @@ export default function ClassroomDetail() {
                 )}
 
                 {/* Topic engagement */}
-                {(stats.topicEngagement || []).length > 0 && (
+                {stats.topicsMinStudents && (
                   <div className={styles.panel}>
                     <div className={styles.panelTitle}>Topic Engagement</div>
+                    <p>Shown once at least {stats.topicsMinStudents} students in the class have accounts, so no one student’s reading can be picked out.</p>
+                  </div>
+                )}
+                {(stats.topicEngagement || []).length > 0 && (
+                  <div className={styles.panel}>
+                    <div className={styles.panelTitle}>Topic Engagement (assigned bills)</div>
                     {stats.topicEngagement.map(([topic, count]) => (
                       <div key={topic} className={styles.topicRow}>
                         <span className={styles.topicName}>{topic}</span>

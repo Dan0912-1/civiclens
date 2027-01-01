@@ -1,5 +1,7 @@
 // api/emailTemplates.js — Email templates for bill-update notifications
 
+import { sessionPhrase } from './stateBills.js'
+
 // Escape user / upstream content before interpolation into email HTML.
 // userName comes from OAuth metadata (Google display name — attacker
 // controlled) and bill fields come from LegiScan (lower trust but still
@@ -15,9 +17,30 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;')
 }
 
+// 119 → "119th", 121 → "121st", 112 → "112th".
+function ordinal(n) {
+  const tens = n % 100
+  const suffix = tens >= 11 && tens <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'
+  return `${n}${suffix}`
+}
+
+// What follows the bill number: the Congress for a federal bill, the state and
+// session for a state bill (which has no Congress). Only what the saved bill
+// has; with neither, nothing.
+function billContext(b) {
+  const state = String(b.state || '').toUpperCase()
+  if (b.isStateBill || (state && state !== 'US')) {
+    const session = sessionPhrase(b.session)
+    return [state, session].filter(Boolean).join(', ')
+  }
+  const congress = Number(b.congress)
+  return Number.isInteger(congress) && congress > 0 ? `${ordinal(congress)} Congress` : ''
+}
+
 export function billUpdateEmail(userName, changedBills, frontendUrl = 'https://capitolkey.vercel.app') {
   const safeName = escapeHtml(userName)
   const billRows = changedBills.map(b => {
+    const context = billContext(b)
     const milestoneBadge = b.milestone
       ? `<span style="display:inline-block;background:#111827;color:#fff;font-size:10px;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;padding:2px 8px;border-radius:2px;margin-left:8px">${escapeHtml(b.milestone)}</span>`
       : ''
@@ -25,7 +48,7 @@ export function billUpdateEmail(userName, changedBills, frontendUrl = 'https://c
     <tr>
       <td style="padding:12px 16px;border-bottom:1px solid #e5e7eb">
         <strong style="color:#111827">${escapeHtml(b.type)} ${escapeHtml(b.number)}</strong>
-        <span style="color:#6b7280;font-size:13px"> &middot; ${escapeHtml(b.congress)}th Congress</span>
+        ${context ? `<span style="color:#6b7280;font-size:13px"> &middot; ${escapeHtml(context)}</span>` : ''}
         <br>
         <span style="color:#374151;font-size:14px">${escapeHtml(b.title)}</span>
       </td>
@@ -57,7 +80,7 @@ export function billUpdateEmail(userName, changedBills, frontendUrl = 'https://c
           Hi${safeName ? ` ${safeName}` : ''},
         </p>
         <p style="color:#374151;font-size:15px;margin:0 0 20px">
-          ${changedBills.length === 1 ? 'A bill you saved' : `${changedBills.length} bills you saved`} had a status change on Congress.gov:
+          ${changedBills.length === 1 ? 'A bill you saved' : `${changedBills.length} bills you saved`} had a status change:
         </p>
 
         <table style="width:100%;border-collapse:collapse;font-size:14px">
