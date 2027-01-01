@@ -69,7 +69,9 @@ export async function createClassroom(token, name, requireName = false) {
 
 export async function joinClassroom(token, code) {
   const url = `${API}/api/classroom/join`
-  const body = JSON.stringify({ code })
+  // A device that joined without an account sends its id, so the server moves
+  // that student's record to the account instead of adding a second one.
+  const body = JSON.stringify({ code, anonymousId: getAnonymousId() })
   try {
     const resp = await apiFetch(url, {
       method: 'POST',
@@ -259,9 +261,12 @@ function readStoredJoined() {
     // One-shot migration from the legacy sessionStorage location
     const ss = sessionStorage.getItem(JOINED_KEY)
     if (ss) {
-      localStorage.setItem(JOINED_KEY, ss)
-      sessionStorage.removeItem(JOINED_KEY)
-      return JSON.parse(ss) || []
+      const list = JSON.parse(ss) || []
+      try {
+        localStorage.setItem(JOINED_KEY, ss)
+        sessionStorage.removeItem(JOINED_KEY)
+      } catch {}
+      return list
     }
   } catch {}
   return []
@@ -328,6 +333,10 @@ function generateUuid() {
     const v = c === 'x' ? r : (r & 0x3 | 0x8)
     return v.toString(16)
   })
+}
+
+function getAnonymousId() {
+  try { return localStorage.getItem(ANON_ID_KEY) || undefined } catch { return undefined }
 }
 
 export function getOrCreateAnonymousId() {

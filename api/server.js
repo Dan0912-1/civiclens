@@ -76,6 +76,7 @@ import {
   stripReplacedPreamble,
 } from './billQuestions.js'
 import { civicsLinkFor } from './stateLegislatures.js'
+import { assignedBillIds, isTeacherPreview, planCompletionMerge, MIN_STUDENTS_FOR_TOPICS } from './classroomRules.js'
 import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
 import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits } from './billSearch.js'
@@ -7207,8 +7208,17 @@ app.post('/api/classroom/join', classroomLimiter, async (req, res) => {
     if (!classroom) return res.status(404).json({ error: 'Invalid join code' })
     if (classroom.archived) return res.status(400).json({ error: 'This classroom is no longer accepting new members' })
 
-    const { data: existing } = await supabase.from('classroom_members')
-      .select('id').eq('classroom_id', classroom.id).eq('user_id', user.id).maybeSingle()
+    const { data: existing, error: existingErr } = await supabase.from('classroom_members')
+      .select('id, role').eq('classroom_id', classroom.id).eq('user_id', user.id).maybeSingle()
+    if (existingErr) throw existingErr
+
+    // This device may already be in the class without an account. Move that
+    // row to the account so the student isn't listed twice.
+    const anonymousId = typeof req.body.anonymousId === 'string' ? req.body.anonymousId.trim() : ''
+    if (ANON_ID_RE.test(anonymousId) && (!existing || existing.role === 'student')) {
+      const claimed = await claimAnonymousMember(classroom.id, anonymousId, user.id, !!existing)
+      if (claimed) return res.status(200).json({ classroom: { id: classroom.id, name: classroom.name }, alreadyMember: true })
+    }
     if (existing) return res.status(200).json({ classroom: { id: classroom.id, name: classroom.name }, alreadyMember: true })
 
     // Capture the insert error so a race between the check above and the
@@ -7237,6 +7247,51 @@ app.post('/api/classroom/join', classroomLimiter, async (req, res) => {
 // emit both randomUUID and legacy v4). Keeps arbitrary strings out of the
 // anonymous_id column.
 const ANON_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// Re-key a no-account member (and their completions) to a signed-in user.
+// Possession of the anonymous id is the same proof complete-anon and
+// leave-anon accept, and it must name a student row in THIS classroom.
+// Completions move first: if a step fails, the member row is still there for
+// the next attempt to find. Returns false when there was nothing to claim.
+async function claimAnonymousMember(classroomId, anonymousId, userId, alreadyMember) {
+  const { data: anon, error: anonErr } = await supabase.from('classroom_members')
+    .select('id')
+    .eq('classroom_id', classroomId).eq('anonymous_id', anonymousId).eq('role', 'student')
+    .maybeSingle()
+  if (anonErr) throw anonErr
+  if (!anon) return false
+
+  const { data: assignments, error: assignmentsErr } = await supabase.from('classroom_assignments')
+    .select('id').eq('classroom_id', classroomId)
+  if (assignmentsErr) throw assignmentsErr
+  const assignmentIds = (assignments || []).map(a => a.id)
+  if (assignmentIds.length > 0) {
+    const [anonRes, userRes] = await Promise.all([
+      supabase.from('assignment_completions')
+        .select('id, assignment_id').eq('anonymous_id', anonymousId).in('assignment_id', assignmentIds),
+      supabase.from('assignment_completions')
+        .select('assignment_id').eq('user_id', userId).in('assignment_id', assignmentIds),
+    ])
+    if (anonRes.error) throw anonRes.error
+    if (userRes.error) throw userRes.error
+    const { move, drop } = planCompletionMerge(anonRes.data, userRes.data)
+    if (move.length > 0) {
+      const { error } = await supabase.from('assignment_completions')
+        .update({ user_id: userId, anonymous_id: null }).in('id', move)
+      if (error) throw error
+    }
+    if (drop.length > 0) {
+      const { error } = await supabase.from('assignment_completions').delete().in('id', drop)
+      if (error) throw error
+    }
+  }
+
+  const { error: memberErr } = alreadyMember
+    ? await supabase.from('classroom_members').delete().eq('id', anon.id)
+    : await supabase.from('classroom_members').update({ user_id: userId, anonymous_id: null }).eq('id', anon.id)
+  if (memberErr) throw memberErr
+  return true
+}
 
 // Join classroom without an account. The client generates a stable UUID in
 // localStorage and sends it as anonymousId so the teacher's analytics page
@@ -7659,6 +7714,13 @@ app.get('/api/classroom/:id/stats', classroomLimiter, async (req, res) => {
     let topicEngagement = {}
     const weeklyActivity = []
 
+    // Topic engagement covers assigned bills only (students' other reading is
+    // private), and only in a class big enough not to single anyone out.
+    // Only students with accounts have reading history, so they are the ones
+    // counted: five students of whom one has an account would show that one's.
+    const topicsHidden = studentUserIds.length < MIN_STUDENTS_FOR_TOPICS
+    const billIds = topicsHidden ? [] : assignedBillIds(assignments)
+
     // Completions and topic engagement are independent too. Note there is only
     // ONE completions read now: the weekly-activity bucketing used to re-query
     // the same rows with the same filter for a column this result already has.
@@ -7668,10 +7730,11 @@ app.get('/api/classroom/:id/stats', classroomLimiter, async (req, res) => {
             .select('assignment_id, user_id, anonymous_id, time_spent_sec, completed_at')
             .in('assignment_id', assignmentIds)
         : Promise.resolve({ data: [] }),
-      studentUserIds.length > 0
+      studentUserIds.length > 0 && billIds.length > 0
         ? supabase.from('bill_interactions')
             .select('topic_tag')
             .in('user_id', studentUserIds)
+            .in('bill_id', billIds)
             // Topic engagement is a rolling picture, not all-time. Bounding it
             // keeps a long-running class from dragging tens of thousands of
             // rows over the wire to be counted in JS.
@@ -7729,6 +7792,7 @@ app.get('/api/classroom/:id/stats', classroomLimiter, async (req, res) => {
       activeThisWeek: activeThisWeek.size,
       assignments: assignmentStats,
       topicEngagement: Object.entries(topicEngagement).sort((a, b) => b[1] - a[1]).slice(0, 10),
+      topicsMinStudents: topicsHidden ? MIN_STUDENTS_FOR_TOPICS : undefined,
       weeklyActivity,
     })
   } catch (err) {
@@ -8449,15 +8513,19 @@ app.get('/api/google/coursework/:assignmentId/meta', googleStudentLimiter, async
   try {
     if (!supabase) return res.status(503).json({ error: 'Service unavailable' })
     const options = await hasCourseworkOptionCols()
-    const cols = 'id, classroom_id, instructions, due_date, google_coursework_id, google_max_points'
+    const cols = 'id, classroom_id, assigned_by, instructions, due_date, google_coursework_id, google_max_points'
       + (options ? ', google_title, google_auto_submit, due_at' : '')
     const { data: a } = await supabase.from('classroom_assignments')
       .select(cols).eq('id', req.params.assignmentId).maybeSingle()
     if (!a || !a.google_coursework_id) return res.status(404).json({ error: 'Assignment not found' })
 
     let completed = false
+    let preview = false
     try {
       const user = await requireAuth(req)
+      const { data: member } = await supabase.from('classroom_members')
+        .select('role').eq('classroom_id', a.classroom_id).eq('user_id', user.id).maybeSingle()
+      preview = isTeacherPreview(user.id, a.assigned_by, member?.role)
       const { data: done } = await supabase.from('assignment_completions')
         .select('completed_at, google_grade_sent_at')
         .eq('assignment_id', a.id).eq('user_id', user.id).maybeSingle()
@@ -8475,6 +8543,7 @@ app.get('/api/google/coursework/:assignmentId/meta', googleStudentLimiter, async
       // a class mid-semester.
       autoSubmit: options ? a.google_auto_submit !== false : true,
       completed,
+      preview,
     })
   } catch (err) {
     console.error('[google] coursework meta error:', err.message)
@@ -8496,8 +8565,10 @@ app.post('/api/google/coursework/:assignmentId/complete', classroomLimiter, asyn
     if (!assignment || !assignment.google_coursework_id) return res.status(404).json({ error: 'Assignment not found' })
 
     const { data: existingMember, error: memberErr } = await supabase.from('classroom_members')
-      .select('id').eq('classroom_id', assignment.classroom_id).eq('user_id', user.id).maybeSingle()
+      .select('id, role').eq('classroom_id', assignment.classroom_id).eq('user_id', user.id).maybeSingle()
     if (memberErr) throw memberErr
+    // The teacher trying their own link: don't enrol, record or grade them.
+    if (isTeacherPreview(user.id, assignment.assigned_by, existingMember?.role)) return res.json({ preview: true })
     if (!existingMember) {
       const { error: joinErr } = await supabase.from('classroom_members')
         .insert({ classroom_id: assignment.classroom_id, user_id: user.id, role: 'student' })

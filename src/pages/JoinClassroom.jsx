@@ -61,7 +61,7 @@ export default function JoinClassroom() {
             return
           }
           addJoinedClassroom(trimmed, data.classroom.name, data.classroom.id)
-          navigate(`/classroom/view/${trimmed}`)
+          navigate(`/classroom/view/${trimmed}`, { state: { justJoined: true } })
         }
       }
     } catch (err) {
@@ -87,7 +87,7 @@ export default function JoinClassroom() {
       return
     }
     addJoinedClassroom(trimmed, pendingData.classroom.name, pendingData.classroom.id, studentName)
-    navigate(`/classroom/view/${trimmed}`)
+    navigate(`/classroom/view/${trimmed}`, { state: { justJoined: true } })
   }
 
   if (nameStep && pendingData) {

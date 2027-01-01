@@ -214,6 +214,8 @@ export default function BillDetail() {
   const [showGoogleAssign, setShowGoogleAssign] = useState(false)
   const [gcrCompleted, setGcrCompleted] = useState(false)
   const [gcrBusy, setGcrBusy] = useState(false)
+  // The signed-in user teaches this class: show a note, never submit.
+  const [gcrPreview, setGcrPreview] = useState(false)
   const [gcrError, setGcrError] = useState(false)
   // Why the grade didn't reach Google, when it didn't. Kept separate from
   // gcrError: the work IS recorded, so this is a status note, not a failure.
@@ -435,6 +437,7 @@ export default function BillDetail() {
       const meta = await getGoogleAssignmentMeta(gcrAssignmentId, session?.access_token)
       if (cancelled) return
       setGcrMeta(meta || { autoSubmit: true })
+      setGcrPreview(!!meta?.preview)
       if (meta?.completed) setGcrCompleted(true)
     })()
     return () => { cancelled = true }
@@ -448,7 +451,7 @@ export default function BillDetail() {
     // Wait for the teacher's setting rather than racing it — firing first and
     // asking later would hand out automatic credit on an assignment the teacher
     // explicitly set to require a deliberate submit.
-    if (!gcrMeta || gcrMeta.autoSubmit === false) return
+    if (!gcrMeta || gcrMeta.autoSubmit === false || gcrMeta.preview) return
     const received = analysis || (!loading && (personalizationError || noProfile))
     if (!received) return
     gcrAutoRef.current = true
@@ -587,7 +590,7 @@ export default function BillDetail() {
   }
 
   async function handleGcrComplete() {
-    if (!gcrAssignmentId || gcrBusy || gcrCompleted) return
+    if (!gcrAssignmentId || gcrBusy || gcrCompleted || gcrPreview) return
     setGcrBusy(true)
     setGcrError(false)
     try {
@@ -598,6 +601,7 @@ export default function BillDetail() {
         ? Math.round((Date.now() - assignmentTimerRef.current) / 1000)
         : null
       const res = await completeGoogleAssignment(token, gcrAssignmentId, elapsed)
+      if (res.preview) { setGcrPreview(true); return }
       setGcrCompleted(true)
       if (res.graded) {
         setGcrGradeNote('')
@@ -1016,7 +1020,9 @@ export default function BillDetail() {
             <div className={styles.assignmentBannerMain}>
               <span className={styles.assignmentBannerText}>
                 {gcrCompleted && <Icon name="check" size={16} className={styles.bannerCheck} />}
-                {gcrCompleted
+                {gcrPreview
+                  ? 'You’re previewing this assignment as the teacher. Students who open this link get credit; you won’t be recorded.'
+                  : gcrCompleted
                   ? (gcrGradeNote || 'Submitted for credit in Google Classroom')
                   : !user
                     ? 'This is your Google Classroom assignment. Sign in with your school Google account to get credit.'
@@ -1028,7 +1034,7 @@ export default function BillDetail() {
                           ? 'This is your Google Classroom assignment. Read it, then submit for credit when you are done.'
                           : 'This is your Google Classroom assignment. We submit it for credit automatically as you read.'}
               </span>
-              {!gcrCompleted && (!user ? (
+              {!gcrCompleted && !gcrPreview && (!user ? (
                 <Button variant="primary" className={styles.markCompleteBtn} onClick={handleGoogleSignInForCredit}>
                   Sign in with Google
                 </Button>

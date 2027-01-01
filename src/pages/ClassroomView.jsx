@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import * as Sentry from '@sentry/react'
-import { peekClassroom, removeJoinedClassroom, leaveClassroomAnon } from '../lib/classroom'
+import { peekClassroom, removeJoinedClassroom, leaveClassroomAnon, getJoinedClassrooms, getMyClassrooms } from '../lib/classroom'
+import { shouldRedirectToJoin } from '../lib/classroomAccess'
+import { useAuth } from '../context/AuthContext'
 import styles from './ClassroomDetail.module.css'
 import { formatBillNumber } from '../lib/pageMeta'
 import { assignmentHref, assignmentBill } from '../lib/billUrl'
@@ -9,12 +11,15 @@ import { assignmentHref, assignmentBill } from '../lib/billUrl'
 export default function ClassroomView() {
   const { code } = useParams()
   const navigate = useNavigate()
+  const justJoined = !!useLocation().state?.justJoined
+  const { user, loading: authLoading, getToken } = useAuth()
   const [classroom, setClassroom] = useState(null)
   const [assignments, setAssignments] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   useEffect(() => {
+    if (authLoading) return
     const controller = new AbortController()
     let cancelled = false
     async function load() {
@@ -22,7 +27,20 @@ export default function ClassroomView() {
       setError('')
       try {
         const data = await peekClassroom(code, controller.signal)
+        const joined = getJoinedClassrooms()
+        let memberRooms = []
+        if (user && shouldRedirectToJoin({ code, joined, memberRooms, justJoined })) {
+          try {
+            memberRooms = await getMyClassrooms(await getToken(), { strict: true })
+          } catch {
+            memberRooms = null
+          }
+        }
         if (cancelled) return
+        if (shouldRedirectToJoin({ code, joined, memberRooms, justJoined })) {
+          navigate(`/classroom/join/${code}`, { replace: true })
+          return
+        }
         setClassroom(data.classroom)
         setAssignments(data.assignments || [])
       } catch (err) {
@@ -37,7 +55,7 @@ export default function ClassroomView() {
       cancelled = true
       controller.abort()
     }
-  }, [code])
+  }, [code, authLoading, user?.id])
 
   async function handleLeave() {
     // Remove the server-side row first so the teacher's roster shrinks
