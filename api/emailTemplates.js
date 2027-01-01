@@ -1,5 +1,6 @@
 // api/emailTemplates.js — Email templates for bill-update notifications
 
+import { ordinal } from '../src/lib/ordinal.js'
 import { sessionPhrase } from './stateBills.js'
 
 // Escape user / upstream content before interpolation into email HTML.
@@ -15,13 +16,6 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
-}
-
-// 119 → "119th", 121 → "121st", 112 → "112th".
-function ordinal(n) {
-  const tens = n % 100
-  const suffix = tens >= 11 && tens <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'
-  return `${n}${suffix}`
 }
 
 // What follows the bill number: the Congress for a federal bill, the state and

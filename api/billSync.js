@@ -13,7 +13,8 @@
 import { extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale } from './billExcerpt.js'
 import { latestCongressSummary, cleanSummaryText } from './crsFreshness.js'
 import { loadPDFParse } from './pdfLoader.js'
-import { legiscanFetch } from './legiscanClient.js'
+import { legiscanFetch, legiscanBackgroundAllowed } from './legiscanClient.js'
+import { shouldPollStateTonight } from './legiscanBudget.js'
 import { normalizeStatus, laterStage } from './billStatus.js'
 
 // Safety cap: a handful of state bills publish 50+ MB PDFs (full code
@@ -919,7 +920,7 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
     try {
       console.log(`[legiscan-catalog] ${state}: fetching getMasterList`)
       const url = `https://api.legiscan.com/?key=${apiKey}&op=getMasterList&state=${state}`
-      const resp = await legiscanFetch(url, { signal: AbortSignal.timeout(30000) })
+      const resp = await legiscanFetch(url, { timeoutMs: 30000 })
       if (!resp.ok) {
         console.error(`[legiscan-catalog] ${state}: HTTP ${resp.status}`)
         continue
@@ -1232,9 +1233,10 @@ async function syncLegiScanTexts(supabase, apiKey, options = {}) {
 // ─── Main sync orchestrator ────────────────────────────────────────────────
 
 async function runDailySync(supabase, config) {
-  // LegiScan budget (30K/month free tier) is split between:
-  //   1. Daily catalog sync (~51 getMasterList calls/day = ~1.5K/month) to
-  //      detect change_hash diffs on state bills — invalidates full_text so
+  // LegiScan budget (10K/month) is split between:
+  //   1. Daily catalog sync (one getMasterList call per state polled: nightly
+  //      in session, weekly otherwise, see shouldPollStateTonight) to detect
+  //      change_hash diffs on state bills — invalidates full_text so
   //      our scrapers re-run on the next backfillStateTexts pass.
   //   2. Runtime fetch when a student clicks Personalize on a search result.
   //   3. On-demand text backfill when a teacher pins a bill to a classroom.
@@ -1295,7 +1297,7 @@ async function runDailySync(supabase, config) {
   }
 
   // Phase 3.5: LegiScan change-hash detection.
-  // getMasterList per state (~51 calls) returns every bill's current
+  // getMasterList per state polled tonight returns every bill's current
   // change_hash. When it differs from what we stored, syncLegiScanCatalog
   // nulls the row's full_text so Phase 4 below re-runs our scrapers on it.
   // Without this, state bills that already have text are never checked for
@@ -1306,7 +1308,14 @@ async function runDailySync(supabase, config) {
   // change detection as well.
   if (legiscanApiKey) {
     try {
-      const lsStates = states || Object.keys(STATE_NAMES)
+      let lsStates = states
+      if (!lsStates) {
+        const all = Object.keys(STATE_NAMES)
+        const now = new Date()
+        const backgroundAllowed = await legiscanBackgroundAllowed()
+        lsStates = all.filter(s => shouldPollStateTonight(s, now, { backgroundAllowed }))
+        console.log(`[legiscan-catalog] Polling ${lsStates.length} of ${all.length} jurisdictions tonight${backgroundAllowed ? '' : ' (budget guard on: in-session states only)'}`)
+      }
       results.legiscanCatalog = await syncLegiScanCatalog(supabase, legiscanApiKey, { states: lsStates })
     } catch (err) {
       console.error('[sync] LegiScan catalog sync failed:', err.message)
@@ -2263,14 +2272,14 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true } = {}) {
     try {
       const apiKey = process.env.LEGISCAN_API_KEY
       const billUrl = `https://api.legiscan.com/?key=${apiKey}&op=getBill&id=${bill.legiscan_bill_id}`
-      const billResp = await legiscanFetch(billUrl, { signal: AbortSignal.timeout(15000) })
+      const billResp = await legiscanFetch(billUrl, { timeoutMs: 15000 })
       if (billResp.ok) {
         const billData = await billResp.json()
         const latestText = billData.bill?.texts?.[billData.bill.texts.length - 1]
         if (latestText?.doc_id) {
           await new Promise(r => setTimeout(r, 1500))
           const textUrl = `https://api.legiscan.com/?key=${apiKey}&op=getBillText&id=${latestText.doc_id}`
-          const textResp = await legiscanFetch(textUrl, { signal: AbortSignal.timeout(15000) })
+          const textResp = await legiscanFetch(textUrl, { timeoutMs: 15000 })
           if (textResp.ok) {
             const textData = await textResp.json()
             const doc = textData.text?.doc

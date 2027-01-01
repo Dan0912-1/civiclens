@@ -4,6 +4,8 @@
 // live on dot 5 but the label at that dot differs so we don't mislabel a
 // vetoed bill as "Signed".
 
+import { ordinal } from './ordinal.js'
+
 const STAGE_TO_DOT = {
   introduced:   1,
   in_committee: 2,
@@ -200,11 +202,6 @@ export const SIGNING_WINDOW_DAYS = 60
 // The Nth Congress ends at noon Eastern (17:00 UTC) on Jan 3 of 1789 + 2N.
 function congressEnd(congress) {
   return Date.UTC(1789 + 2 * congress, 0, 3, 17)
-}
-
-function ordinal(n) {
-  const suffix = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'
-  return `${n}${suffix}`
 }
 
 // Last actions that can follow the second chamber's final vote without saying

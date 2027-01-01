@@ -86,6 +86,32 @@ export function savedBillIds(rows, bill) {
   return rows.filter(row => isSavedBill(row, bill)).map(row => row.bill_id)
 }
 
+// Every id a student's interactions with this bill may be stored under,
+// lowercase: the one cards record, the legacy one, and the
+// <type><number>-<congress> one the bill page recorded for LegiScan bills.
+function interactionIds(bill) {
+  const ids = [makeBillId(bill), legacyBillId(bill)]
+  const type = bill.type ?? bill.bill_type
+  const number = bill.number ?? bill.bill_number
+  if (bill.legiscan_bill_id && type && number != null && bill.congress != null) {
+    ids.push(makeCongressBillId(type, number, bill.congress))
+  }
+  return [...new Set(ids.map(id => id.toLowerCase()))]
+}
+
+/** A student's interactions with this bill. `byId` is keyed by lowercase id. */
+export function billInteractions(byId, bill) {
+  return interactionIds(bill).flatMap(id => byId.get(id) || [])
+}
+
+/**
+ * Is this bill in the set of popular (lowercase) ids? An old state id such as
+ * `hb5001-0` is every state's HB 5001, so it doesn't count here.
+ */
+export function isPopularBill(popularIds, bill) {
+  return interactionIds(bill).some(id => !/^[a-z]+\d+-0$/.test(id) && popularIds.has(id))
+}
+
 // True when no other bill in the list shares this bill's legacy id.
 function legacyIdIsUnique(bill, bills) {
   const id = legacyBillId(bill)

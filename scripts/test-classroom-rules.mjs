@@ -11,6 +11,10 @@ assert.ok(!federal.includes('hr2-119'))
 // State bills are recorded with congress 0 on the bill page.
 const state = assignedBillIds([{ bill_id: 'ls-7', bill_data: { type: 'sb', number: 89, isStateBill: true, legiscan_bill_id: 7 } }])
 assert.ok(state.includes('sb89-0'))
+// A state bill with no LegiScan id is recorded under its state-and-session id,
+// even when it was assigned under the older one.
+const stateNoLs = assignedBillIds([{ bill_id: 'hb5001-0', bill_data: { type: 'hb', number: 5001, congress: 0, state: 'CT', session: '2027', isStateBill: true } }])
+assert.ok(stateNoLs.includes('ct-2027-hb5001-0') && stateNoLs.includes('hb5001-0'))
 assert.deepEqual(assignedBillIds([{ bill_id: 'hr1-119' }]), ['hr1-119'])
 assert.deepEqual(assignedBillIds([]), [])
 assert.equal(MIN_STUDENTS_FOR_TOPICS, 5)

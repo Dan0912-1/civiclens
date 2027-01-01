@@ -16,6 +16,7 @@ import BillDate from './BillDate'
 import { Button, Icon, Skeleton } from './ui'
 import styles from './BillCard.module.css'
 import { formatBillNumber } from '../lib/pageMeta'
+import { ordinal } from '../lib/ordinal'
 
 const TAG_COLORS = {
   Education:    'blue',
@@ -185,12 +186,14 @@ export default memo(function BillCard({ bill, analysis, isBookmarked = false, on
             <span className={styles.recommendReason}>{bill.recommendReason}</span>
           )}
           <span className={styles.billNum}>
-            {formatBillNumber(bill.type, bill.number)}{bill.isStateBill ? ` · ${stateNameFor(bill.state) || bill.state} legislature` : ` · ${bill.congress}th Congress`}
+            {formatBillNumber(bill.type, bill.number)}{bill.isStateBill ? ` · ${stateNameFor(bill.state) || bill.state} legislature` : ` · ${ordinal(bill.congress)} Congress`}
           </span>
         </div>
-        <span className={styles.chamber}>
-          {bill.originChamber || 'Congress'}
-        </span>
+        {(bill.originChamber || !bill.isStateBill) && (
+          <span className={styles.chamber}>
+            {bill.originChamber || 'Congress'}
+          </span>
+        )}
       </div>
 
       {/* Mini progress dots. Uses the canonical statusStage string; see

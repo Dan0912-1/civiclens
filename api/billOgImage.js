@@ -13,6 +13,7 @@
 // assets/fonts and loaded explicitly; system fonts are ignored so text renders
 // identically everywhere.
 
+import { ordinal } from '../src/lib/ordinal.js'
 import { Resvg } from '@resvg/resvg-js'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -75,10 +76,7 @@ function formatBillLabel(type, number) {
 
 function formatCongress(congress) {
   const n = parseInt(congress, 10)
-  if (!Number.isInteger(n) || n <= 0) return ''
-  const mod100 = n % 100
-  const suffix = mod100 >= 11 && mod100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'
-  return `${n}${suffix} Congress`
+  return Number.isInteger(n) && n > 0 ? `${ordinal(n)} Congress` : ''
 }
 
 // Estimated rendered width of a string at a font size, using an average glyph

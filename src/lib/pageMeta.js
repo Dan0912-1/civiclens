@@ -6,6 +6,8 @@
 // after its children's, so App would otherwise win and every bill page would
 // read "CapitolKey".
 
+import { ordinal } from './ordinal.js'
+
 /** "HR 2347", "SB 89", "S 12". Bill types arrive lowercase from most APIs. */
 export function formatBillNumber(type, number) {
   const t = String(type ?? '').replace(/\./g, '').trim().toUpperCase()
@@ -37,7 +39,7 @@ export function billPageDescription({ type, number, title, state, congress, late
   const label = formatBillNumber(type, number)
   const where = state && String(state).toUpperCase() !== 'US'
     ? `${String(state).toUpperCase()} ${label}`
-    : `${label}${congress && String(congress) !== '0' ? ` (${congress}th Congress)` : ''}`
+    : `${label}${congress && String(congress) !== '0' ? ` (${ordinal(congress)} Congress)` : ''}`
   const lead = title ? `${where}, ${clampText(title, 90)}` : where
   const status = latestAction ? ` Latest action: ${clampText(latestAction, 60)}.` : ''
   return clampText(`${lead}, explained in plain language: what it does and how it could affect you.${status}`, 160)

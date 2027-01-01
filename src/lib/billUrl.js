@@ -7,6 +7,8 @@
 // The session slug logic MUST match slugifySession in api/stateBills.js so the
 // links the app emits resolve against the same rows the backend sitemap lists.
 
+import { ordinal } from './ordinal.js'
+
 // congress.gov path segment per federal bill type. Verified against the
 // Congress.gov API's own legislationUrl field for the 119th Congress.
 //
@@ -38,7 +40,7 @@ export function congressGovUrl(congress, type, number) {
   // State routes carry a placeholder congress of '0'; there is no 0th
   // Congress, so never build a link for one.
   if (!path || !(Number(congress) > 0) || number == null) return null
-  return `https://www.congress.gov/bill/${congress}th-congress/${path}/${number}`
+  return `https://www.congress.gov/bill/${ordinal(congress)}-congress/${path}/${number}`
 }
 
 /**

@@ -6,6 +6,7 @@ import { makeBillId } from '../lib/billId'
 import styles from './AssignBillModal.module.css'
 import { haptic } from '../lib/haptics'
 import { formatBillNumber } from '../lib/pageMeta'
+import { shownUnderChamber } from '../lib/chamber'
 
 const API = getApiBase()
 
@@ -134,8 +135,7 @@ export default function AssignBillModal({ classroomId, onClose, onAssigned }) {
 
   // Client-side chamber filter
   const filteredResults = useMemo(() => {
-    if (chamberFilter === 'All') return results
-    return results.filter(b => b.originChamber === chamberFilter)
+    return results.filter(b => shownUnderChamber(b, chamberFilter))
   }, [results, chamberFilter])
 
   async function handleAssign() {

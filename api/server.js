@@ -18,25 +18,32 @@ import cron from 'node-cron'
 import { Resend } from 'resend'
 import { GoogleAuth } from 'google-auth-library'
 import { billUpdateEmail } from './emailTemplates.js'
-import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts } from './billSync.js'
+import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts, classifyTopics } from './billSync.js'
 import { runRanker } from './billRanker.js'
-import { legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, LEGISCAN_MIN_INTERVAL_MS } from './legiscanClient.js'
+import {
+  legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, legiscanBackgroundAllowed,
+  startLegiscanUsage, flushLegiscanUsage, LEGISCAN_MIN_INTERVAL_MS,
+} from './legiscanClient.js'
+import { supabaseUsageStore } from './legiscanBudget.js'
 import { pickBillContent, extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale, textIsWholeSubstitute } from './billExcerpt.js'
 import { deriveStage, stageBadge, alignOutcomeDates, isEnactedAction, stageToWriteBack, introducedDateFallback } from './billStatus.js'
 import { createCrsResolver } from './crsFreshness.js'
+import { deduplicateCompanionBills } from './companionBills.js'
+import { FEED_TOPICS_MAX_WORDS, buildFeedProfile, feedBillTopics, feedCacheKey, feedReaderBlock, feedReaderHash } from './feedExplanations.js'
 import { findOverreach, overreachCorrection, overreachLabel, repairOverreach } from './personalizeGuards.js'
 import { loadPDFParse } from './pdfLoader.js'
 import {
   ASK_TOTAL_DEADLINE_MS, ASK_GROQ_TIMEOUT_MS, ASK_MAX_ATTEMPTS, ASK_LIVE_TEXT_TIMEOUT_MS,
   createDeadline, canStartAttempt, retryPauseMs, clipTimeoutMs, resolveStateQuestionText,
-  createAskTimings, formatServerTiming, formatAskTimingLog,
+  createAskTimings, formatServerTiming, formatAskTimingLog, settleWithin,
 } from './askLatency.js'
 import { verifyAccessToken } from './authVerify.js'
 import { registerSitemapRoutes } from './sitemap.js'
 import { registerBillRenderRoutes, createFederalBillCheck } from './billRenderer.js'
 import { registerTopicRoutes } from './topics.js'
 import { resolveStateBillRow, slugifySession, stateBillPath, billIdentityKey } from './stateBills.js'
-import { makeBillId, legacyBillId, isSavedBill, withLegacyBillIds } from '../src/lib/billId.js'
+import { makeBillId, legacyBillId, isSavedBill, withLegacyBillIds, billInteractions, isPopularBill } from '../src/lib/billId.js'
+import { ordinal } from '../src/lib/ordinal.js'
 import {
   BILL_QA_SYSTEM_PROMPT,
   ELECTORAL_RESPONSE,
@@ -79,7 +86,7 @@ import { civicsLinkFor } from './stateLegislatures.js'
 import { assignedBillIds, isTeacherPreview, planCompletionMerge, MIN_STUDENTS_FOR_TOPICS } from './classroomRules.js'
 import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
-import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits } from './billSearch.js'
+import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits, chamberFromBillType } from './billSearch.js'
 import { searchLocalBills } from './billBrowse.js'
 import { validateFundingClaims } from './personalizationValidation.js'
 import { cleanShareDrafts } from './sharePostGuards.js'
@@ -119,6 +126,7 @@ import { dirname, join } from 'path'
 import { deriveFederalProgress } from './federalProgress.js'
 import { currentFederalCongress, previousCongressToSync, congressFromLegiscanUrl, federalBillCongress } from './federalCongress.js'
 import { endedCongressStatus } from '../src/lib/billStage.js'
+import { checkFederalBookmarks, normalizeActionText, isRecentAction, legiscanLatestAction, optedInToEmail } from './bookmarkUpdates.js'
 
 // Read version from package.json so /api/version never drifts from what we
 // actually shipped. Previously this endpoint was hardcoded to 1.0.0 while
@@ -344,6 +352,18 @@ function userOrIpKey(req, res) {
 const legislationLimiter = rateLimit({
   windowMs: 60 * 1000,     // 1 minute
   max: 150,                 // ~one class period of anonymous students, with retries
+  keyGenerator: userOrIpKey,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests — please wait a moment and try again.' },
+})
+
+// Browsing our own bills table (topic pages and their filters). It never calls
+// LegiScan or an AI provider, so it gets its own, roomier bucket: a class
+// filtering lists can't use up the allowance search and the feed share.
+const browseLimiter = rateLimit({
+  windowMs: 60 * 1000,      // 1 minute
+  max: 600,                  // ~30 anonymous students x 20 page or filter loads
   keyGenerator: userOrIpKey,
   standardHeaders: true,
   legacyHeaders: false,
@@ -742,6 +762,7 @@ const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY
 const supabase = SUPABASE_URL && SUPABASE_KEY
   ? createClient(SUPABASE_URL, SUPABASE_KEY)
   : null
+if (supabase) startLegiscanUsage(supabaseUsageStore(supabase))
 
 // ─── In-memory cache for cheap/volatile API calls ────────────────────────────
 // Bounded LRU: Map preserves insertion order, so the oldest entry is always
@@ -753,6 +774,11 @@ const cache = new Map()
 const CACHE_TTL = 1000 * 60 * 60 // 1 hour (default for bill details, search, etc.)
 const SEARCH_OUTAGE_CACHE_TTL = 1000 * 60 // 1 minute: local answers given while LegiScan is down
 const FEED_CACHE_TTL = 1000 * 60 * 60 * 4 // 4 hours for legislation feeds (bills change slowly)
+// How long a state bill page waits for LegiScan before answering from our row.
+const STATE_ENRICH_DEADLINE_MS = 2000
+// A state bill page whose LegiScan call failed: held briefly, so the next views
+// don't each retry the call, and not for the hour a complete page is held.
+const STATE_FALLBACK_CACHE_TTL = 1000 * 60 * 5
 const CACHE_MAX_SIZE = 5000 // ~tens of MB worst case; Railway container has plenty of headroom
 
 function getCache(key) {
@@ -847,8 +873,9 @@ async function legiscanRequest(op, params = {}) {
   if (lsMetrics[op] !== undefined) lsMetrics[op]++
   // Every LegiScan call goes through the shared start-slot queue in
   // legiscanClient.js (≥600ms apart, one key) — see that file for the
-  // 2026-10-01 limits this protects.
-  const resp = await legiscanFetch(url.toString(), { signal: AbortSignal.timeout(15000) })
+  // 2026-10-01 limits this protects, the monthly budget, and the cap on the
+  // queue wait that comes before these 15 seconds.
+  const resp = await legiscanFetch(url.toString(), { timeoutMs: 15000 })
   if (!resp.ok) throw new Error(`LegiScan ${op} failed: ${resp.status}`)
   const data = await resp.json()
   if (data.status === 'ERROR') throw new Error(`LegiScan ${op}: ${JSON.stringify(data)}`)
@@ -885,9 +912,14 @@ async function setSearchCacheToSupabase(cacheKey, results) {
   }
 }
 
-// 3-layer cached search: L1 (in-memory) → L2 (Supabase) → L3 (LegiScan API)
-async function cachedLegiscanSearch(state, query, year = '2', page = '1') {
+// 3-layer cached search: L1 (in-memory) → L2 (Supabase) → L3 (LegiScan API).
+// Identical searches in flight together share one lookup and one LegiScan call.
+function cachedLegiscanSearch(state, query, year = '2', page = '1') {
   const cacheKey = `ls-search-${state}-${query.toLowerCase().trim()}-${year}-${page}`
+  return dedup(cacheKey, () => lookUpLegiscanSearch(cacheKey, state, query, year, page))
+}
+
+async function lookUpLegiscanSearch(cacheKey, state, query, year, page) {
 
   // L1: in-memory
   const memCached = getCache(cacheKey)
@@ -913,8 +945,12 @@ async function cachedLegiscanSearch(state, query, year = '2', page = '1') {
 
 // 3-layer cached searchRaw: returns up to 2000 results per page (vs 50 for search).
 // Uses the same caching infrastructure but with the searchRaw operation for bulk discovery.
-async function cachedLegiscanSearchRaw(state, query, year = '2', page = '1') {
+function cachedLegiscanSearchRaw(state, query, year = '2', page = '1') {
   const cacheKey = `ls-searchraw-${state}-${query.toLowerCase().trim()}-${year}-${page}`
+  return dedup(cacheKey, () => lookUpLegiscanSearchRaw(cacheKey, state, query, year, page))
+}
+
+async function lookUpLegiscanSearchRaw(cacheKey, state, query, year, page) {
 
   // L1: in-memory
   const memCached = getCache(cacheKey)
@@ -988,7 +1024,13 @@ async function currentBillChangeHash(legiscanId) {
 // Returns the full LegiScan getBill response (with .bill property).
 // `bill-ls-<id>` only ever holds that raw response; the page payload built
 // from it lives under `bill-detail-ls-<id>` (GET /api/bill/...?legiscan_id=).
-async function cachedGetBill(legiscanId) {
+// Requests for the same bill that are in flight together share one lookup and
+// at most one LegiScan call: a class opening an uncached bill spends one query.
+function cachedGetBill(legiscanId) {
+  return dedup(`getbill-${legiscanId}`, () => lookUpBill(legiscanId))
+}
+
+async function lookUpBill(legiscanId) {
   const cacheKey = `bill-ls-${legiscanId}`
 
   // L1: in-memory
@@ -1072,7 +1114,8 @@ function transformLegiScanStateBill(hit, searchTerm = '') {
   const rawType = match ? match[1] : billNum
   const number = match ? parseInt(match[2], 10) : 0
 
-  const chamber = rawType.startsWith('S') ? 'Senate' : 'House'
+  // '' when the type names no chamber (ME's LD, NE's LB).
+  const chamber = chamberFromBillType(rawType, hit.state) || ''
 
   return {
     congress: 0, // Not a federal bill
@@ -1203,6 +1246,12 @@ async function unpinBillForAssignment(billId) {
 // ─── Local bills DB query ─────────────────────────────────────────────────────
 // Queries the pre-populated bills table instead of hitting LegiScan at runtime.
 // Returns bills in the same shape that transformLegiScanBill/StateBill produces.
+
+// The columns a feed card is built from, and no more: `bills` also holds the
+// full bill text and other large columns, which the feed would pull for every
+// row and then throw away. A property read off a feed row must be listed here.
+const FEED_BILL_COLUMNS = 'id, jurisdiction, session, bill_type, bill_number, title, topics, status_stage, latest_action, latest_action_date, origin_chamber, url, updated_at, legiscan_bill_id, text_version'
+
 async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searchTerms) {
   if (!supabase) return []
 
@@ -1210,23 +1259,21 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
     // Fetch federal bills matching user's interest topics
     // Filter on feed_eligible so the feed only sees curated bills with full_text.
     // Ordering by feed_priority_score surfaces stage+recency+depth winners first.
-    const { data: federalBills, error: fedErr } = await supabase
+    const federalQuery = supabase
       .from('bills')
-      .select('*')
+      .select(FEED_BILL_COLUMNS)
       .eq('jurisdiction', 'US')
       .eq('feed_eligible', true)
       .overlaps('topics', interests)
       .order('feed_priority_score', { ascending: false })
       .limit(30)
 
-    if (fedErr) { console.error('[localDB] Federal query error:', fedErr.message); return [] }
-
     // Fetch discovery bills (topics NOT in user's interests) for diversity
     const allTopics = ['education', 'environment', 'economy', 'healthcare', 'technology', 'housing', 'immigration', 'civil_rights', 'community']
     const discoveryTopics = allTopics.filter(t => !interests.includes(t))
-    const { data: discoveryBills } = await supabase
+    const discoveryQuery = supabase
       .from('bills')
-      .select('*')
+      .select(FEED_BILL_COLUMNS)
       .eq('jurisdiction', 'US')
       .eq('feed_eligible', true)
       .overlaps('topics', discoveryTopics.slice(0, 3))
@@ -1245,22 +1292,35 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
     // to any state bill with full_text + interest overlap, ordered by recency.
     // Quality is slightly lower (no ranker stage/recency scoring) but the tab
     // is never empty when the DB has real state material for this user.
-    let stateBills = []
-    if (userState && userState !== 'US') {
-      const { data: primaryState } = await supabase
+    const wantsState = Boolean(userState && userState !== 'US')
+    const primaryStateQuery = wantsState
+      ? supabase
         .from('bills')
-        .select('*')
+        .select(FEED_BILL_COLUMNS)
         .eq('jurisdiction', userState)
         .eq('feed_eligible', true)
         .overlaps('topics', interests)
         .order('feed_priority_score', { ascending: false })
         .limit(20)
+      : null
+
+    // The three are independent, so they run together.
+    const [
+      { data: federalBills, error: fedErr },
+      { data: discoveryBills },
+      { data: primaryState },
+    ] = await Promise.all([federalQuery, discoveryQuery, primaryStateQuery || { data: [] }])
+
+    if (fedErr) { console.error('[localDB] Federal query error:', fedErr.message); return [] }
+
+    let stateBills = []
+    if (wantsState) {
       stateBills = primaryState || []
 
       if (stateBills.length < 3) {
         const { data: broadState } = await supabase
           .from('bills')
-          .select('*')
+          .select(FEED_BILL_COLUMNS)
           .eq('jurisdiction', userState)
           .not('full_text', 'is', null)
           .gte('text_word_count', 150)
@@ -1301,11 +1361,6 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
         // when somebody happens to open that bill's page. Stripped before the
         // response (see the internal-field delete list).
         _topics: row.topics || [],
-        // Extra fields from local DB that help personalization skip API calls
-        _localText: row.full_text || null,
-        _localCrsSummary: row.crs_summary || null,
-        _localTextWordCount: row.text_word_count || 0,
-        _localTextVersion: row.text_version || null,
       }
     }
 
@@ -1360,7 +1415,7 @@ registerBillRenderRoutes(app, {
 // bot-only /render/topic/:slug with per-topic meta + JSON-LD + a crawlable bill
 // list. A Vercel rewrite routes bot user-agents for /topics/* to the renderer;
 // humans get the page built by scripts/prerender.mjs. Topic URLs are also in the sitemap.
-registerTopicRoutes(app, { supabase, getCache, setCache, limiter: legislationLimiter })
+registerTopicRoutes(app, { supabase, getCache, setCache, limiter: browseLimiter })
 
 // ─── SEO: per-bill Open Graph share-card images ─────────────────────────────
 // Serves /og/bill/* as a branded 1200x630 PNG so shared bill links unfurl
@@ -1603,7 +1658,7 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
     allBills.sort((a, b) => new Date(b.updateDate) - new Date(a.updateDate))
     const seen = new Set()
     const uniqueById = allBills.filter(b => {
-      const id = b.legiscan_bill_id || `${b.state}-${b.type}${b.number}`
+      const id = makeBillId(b)
       if (seen.has(id)) return false
       seen.add(id)
       return true
@@ -1630,7 +1685,7 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
         try {
           const { data: anyBills } = await supabase
             .from('bills')
-            .select('*')
+            .select(FEED_BILL_COLUMNS)
             .eq('feed_eligible', true)
             .order('updated_at', { ascending: false })
             .limit(20)
@@ -1655,10 +1710,6 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
                 isStateBill: isState,
                 statusStage: rowStage(row),
                 textVersion: row.text_version || null, // "Passed both, versions differ" on the dots
-                _localText: row.full_text || null,
-                _localCrsSummary: row.crs_summary || null,
-                _localTextWordCount: row.text_word_count || 0,
-                _localTextVersion: row.text_version || null,
               }
             })
             fallbackUsed = 'local_recent'
@@ -1756,10 +1807,6 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
     // because they're a function of this specific request's random discovery
     // pick + the current user's interaction history; baking them into a 4-hour
     // shared cache would freeze one user's discovery slate for everyone.
-    // The _local* fields (full bill text + CRS summary) are stripped too —
-    // they were ~98% of the response payload (~410 KB of a 418 KB response)
-    // and nothing client-side reads them; both the personalize endpoints and
-    // the background prefetch/speculative paths fetch text from our own DB.
     for (const bill of balanced) {
       bill.rankScore = bill._score
       // Keep recommendReason for frontend badges
@@ -1768,10 +1815,6 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
       delete bill._isEmerging
       delete bill._topicTag
       delete bill._topics
-      delete bill._localText
-      delete bill._localCrsSummary
-      delete bill._localTextWordCount
-      delete bill._localTextVersion
     }
 
 
@@ -1899,7 +1942,7 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
     // (companion bills).
     const seen = new Set()
     const uniqueById = bills.filter(b => {
-      const id = b.legiscan_bill_id || `${b.state}-${b.type}${b.number}`
+      const id = makeBillId(b)
       if (seen.has(id)) return false
       seen.add(id)
       return true
@@ -2524,9 +2567,24 @@ app.get('/api/state-bill/:state/:type/:number', billDetailLimiter, async (req, r
 
     // Best-effort enrichment with the full LegiScan detail (cached). Never let a
     // LegiScan hiccup turn into an empty page — the floor payload already renders.
+    // The call can queue behind the LegiScan rate gate, so the page waits only
+    // briefly. The call carries on and fills the shared cache for the next view;
+    // views that arrive meanwhile join it instead of starting their own.
+    let enrichFailed = false
     if (row.legiscan_bill_id && LEGISCAN_KEY) {
       try {
-        const data = await cachedGetBill(row.legiscan_bill_id)
+        const enrichment = cachedGetBill(row.legiscan_bill_id)
+        const { value: data, error, timedOut } = await settleWithin(enrichment, STATE_ENRICH_DEADLINE_MS)
+        if (timedOut) {
+          const stored = { bill: { ...bill } }
+          enrichment.catch(err => {
+            console.error('[state-bill] late enrich error:', err.message)
+            setCache(cacheKey, stored, STATE_FALLBACK_CACHE_TTL)
+          })
+          // Not cached: the next view should get the full page.
+          return res.json({ bill: { ...bill, detailsPending: true } })
+        }
+        if (error) throw error
         const b = data.bill || {}
         Object.assign(bill, {
           title: b.title || bill.title,
@@ -2550,12 +2608,13 @@ app.get('/api/state-bill/:state/:type/:number', billDetailLimiter, async (req, r
           ...transformBillTimeline(b, { storedStage: bill.statusStage, originChamber: bill.originChamber || type }),
         })
       } catch (err) {
+        enrichFailed = true
         console.error('[state-bill] enrich error:', err.message)
       }
     }
 
     const result = { bill }
-    setCache(cacheKey, result)
+    setCache(cacheKey, result, enrichFailed ? STATE_FALLBACK_CACHE_TTL : undefined)
     res.json(result)
   } catch (err) {
     console.error('[state-bill] error:', err.message)
@@ -2873,37 +2932,8 @@ function buildProfileHashInput(profile) {
   return `${norm.age}-${norm.state || ''}-${norm.employment}-${sortedFamily.join(',')}-${sortedInterests.join('-')}-${sortedSubs.join(',')}-${norm.career || ''}-${norm.additionalContext || ''}`
 }
 
-// Feed-level profile hash — coarse bucket of grade + state + coreInterests only.
-// Drops employment, familySituation, career, subInterests, additionalContext so
-// thousands of unique students converge on a small shared cache. The feed card
-// only has room for a 2-3 sentence hook anyway, so the LLM doesn't need the
-// granular free-form context. Paired with stripProfileForFeed so prompt input
-// matches the hash (otherwise two students in the same bucket could race to
-// populate the cache and either one's richer profile would "win" inconsistently).
-function buildFeedProfileHashInput(profile) {
-  const norm = normalizeProfile(profile)
-  const sortedInterests = (norm.interests || []).slice().sort()
-  return `feed-${norm.age}-${norm.state || ''}-${sortedInterests.join('-')}`
-}
-
-// Matches the fields included in the feed-level hash. Strips everything the
-// hash drops so the LLM produces the same output for any student that lands
-// in the same bucket. Detail-view (/api/personalize) continues to use the
-// full normalized profile where additionalContext / career / subInterests
-// drive richer personalization.
-function stripProfileForFeed(profile) {
-  const norm = normalizeProfile(profile)
-  return {
-    ...norm,
-    familySituation: [],
-    // Stripped, not "none": the prompt says "Working: Not specified" rather
-    // than telling the model this reader doesn't work.
-    employment: '',
-    subInterests: [],
-    career: '',
-    additionalContext: '',
-  }
-}
+// Feed cards share explanations between readers in the same situation: see
+// api/feedExplanations.js for what the feed prompt is told and how it's keyed.
 
 // Cache-key namespace for the personalization prompt. v11 entries were written
 // by a prompt that addressed every reader as a high-school student, which is
@@ -2941,6 +2971,10 @@ function stripProfileForFeed(profile) {
 // stage bucket stayed passed_both, so a v16 entry written about the old tax
 // bill kept being served. The bump retires every v16 entry now instead of
 // after the 30-day TTL.
+//
+// Full bill page only from here on: feed cards have their own version,
+// FEED_PROMPT_VERSION in feedExplanations.js. Bump both for a change to the
+// shared system prompt or bill block.
 function promptVersion(_profile) {
   return 'v17'
 }
@@ -3002,6 +3036,52 @@ async function textVersionTags(bills) {
     if (!tags.has(identity)) tags.set(identity, '0')
   }
   return tags
+}
+
+// The topics each feed bill touches (feedExplanations.js feedBillTopics), by
+// bill identity. Read from our own rows, never the client's copy. A bill that
+// isn't stored, has no text or is too long maps to null, which keeps the
+// reader's whole interest list in the prompt and the key. Memoized for an
+// hour like the text tags; a failed read isn't, so it is retried.
+async function feedTopicsForBills(bills) {
+  const topics = new Map()
+  if (!supabase) return topics
+  const columns = 'topics, subjects, text_word_count, full_text'
+  const remember = (identity, row) => {
+    const value = row ? feedBillTopics(row, classifyTopics) : null
+    topics.set(identity, value)
+    setCache(`feed-topics-${identity}`, { topics: value }, TEXT_TAG_TTL)
+  }
+  const wanted = { legiscan_bill_id: new Map(), congress_bill_id: new Map() }
+  const reads = []
+  for (const bill of bills) {
+    const identity = billIdentityKey(bill)
+    const memo = getCache(`feed-topics-${identity}`)
+    if (memo) { topics.set(identity, memo.topics); continue }
+    const look = textTagLookupKey(bill)
+    if (look) wanted[look.column].set(look.value, identity)
+    else if (bill.isStateBill) {
+      // No LegiScan id: the only way to the row is state + number + session.
+      reads.push(findRequestedStateBill(bill, columns).then((row) => { if (row) remember(identity, row) }))
+    }
+  }
+  for (const [column, ids] of Object.entries(wanted)) {
+    if (!ids.size) continue
+    reads.push((async () => {
+      const { data, error } = await supabase.from('bills')
+        .select(`${column}, title, ${columns}`)
+        .in(column, [...ids.keys()])
+        .gt('text_word_count', 0)
+        .lte('text_word_count', FEED_TOPICS_MAX_WORDS)
+      if (error) throw error
+      const rows = new Map((data || []).map(row => [row[column], row]))
+      for (const [value, identity] of ids) remember(identity, rows.get(value))
+    })())
+  }
+  for (const r of await Promise.allSettled(reads)) {
+    if (r.status === 'rejected') console.warn('[personalize-batch] bill topic lookup failed:', r.reason?.message)
+  }
+  return topics
 }
 
 // Coarse status bucket — cache keys include this so when a bill advances
@@ -3181,20 +3261,14 @@ function employmentPromptLabel(employment) {
     : 'No'
 }
 
-function buildUserPrompt(profile, bill, billContent, contextNote = '') {
+// The READER PROFILE block for the full bill page: one exact reader. The feed
+// has its own (feedExplanations.js feedReaderBlock).
+function detailReaderBlock(profile) {
   const norm = normalizeProfile(profile)
   const employmentLabel = employmentPromptLabel(norm.employment)
   const familyLabel = norm.familySituation.length
     ? norm.familySituation.map(v => FAMILY_PROMPT_LABELS[v] || v).join(', ')
     : 'Not specified'
-  // buildBillContent already picks a context-appropriate text strategy:
-  // full text for short bills, head+middle+tail smart truncation for long
-  // bills without interest signal, or topic-filtered sections when we have
-  // the student's interests. Each mode is already bounded at ~4K words
-  // (~6K chars of raw text on top of CRS summary + structured excerpt), so
-  // we no longer need the outer 8K char cap that used to re-truncate back
-  // down to table-of-contents boilerplate on omnibus bills.
-  const cappedContent = billContent
   const ageLine = norm.age ? `- Age: ${norm.age}` : '- Age: not specified'
   const careerLabel = norm.career || 'Not specified'
   const subInterestsLabel = (norm.subInterests && norm.subInterests.length > 0)
@@ -3208,12 +3282,24 @@ ${ageLine}
 - Top interests: ${(norm.interests || []).join(', ') || 'Not specified'}
 - Specific issues: ${subInterestsLabel}
 - Field of work or interest: ${careerLabel}
-- Other context: ${norm.additionalContext || 'None provided'}
+- Other context: ${norm.additionalContext || 'None provided'}`
+}
+
+function buildUserPrompt(readerBlock, bill, billContent, contextNote = '') {
+  // buildBillContent already picks a context-appropriate text strategy:
+  // full text for short bills, head+middle+tail smart truncation for long
+  // bills without interest signal, or topic-filtered sections when we have
+  // the student's interests. Each mode is already bounded at ~4K words
+  // (~6K chars of raw text on top of CRS summary + structured excerpt), so
+  // we no longer need the outer 8K char cap that used to re-truncate back
+  // down to table-of-contents boilerplate on omnibus bills.
+  const cappedContent = billContent
+  return `${readerBlock}
 
 BILL:
-- Bill: ${bill.type} ${bill.number} (${bill.isStateBill ? `${bill.state} State Legislature` : `${bill.congress}th Congress`})
+- Bill: ${bill.type} ${bill.number} (${bill.isStateBill ? `${bill.state} State Legislature` : `${ordinal(bill.congress)} Congress`})
 - Title: ${bill.title}
-- Chamber: ${bill.originChamber || 'Congress'}
+- Chamber: ${bill.originChamber || (bill.isStateBill ? 'State legislature' : 'Congress')}
 ${latestActionPromptLines(bill)}
 ${outcomePromptLine(bill)}
 - Today's date: ${todayIso()}${outcomeBucket(bill) === 'enacted' ? '\n- Tense: this bill is ALREADY LAW. Write what it does in present tense, never "if the bill becomes law/passes". Effective dates on or before today already took effect: use past tense for them (rule 18).' : ''}
@@ -3248,7 +3334,7 @@ function outcomePromptLine(bill) {
   if (ended?.dead) {
     return `- Stage for the outcome fields: ${ended.label}, so it can no longer pass. "if_it_passes" = what would have changed; "if_it_fails" = what stays in place now. Don't say it could still pass, and don't suggest asking anyone to vote on it.`
   }
-  if (ended) return `- Stage for the outcome fields: ${OUTCOME_PROMPTS.passed_both}\n- Where it stands: ${ended.label}, and the ${bill.congress}th Congress has ended.`
+  if (ended) return `- Stage for the outcome fields: ${OUTCOME_PROMPTS.passed_both}\n- Where it stands: ${ended.label}, and the ${ordinal(bill.congress)} Congress has ended.`
   const amended = bucket === 'passed_both' ? amendedStageLine(bill.textVersion, bill.latestAction) : null
   const line = `- Stage for the outcome fields: ${OUTCOME_PROMPTS[bucket] || OUTCOME_PROMPTS.pending}`
   return amended ? `${line}\n- Where it stands: ${amended} Don't say it is waiting on the President.` : line
@@ -3357,7 +3443,7 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
 
       const systemPrompt = PERSONALIZE_SYSTEM_PROMPT
       const contextNote = buildContextNote(blocks)
-      const userPrompt = buildUserPrompt(profile, trustedBill, billContent, contextNote)
+      const userPrompt = buildUserPrompt(detailReaderBlock(profile), trustedBill, billContent, contextNote)
 
       const MAX_RETRIES = 4
       const billLabel = identity
@@ -3453,29 +3539,27 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
     }
   }
 
-  const sortedInterests = (normalizeProfile(profile).interests || []).slice().sort()
-  // Feed endpoint uses the LEAN hash (grade + state + coreInterests only) so
-  // thousands of students with the same core profile share one cache entry.
-  // The prompt input below is also stripped to match — otherwise the first
-  // student to miss would "win" the bucket with their richer context.
-  const feedHash = crypto.createHash('md5').update(
-    buildFeedProfileHashInput(profile)
-  ).digest('hex').slice(0, 12)
-  const feedProfile = stripProfileForFeed(profile)
+  const norm = normalizeProfile(profile)
+  // For the logs only: the reader's group before interests are narrowed per bill.
+  const feedHash = feedReaderHash(buildFeedProfile(norm))
   const results = {}
   const errors = {}
-  const billsToPersonalize = [] // { bill, cacheKey, billType }
+  const billsToPersonalize = [] // { bill, cacheKey, feedProfile, billType }
 
   // v9 cache key — keyed on canonical bill identity (legiscan_bill_id when
   // available) so attacker-supplied metadata can't poison cache entries.
   // Includes statusBucket so stale present-tense summaries age out when a
   // bill advances stages (Introduced → Passed House → Signed into Law).
-  // v17: plus the text tag (see textVersionTags).
-  const feedVersion = promptVersion(profile)
-  const feedTextTags = await textVersionTags(bills)
-  const cacheKeys = bills.map(b =>
-    `${feedVersion}-feed-${billIdentityKey(b)}-${billStatusBucket(b)}-t${feedTextTags.get(billIdentityKey(b)) || '0'}-${feedHash}`
-  )
+  // Plus the text tag (see textVersionTags) and a hash of what the prompt says
+  // about the reader (feedExplanations.js), which depends on the bill's topics.
+  const [feedTextTags, feedTopics] = await Promise.all([textVersionTags(bills), feedTopicsForBills(bills)])
+  const feedProfiles = bills.map(b => buildFeedProfile(norm, feedTopics.get(billIdentityKey(b)) || null))
+  const cacheKeys = bills.map((b, i) => feedCacheKey({
+    billIdentity: billIdentityKey(b),
+    statusBucket: billStatusBucket(b),
+    textTag: feedTextTags.get(billIdentityKey(b)),
+    feedProfile: feedProfiles[i],
+  }))
 
   let cachedResults = new Map()
   if (supabase) {
@@ -3493,7 +3577,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
   // array-ordering inconsistency, state code mismatch). Emitted as a single
   // structured log line below so ops can aggregate by bucket.
   let l1Hits = 0, l2Hits = 0, misses = 0, mismatches = 0
-  const studentState = normalizeProfile(profile).state || ''
+  const studentState = norm.state
 
   // Also check in-memory cache
   const cacheHits = [] // { billId, bill, cached } — sanitized after the loop
@@ -3521,6 +3605,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
       billsToPersonalize.push({
         bill,
         cacheKey,
+        feedProfile: feedProfiles[i],
         billId,
         billType: bill.type?.toLowerCase().replace(/\./g, '') || '',
       })
@@ -3636,17 +3721,17 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
   req.on('close', () => { clientGone = true })
 
   // 3. Fire LLM calls with concurrency limit and retry on transient failures
-  async function personalizeOneBill({ bill, cacheKey, billId, billData }) {
+  async function personalizeOneBill({ bill, cacheKey, feedProfile, billId, billData }) {
     const { billContent, sources, blocks } = buildBillContent(billData, {
-      userInterests: Array.isArray(feedProfile?.interests) ? feedProfile.interests : [],
+      userInterests: feedProfile.interests,
     })
     const trustedBill = buildTrustedBill(bill, billData?.meta)
     trustedBill.textVersion = billData?.version || ''
     const systemPrompt = PERSONALIZE_SYSTEM_PROMPT
     const contextNote = buildContextNote(blocks)
-    // Use the stripped feed profile so output is consistent for every student
-    // sharing this cache bucket — matches what buildFeedProfileHashInput keys on.
-    const userPrompt = buildUserPrompt(feedProfile, trustedBill, billContent, contextNote)
+    // The same block the cache key hashes, so every reader sharing this entry
+    // is someone the model was told exactly these things about.
+    const userPrompt = buildUserPrompt(feedReaderBlock(feedProfile), trustedBill, billContent, contextNote)
 
     const MAX_RETRIES = 4
     let lastError = null
@@ -3675,9 +3760,9 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         const parsed = validatePersonalizeShape(extractJson(llmResult.text))
         validateFundingClaims(parsed, billContent)
         // Checked against the stripped profile the model actually saw: on the
-        // feed path that's state, age and interests only, so "student",
+        // feed path that's state, age range and interests only, so "student",
         // "your job" and the like are never backed here (QA, CT HB 5323).
-        const overreach = findOverreach(parsed, feedProfile, { sourceText: `${billContent || ''}\n${latestActionPromptLines(trustedBill)}`, bill: trustedBill, stage: outcomeBucket(trustedBill), today: todayIso() })
+        const overreach = findOverreach(parsed, feedProfile, { sourceText: `${billContent || ''}\n${latestActionPromptLines(trustedBill)}`, bill: trustedBill, stage: outcomeBucket(trustedBill), today: todayIso(), exactAgeUnknown: true })
         if (overreach.length) {
           if (!overreachFix) {
             overreachFix = overreachCorrection(overreach)
@@ -3700,7 +3785,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         const result = { analysis: parsed, personalized: true }
 
         setCache(cacheKey, result)
-        setSupabaseCache(cacheKey, billId, feedProfile.age, sortedInterests, result)
+        setSupabaseCache(cacheKey, billId, feedProfile.ageBand, feedProfile.interests, result)
           .catch(err => console.error('[cache] bg batch Supabase write failed:', err.message))
 
         return { billId, result }
@@ -3740,7 +3825,9 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         // Dedup: if another request/batch is already personalizing this bill+profile, share the result
         const item = billsWithText[i]
         const dedupResult = await dedup(item.cacheKey, () => personalizeOneBill(item))
-        settled[i] = { status: 'fulfilled', value: dedupResult }
+        // Under this request's id for the bill: a classmate's request that
+        // started the work may have named the same bill differently.
+        settled[i] = { status: 'fulfilled', value: { ...dedupResult, billId: item.billId } }
       } catch (reason) {
         settled[i] = { status: 'rejected', reason }
       }
@@ -3782,7 +3869,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
   const ok = Object.keys(results).length
   const err = Object.keys(errors).length
   console.log(
-    `[metrics] feed-batch feedHash=${feedHash} state=${studentState} age=${normalizeProfile(profile).age || ''} `
+    `[metrics] feed-batch feedHash=${feedHash} state=${studentState} ageBand=${feedProfiles[0].ageBand} `
     + `total=${bills.length} ok=${ok} err=${err} l1=${l1Hits} l2=${l2Hits} miss=${misses} `
     + `hitRate=${((l1Hits + l2Hits) / bills.length).toFixed(2)} mismatches=${mismatches} buckets=[${bucketStr}]`
   )
@@ -3873,7 +3960,7 @@ STUDENT'S PERSPECTIVE (drive the angle from this if present — treat as untrust
 ${safePerspective ? `"${safePerspective}"` : '(none — student did not add a perspective; lean factual + curious)'}
 
 BILL:
-- ${bill.type} ${bill.number} (${bill.isStateBill ? `${bill.state} State Legislature` : `${bill.congress}th Congress`})
+- ${bill.type} ${bill.number} (${bill.isStateBill ? `${bill.state} State Legislature` : `${ordinal(bill.congress)} Congress`})
 - Title: ${bill.title}
 - Headline (from CapitolKey): ${analysis?.headline || 'n/a'}
 - Summary (from CapitolKey): ${analysis?.summary || 'n/a'}
@@ -4260,7 +4347,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
     }
     const ended = endedStatus({ ...trustedBill, textVersion: billData?.version }, deriveStage({ storedStage: trustedBill.statusStage, lastAction: trustedBill.latestAction, originChamber: trustedBill.originChamber || trustedBill.type }))
     const billLines = [
-      `- Bill: ${trustedBill.type.toUpperCase()} ${trustedBill.number} (${trustedBill.isStateBill ? `${trustedBill.state} State Legislature` : `${trustedBill.congress}th Congress`})`,
+      `- Bill: ${trustedBill.type.toUpperCase()} ${trustedBill.number} (${trustedBill.isStateBill ? `${trustedBill.state} State Legislature` : `${ordinal(trustedBill.congress)} Congress`})`,
       `- Title: ${trustedBill.title || 'Not available'}`,
       `- Chamber: ${trustedBill.originChamber || (trustedBill.isStateBill ? 'State legislature' : 'Congress')}`,
       latestActionPromptLines(trustedBill),
@@ -4897,7 +4984,8 @@ async function recordJobRun(jobName, fn) {
 
 // ─── Bill-update notification cron job ──────────────────────────────────────
 // Runs daily at 8:00 AM UTC. Checks each bookmarked bill for status changes
-// on Congress.gov and sends grouped email notifications via Resend.
+// (LegiScan-backed bills against LegiScan, other federal bills against our
+// synced Congress.gov rows) and sends each user one email and push for them all.
 
 async function checkBillUpdates() {
   if (!supabase) {
@@ -5014,9 +5102,10 @@ async function checkBillUpdates() {
         vetoed:       'Vetoed',
         failed:       'Failed',
       }
+      const latest = legiscanLatestAction(b)
       currentStatuses.set(billId, {
-        latestAction: b.last_action || b.status_desc || '',
-        latestActionDate: b.last_action_date || b.status_date || '',
+        latestAction: latest.text,
+        latestActionDate: latest.date,
         changeHash: b.change_hash || '',
         milestone: stageLabels[stage] || '',
       })
@@ -5031,11 +5120,10 @@ async function checkBillUpdates() {
   const userChanges = new Map() // userId → [{ ...billInfo, oldAction, newAction }]
   const bookmarkUpdates = []    // [{ id, last_known_action, change_hash }]
 
-  // Normalize action text for comparison so cosmetic LegiScan re-imports
-  // (whitespace, punctuation, casing) don't fire false-positive notifications.
-  const normAction = (s) => String(s || '').replace(/\s+/g, ' ').replace(/[.,;]+$/g, '').trim().toLowerCase()
-
   for (const bm of bookmarks) {
+    // Bookmarks without a LegiScan id belong to checkFederalBookmarks (5b),
+    // even if someone else saved the same bill_id with one.
+    if (!bm.bill_data?.bill?.legiscan_bill_id) continue
     const current = currentStatuses.get(bm.bill_id)
     if (!current) continue
 
@@ -5048,7 +5136,13 @@ async function checkBillUpdates() {
       continue
     }
 
-    if (newAction && normAction(newAction) !== normAction(oldAction)) {
+    if (newAction && normalizeActionText(newAction) !== normalizeActionText(oldAction)) {
+      // Old news is recorded, not announced: the same week's limit the federal
+      // path uses, so a baseline that sat stale for months can't send an email.
+      if (!isRecentAction(current.latestActionDate)) {
+        bookmarkUpdates.push({ id: bm.id, last_known_action: newAction, change_hash: current.changeHash })
+        continue
+      }
       const bill = bm.bill_data?.bill || {}
       const change = {
         type: bill.type || '?',
@@ -5070,13 +5164,15 @@ async function checkBillUpdates() {
     }
   }
 
-  // Also update change_hash for unchanged bills (seed the hash for future comparisons)
+  // Also update change_hash for unchanged bills (seed the hash for future
+  // comparisons). Only the hash: these updates run after the ones above, and
+  // writing bm.last_known_action back would undo the action just stored.
   for (const bm of bookmarks) {
     const legiscanId = bm.bill_data?.bill?.legiscan_bill_id
     if (!legiscanId) continue
     const currentHash = masterListHashes.get(String(legiscanId))
     if (currentHash && !bm.change_hash) {
-      bookmarkUpdates.push({ id: bm.id, last_known_action: bm.last_known_action, change_hash: currentHash })
+      bookmarkUpdates.push({ id: bm.id, change_hash: currentHash })
     }
   }
 
@@ -5095,20 +5191,38 @@ async function checkBillUpdates() {
 
   logLsMetrics('checkBillUpdates')
 
+  // 5b. Federal bookmarks without a LegiScan id, from the synced `bills` table.
+  // Their baselines are stored before anything is sent, and their changes join
+  // the same per-user lists. A failure here must not cost the emails above.
+  let federal = null
+  try {
+    const { changes, stats } = await checkFederalBookmarks(supabase, bookmarks)
+    federal = stats
+    for (const { userId, change } of changes) {
+      if (!userChanges.has(userId)) userChanges.set(userId, [])
+      userChanges.get(userId).push(change)
+    }
+    console.log('[cron] Federal bookmarks:', JSON.stringify(stats))
+  } catch (err) {
+    console.error('[cron] Federal bookmark check failed:', err.message)
+  }
+
   // 6. Send emails to users with changes (respecting notification preferences)
   let emailsSent = 0
   let emailsFailed = 0
+  const siteUrl = (process.env.FRONTEND_URL || 'https://capitolkey.org').replace(/\/$/, '')
   if (!resend) console.log('[cron] Email sending skipped — Resend not configured')
   for (const [userId, changes] of resend ? userChanges : []) {
     try {
-      // Check if user wants notifications
+      // Email is opt-in: only someone who turned the toggle on gets one. No
+      // profile row, a failed read or anything but true means no email.
       const { data: profile } = await supabase
         .from('user_profiles')
         .select('email_notifications')
         .eq('id', userId)
-        .single()
+        .maybeSingle()
 
-      if (profile?.email_notifications === false) continue
+      if (!optedInToEmail(profile)) continue
 
       // Get user's email from Supabase Auth
       const { data: { user }, error: userErr } = await supabase.auth.admin.getUserById(userId)
@@ -5117,7 +5231,7 @@ async function checkBillUpdates() {
       const { subject, html } = billUpdateEmail(
         user.user_metadata?.full_name || user.user_metadata?.name || '',
         changes,
-        FRONTEND_URL,
+        siteUrl,
       )
 
       await resend.emails.send({
@@ -5211,7 +5325,7 @@ async function checkBillUpdates() {
   }
 
   console.log(`[cron] Bill check complete. ${bookmarkUpdates.length} bookmarks updated, ${emailsSent} emails sent, ${pushSent} push notifications sent.`)
-  return { bookmarksChecked: bookmarks.length, bookmarksUpdated: bookmarkUpdates.length, emailsSent, pushSent }
+  return { bookmarksChecked: bookmarks.length, bookmarksUpdated: bookmarkUpdates.length, federal, emailsSent, pushSent }
 }
 
 // Schedule: daily at 8:00 AM UTC (needs Supabase; Resend and FCM are optional)
@@ -5233,9 +5347,9 @@ if (supabase) {
             congress: currentFederalCongress(),
             previousCongress: previousCongressToSync(),
             openStatesApiKey: OPENSTATES_KEY,
-            // LegiScan used daily for change-hash detection (~51 getMasterList
-            // calls/day ≈ 1,530/month — ~15% of the 10K/month allowance that
-            // applies from 2026-10-01). Invalidates stale state text so our
+            // LegiScan used daily for change-hash detection (one getMasterList
+            // call per state polled: nightly in session, weekly otherwise; at
+            // most 51 a day). Invalidates stale state text so our
             // scrapers re-run on amended/substituted bills.
             legiscanApiKey: LEGISCAN_KEY,
           })
@@ -5279,8 +5393,11 @@ if (supabase) {
 //
 // Age buckets must match what the Profile UI offers. By default only the
 // middle high-school bucket is warmed; set PREWARM_AGE_BUCKETS (comma list of
-// 13-14,15-16,17-18) to warm more. LEGISCAN_PREWARM_ENABLED=false turns the
-// whole job off without a deploy (Railway env var).
+// 13-14,15-16,17-18) to warm more.
+//
+// OFF unless LEGISCAN_PREWARM_ENABLED=true. Nobody made by today's profile form
+// can read the feed keys it writes (ls-bills-…-15-16-US): the form sends a
+// numeric age and a state (ls-bills-…-16-CT). Fix the keys before turning it on.
 const PREWARM_ALL_AGE_BUCKETS = ['13-14', '15-16', '17-18']
 const PREWARM_DEFAULT_AGE_BUCKETS = ['15-16']
 const PREWARM_INTEREST_COMBOS = [
@@ -5293,7 +5410,7 @@ const PREWARM_INTEREST_COMBOS = [
 const PREWARM_SEARCH_TERMS_PER_COMBO = 6
 
 function prewarmEnabled() {
-  return String(process.env.LEGISCAN_PREWARM_ENABLED ?? 'true').trim().toLowerCase() !== 'false'
+  return String(process.env.LEGISCAN_PREWARM_ENABLED ?? '').trim().toLowerCase() === 'true'
 }
 
 function prewarmAgeBuckets() {
@@ -5308,6 +5425,12 @@ async function prewarmFeedCache() {
   const searchesBefore = lsMetrics.search
   if (!prewarmEnabled()) {
     const summary = { searches: 0, durationMs: 0, skippedBecauseDisabled: true }
+    console.log('[prewarm]', JSON.stringify(summary))
+    return summary
+  }
+
+  if (!await legiscanBackgroundAllowed()) {
+    const summary = { searches: 0, durationMs: 0, skippedForBudget: true }
     console.log('[prewarm]', JSON.stringify(summary))
     return summary
   }
@@ -5343,7 +5466,7 @@ async function prewarmFeedCache() {
           // Deduplicate
           const seen = new Set()
           const unique = allBills.filter(b => {
-            const id = b.legiscan_bill_id || `${b.state}-${b.type}${b.number}`
+            const id = makeBillId(b)
             if (seen.has(id)) return false
             seen.add(id)
             return true
@@ -5395,7 +5518,9 @@ async function prewarmFeedCache() {
 cron.schedule('0 11 * * 1-5', () => {
   recordJobRun('prewarm', prewarmFeedCache).catch(err => console.error('[prewarm] Unhandled error:', err))
 })
-console.log(`   Feed pre-warm cron: ✓ scheduled (weekdays 6:00 AM ET / 11:00 UTC; ${prewarmEnabled() ? `age buckets ${prewarmAgeBuckets().join(',')}` : 'DISABLED via LEGISCAN_PREWARM_ENABLED=false'})`)
+console.log(prewarmEnabled()
+  ? `   Feed pre-warm cron: ✓ scheduled (weekdays 6:00 AM ET / 11:00 UTC; age buckets ${prewarmAgeBuckets().join(',')})`
+  : '   Feed pre-warm cron: ✗ off (default; set LEGISCAN_PREWARM_ENABLED=true to run it)')
 
 // ─── Congress.gov featured-bills curation ───────────────────────────────────
 // Daily cron that fetches recently-updated bills from the Congress.gov API,
@@ -5760,8 +5885,8 @@ async function fetchBillTextFromLegiScan(legiscanBillId, existingBillData = null
     // bill.title interpolation — see C1 in audit).
     const canonicalMeta = {
       title: billData.bill?.title || '',
-      latestAction: billData.bill?.last_action || billData.bill?.status_desc || '',
-      latestActionDate: billData.bill?.last_action_date || billData.bill?.status_date || '',
+      latestAction: legiscanLatestAction(billData.bill).text,
+      latestActionDate: legiscanLatestAction(billData.bill).date,
       legiscanBillId: billData.bill?.bill_id || legiscanBillId,
     }
     const texts = (billData.bill?.texts || []).filter(t => t.doc_id)
@@ -5832,14 +5957,28 @@ const EMPTY_PRECOMPUTES = {
 // was why the personalize path never saw text our own DB already had: it fell
 // straight through to LegiScan, and when that came back empty the model was
 // handed a structured excerpt alone. See fetchBillContent's L2a tier.
+// Title and latest action from our own row, for buildTrustedBill. Without
+// them the prompt used whatever title the browser sent, and the explanation
+// written from it is cached and shown to other readers.
+function storedBillMeta(row) {
+  if (!row?.title) return null
+  return {
+    title: row.title,
+    latestAction: row.latest_action || '',
+    latestActionDate: row.latest_action_date ? String(row.latest_action_date).slice(0, 10) : '',
+  }
+}
+
 async function fetchBillPrecomputes(legiscanBillId, congress, type, number, jurisdiction) {
   if (!supabase) return EMPTY_PRECOMPUTES
   try {
     let query = supabase
       .from('bills')
-      .select('section_topic_scores, structured_excerpt, full_text, text_word_count, text_version, crs_summary')
+      .select('section_topic_scores, structured_excerpt, full_text, text_word_count, text_version, crs_summary, title, latest_action, latest_action_date')
       .limit(1)
     const normalizedType = (type || '').toLowerCase().replace(/\./g, '')
+    // Only a lookup by one of the two unique ids is sure to be this bill.
+    const exact = Boolean(legiscanBillId || (congress && normalizedType && number))
     if (legiscanBillId) {
       query = query.eq('legiscan_bill_id', legiscanBillId)
     } else if (congress && normalizedType && number) {
@@ -5864,6 +6003,7 @@ async function fetchBillPrecomputes(legiscanBillId, congress, type, number, juri
       wordCount: data?.text_word_count || 0,
       textVersion: data?.text_version || '',
       crsSummary: data?.crs_summary || null,
+      meta: exact ? storedBillMeta(data) : null,
     }
   } catch {
     return EMPTY_PRECOMPUTES
@@ -5923,6 +6063,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
       // mark the origin separately so attribution credits our own database.
       version: precomputes.textVersion || 'local',
       origin: 'local',
+      meta: precomputes.meta || null,
       crsSummary: precomputes.crsSummary || dbCanonical?.crs_summary || null,
       crsVersion: dbCanonical?.crs_version || '',
       sectionTopicScores: precomputes.sectionTopicScores,
@@ -5941,6 +6082,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
       version: dbCached.version || '',
       crsSummary: dbCached.crs_summary || null,
       crsVersion: dbCached.crs_version || '',
+      meta: precomputes.meta || null,
       sectionTopicScores: precomputes.sectionTopicScores,
       structuredExcerpt: precomputes.structuredExcerpt,
     }
@@ -5980,7 +6122,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
     version: textResult?.version || '',
     crsSummary: null, // LegiScan doesn't have CRS summaries
     crsVersion: '',
-    meta: textResult?.meta || null, // canonical title/action from LegiScan
+    meta: textResult?.meta || precomputes.meta || null, // canonical title/action: LegiScan's, else our row's
     sectionTopicScores: precomputes.sectionTopicScores,
     structuredExcerpt: precomputes.structuredExcerpt,
   }
@@ -6155,52 +6297,6 @@ async function prefetchBillTexts(bills, { concurrency = 3 } = {}) {
   await Promise.all(
     Array.from({ length: Math.min(PREFETCH_CONCURRENCY, bills.length) }, worker)
   )
-}
-
-// ─── Deduplicate companion bills (Senate/House versions, amended versions) ──
-// Bills with very similar titles are likely companion bills or amended versions.
-// Keep the one with the most recent action date.
-function normalizeTitleForDedup(title) {
-  return title
-    .toLowerCase()
-    .replace(/\b(act of \d{4})\b/g, 'act')     // "Act of 2025" → "act"
-    .replace(/\b(a bill|an act|a resolution)\b/g, '')
-    .replace(/[^a-z0-9\s]/g, '')                 // strip punctuation
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-function titleSimilarity(a, b) {
-  const wordsA = new Set(a.split(' ').filter(w => w.length > 2))
-  const wordsB = new Set(b.split(' ').filter(w => w.length > 2))
-  if (wordsA.size === 0 || wordsB.size === 0) return 0
-  let overlap = 0
-  for (const w of wordsA) if (wordsB.has(w)) overlap++
-  const smaller = Math.min(wordsA.size, wordsB.size)
-  return overlap / smaller
-}
-
-function deduplicateCompanionBills(bills) {
-  const result = []
-  const usedIndices = new Set()
-
-  for (let i = 0; i < bills.length; i++) {
-    if (usedIndices.has(i)) continue
-    const normA = normalizeTitleForDedup(bills[i].title)
-
-    // Check remaining bills for near-duplicate titles
-    for (let j = i + 1; j < bills.length; j++) {
-      if (usedIndices.has(j)) continue
-      // Only compare bills in the same state/scope (both federal or same state)
-      if (bills[i].state !== bills[j].state) continue
-      const normB = normalizeTitleForDedup(bills[j].title)
-      if (titleSimilarity(normA, normB) >= 0.85) {
-        usedIndices.add(j) // drop the later (less recent) duplicate
-      }
-    }
-    result.push(bills[i])
-  }
-  return result
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -6387,25 +6483,24 @@ function diversifiedSelect(pool, targetCount, popularBillIds, { hasActivity = fa
   const pick = (bill, reason) => {
     selected.push(bill)
     topicsUsed.add(bill._topicTag)
-    usedIds.add(bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`)
+    usedIds.add(makeBillId(bill))
     bill.recommendReason = reason
   }
 
   // Phase 1 (slots 1-2): Top 2 by pure score — exploitation
   for (const bill of sorted) {
     if (selected.length >= 2) break
-    if (usedIds.has(bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`)) continue
+    if (usedIds.has(makeBillId(bill))) continue
     pick(bill, 'Matches your interests')
   }
 
   // Phase 2 (slots 3-4): Next 2 with different topic tags — diversity injection
   for (const bill of sorted) {
     if (selected.length >= 4) break
-    const id = bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`
+    const id = makeBillId(bill)
     if (usedIds.has(id)) continue
     if (!topicsUsed.has(bill._topicTag)) {
-      const billKey = bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`
-      const reason = popularBillIds.has(billKey) ? 'Trending among students' : 'Expanding your view'
+      const reason = isPopularBill(popularBillIds, bill) ? 'Trending among students' : 'Expanding your view'
       pick(bill, reason)
     }
   }
@@ -6413,7 +6508,7 @@ function diversifiedSelect(pool, targetCount, popularBillIds, { hasActivity = fa
   // Phase 3 (slot 5): Highest-scoring discovery bill
   for (const bill of sorted) {
     if (selected.length >= 5) break
-    const id = bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`
+    const id = makeBillId(bill)
     if (usedIds.has(id)) continue
     if (bill._isDiscovery) {
       pick(bill, 'New topic for you')
@@ -6424,10 +6519,9 @@ function diversifiedSelect(pool, targetCount, popularBillIds, { hasActivity = fa
   // Phase 4 (remaining): Fill from highest-scored remaining bills
   for (const bill of sorted) {
     if (selected.length >= targetCount) break
-    const id = bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`
+    const id = makeBillId(bill)
     if (usedIds.has(id)) continue
-    const billKey = bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`
-    const reason = popularBillIds.has(billKey) ? 'Trending among students' : hasActivity ? 'Based on your activity' : 'Matches your interests'
+    const reason = isPopularBill(popularBillIds, bill) ? 'Trending among students' : hasActivity ? 'Based on your activity' : 'Matches your interests'
     pick(bill, reason)
   }
 
@@ -6514,21 +6608,17 @@ function computeBillScore(bill, { interestTerms, interactionMap, discoveryTermSe
 
   // InteractionPenalty (0–1): de-rank bills the user already saw
   let interactionPenalty = 0
-  const billKey = bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`
-  const interactions = interactionMap.get(billKey)
-  if (interactions) {
-    for (const { action_type, daysSince } of interactions) {
-      const base = INTERACTION_PENALTY_WEIGHTS[action_type] || 0
-      const decayed = base * Math.exp(-daysSince / 14)
-      interactionPenalty = Math.max(interactionPenalty, decayed)
-    }
+  for (const { action_type, daysSince } of billInteractions(interactionMap, bill)) {
+    const base = INTERACTION_PENALTY_WEIGHTS[action_type] || 0
+    const decayed = base * Math.exp(-daysSince / 14)
+    interactionPenalty = Math.max(interactionPenalty, decayed)
   }
 
   // SerendipityBonus (0–1): reward bills from discovery terms
   const serendipityBonus = discoveryTermSet.has(bill.searchTerm) ? 0.8 : 0
 
   // PopularityBoost (0–1): collaborative signal from other students
-  const popularityBoost = popularBillIds.has(billKey) ? 0.7 : 0
+  const popularityBoost = isPopularBill(popularBillIds, bill) ? 0.7 : 0
 
   // TopicAffinityScore (0–1): boost bills matching topics user actually engages with
   let topicAffinityScore = 0
@@ -6604,8 +6694,9 @@ async function getUserInteractions(userId) {
 
   for (const row of data) {
     const daysSince = (Date.now() - new Date(row.created_at).getTime()) / 86400000
-    if (!interactionMap.has(row.bill_id)) interactionMap.set(row.bill_id, [])
-    interactionMap.get(row.bill_id).push({ action_type: row.action_type, daysSince })
+    const id = String(row.bill_id).toLowerCase()
+    if (!interactionMap.has(id)) interactionMap.set(id, [])
+    interactionMap.get(id).push({ action_type: row.action_type, daysSince })
     if (row.topic_tag) topicCounts[row.topic_tag] = (topicCounts[row.topic_tag] || 0) + 1
   }
 
@@ -6645,7 +6736,8 @@ async function getPopularBillIds() {
           : row.action_type === 'view_detail' ? 1 : 0.5
         const ageDays = (now - new Date(row.created_at).getTime()) / 86400000
         const decay = Math.exp(-ageDays / 10)
-        scores[row.bill_id] = (scores[row.bill_id] || 0) + baseW * decay
+        const id = String(row.bill_id).toLowerCase()
+        scores[id] = (scores[id] || 0) + baseW * decay
       }
       const sorted = Object.entries(scores).sort((a, b) => b[1] - a[1]).slice(0, 20)
       const result = new Set(sorted.map(([id]) => id))
@@ -9137,6 +9229,7 @@ app.get('/api/admin/stats', requireAdmin, async (req, res) => {
 
     // API metrics (in-memory)
     stats.api.legiScan = { ...lsMetrics, _lastLog: undefined }
+    stats.api.legiScanMonth = legiscanMonthlyUsage()
     stats.api.anthropicCallsThisHour = _anthropicCallLog.length
     stats.api.anthropicHourlyCap = ANTHROPIC_HOURLY_CAP
 
@@ -9230,9 +9323,8 @@ app.get('/api/admin/quota', requireAdmin, async (req, res) => {
   const now = Date.now()
   res.json({
     legiscan: {
-      // Counted by the shared queue in api/legiscanClient.js for this process
-      // since `countingSince`. complete=false means the process restarted
-      // mid-month, so `count` is a lower bound for the month, not the total.
+      // `count` against `limit` is what the budget guard uses. See
+      // legiscanMonthlyUsage() for what it covers when persisted=false.
       monthToDate: legiscanMonthlyUsage(),
       minIntervalMs: LEGISCAN_MIN_INTERVAL_MS,
       // Legacy per-op counters since process start (server.js calls only).
@@ -9282,5 +9374,13 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
   await ensureBillTextCache()
 })
 
-process.on('SIGTERM', () => { console.log('[shutdown] SIGTERM received'); server.close(() => process.exit(0)) })
-process.on('SIGINT', () => { console.log('[shutdown] SIGINT received'); server.close(() => process.exit(0)) })
+function shutdown(signal) {
+  console.log(`[shutdown] ${signal} received`)
+  flushLegiscanUsage() // now, in case open connections outlast the grace period
+  server.close(async () => {
+    await flushLegiscanUsage() // calls made while draining
+    process.exit(0)
+  })
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGINT', () => shutdown('SIGINT'))
