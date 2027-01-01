@@ -5918,14 +5918,28 @@ const EMPTY_PRECOMPUTES = {
 // was why the personalize path never saw text our own DB already had: it fell
 // straight through to LegiScan, and when that came back empty the model was
 // handed a structured excerpt alone. See fetchBillContent's L2a tier.
+// Title and latest action from our own row, for buildTrustedBill. Without
+// them the prompt used whatever title the browser sent, and the explanation
+// written from it is cached and shown to other readers.
+function storedBillMeta(row) {
+  if (!row?.title) return null
+  return {
+    title: row.title,
+    latestAction: row.latest_action || '',
+    latestActionDate: row.latest_action_date ? String(row.latest_action_date).slice(0, 10) : '',
+  }
+}
+
 async function fetchBillPrecomputes(legiscanBillId, congress, type, number, jurisdiction) {
   if (!supabase) return EMPTY_PRECOMPUTES
   try {
     let query = supabase
       .from('bills')
-      .select('section_topic_scores, structured_excerpt, full_text, text_word_count, text_version, crs_summary')
+      .select('section_topic_scores, structured_excerpt, full_text, text_word_count, text_version, crs_summary, title, latest_action, latest_action_date')
       .limit(1)
     const normalizedType = (type || '').toLowerCase().replace(/\./g, '')
+    // Only a lookup by one of the two unique ids is sure to be this bill.
+    const exact = Boolean(legiscanBillId || (congress && normalizedType && number))
     if (legiscanBillId) {
       query = query.eq('legiscan_bill_id', legiscanBillId)
     } else if (congress && normalizedType && number) {
@@ -5950,6 +5964,7 @@ async function fetchBillPrecomputes(legiscanBillId, congress, type, number, juri
       wordCount: data?.text_word_count || 0,
       textVersion: data?.text_version || '',
       crsSummary: data?.crs_summary || null,
+      meta: exact ? storedBillMeta(data) : null,
     }
   } catch {
     return EMPTY_PRECOMPUTES
@@ -6009,6 +6024,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
       // mark the origin separately so attribution credits our own database.
       version: precomputes.textVersion || 'local',
       origin: 'local',
+      meta: precomputes.meta || null,
       crsSummary: precomputes.crsSummary || dbCanonical?.crs_summary || null,
       crsVersion: dbCanonical?.crs_version || '',
       sectionTopicScores: precomputes.sectionTopicScores,
@@ -6027,6 +6043,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
       version: dbCached.version || '',
       crsSummary: dbCached.crs_summary || null,
       crsVersion: dbCached.crs_version || '',
+      meta: precomputes.meta || null,
       sectionTopicScores: precomputes.sectionTopicScores,
       structuredExcerpt: precomputes.structuredExcerpt,
     }
@@ -6066,7 +6083,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
     version: textResult?.version || '',
     crsSummary: null, // LegiScan doesn't have CRS summaries
     crsVersion: '',
-    meta: textResult?.meta || null, // canonical title/action from LegiScan
+    meta: textResult?.meta || precomputes.meta || null, // canonical title/action: LegiScan's, else our row's
     sectionTopicScores: precomputes.sectionTopicScores,
     structuredExcerpt: precomputes.structuredExcerpt,
   }
