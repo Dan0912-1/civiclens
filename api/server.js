@@ -20,7 +20,11 @@ import { GoogleAuth } from 'google-auth-library'
 import { billUpdateEmail } from './emailTemplates.js'
 import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts } from './billSync.js'
 import { runRanker } from './billRanker.js'
-import { legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, LEGISCAN_MIN_INTERVAL_MS } from './legiscanClient.js'
+import {
+  legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, legiscanBackgroundAllowed,
+  startLegiscanUsage, flushLegiscanUsage, LEGISCAN_MIN_INTERVAL_MS,
+} from './legiscanClient.js'
+import { supabaseUsageStore } from './legiscanBudget.js'
 import { pickBillContent, extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale, textIsWholeSubstitute } from './billExcerpt.js'
 import { deriveStage, stageBadge, alignOutcomeDates, isEnactedAction, stageToWriteBack, introducedDateFallback } from './billStatus.js'
 import { createCrsResolver } from './crsFreshness.js'
@@ -743,6 +747,7 @@ const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY
 const supabase = SUPABASE_URL && SUPABASE_KEY
   ? createClient(SUPABASE_URL, SUPABASE_KEY)
   : null
+if (supabase) startLegiscanUsage(supabaseUsageStore(supabase))
 
 // ─── In-memory cache for cheap/volatile API calls ────────────────────────────
 // Bounded LRU: Map preserves insertion order, so the oldest entry is always
@@ -848,8 +853,9 @@ async function legiscanRequest(op, params = {}) {
   if (lsMetrics[op] !== undefined) lsMetrics[op]++
   // Every LegiScan call goes through the shared start-slot queue in
   // legiscanClient.js (≥600ms apart, one key) — see that file for the
-  // 2026-10-01 limits this protects.
-  const resp = await legiscanFetch(url.toString(), { signal: AbortSignal.timeout(15000) })
+  // 2026-10-01 limits this protects, the monthly budget, and the cap on the
+  // queue wait that comes before these 15 seconds.
+  const resp = await legiscanFetch(url.toString(), { timeoutMs: 15000 })
   if (!resp.ok) throw new Error(`LegiScan ${op} failed: ${resp.status}`)
   const data = await resp.json()
   if (data.status === 'ERROR') throw new Error(`LegiScan ${op}: ${JSON.stringify(data)}`)
@@ -886,9 +892,14 @@ async function setSearchCacheToSupabase(cacheKey, results) {
   }
 }
 
-// 3-layer cached search: L1 (in-memory) → L2 (Supabase) → L3 (LegiScan API)
-async function cachedLegiscanSearch(state, query, year = '2', page = '1') {
+// 3-layer cached search: L1 (in-memory) → L2 (Supabase) → L3 (LegiScan API).
+// Identical searches in flight together share one lookup and one LegiScan call.
+function cachedLegiscanSearch(state, query, year = '2', page = '1') {
   const cacheKey = `ls-search-${state}-${query.toLowerCase().trim()}-${year}-${page}`
+  return dedup(cacheKey, () => lookUpLegiscanSearch(cacheKey, state, query, year, page))
+}
+
+async function lookUpLegiscanSearch(cacheKey, state, query, year, page) {
 
   // L1: in-memory
   const memCached = getCache(cacheKey)
@@ -5235,9 +5246,9 @@ if (supabase) {
             congress: currentFederalCongress(),
             previousCongress: previousCongressToSync(),
             openStatesApiKey: OPENSTATES_KEY,
-            // LegiScan used daily for change-hash detection (~51 getMasterList
-            // calls/day ≈ 1,530/month — ~15% of the 10K/month allowance that
-            // applies from 2026-10-01). Invalidates stale state text so our
+            // LegiScan used daily for change-hash detection (one getMasterList
+            // call per state polled: nightly in session, weekly otherwise; at
+            // most 51 a day). Invalidates stale state text so our
             // scrapers re-run on amended/substituted bills.
             legiscanApiKey: LEGISCAN_KEY,
           })
@@ -5281,8 +5292,11 @@ if (supabase) {
 //
 // Age buckets must match what the Profile UI offers. By default only the
 // middle high-school bucket is warmed; set PREWARM_AGE_BUCKETS (comma list of
-// 13-14,15-16,17-18) to warm more. LEGISCAN_PREWARM_ENABLED=false turns the
-// whole job off without a deploy (Railway env var).
+// 13-14,15-16,17-18) to warm more.
+//
+// OFF unless LEGISCAN_PREWARM_ENABLED=true. Nobody made by today's profile form
+// can read the feed keys it writes (ls-bills-…-15-16-US): the form sends a
+// numeric age and a state (ls-bills-…-16-CT). Fix the keys before turning it on.
 const PREWARM_ALL_AGE_BUCKETS = ['13-14', '15-16', '17-18']
 const PREWARM_DEFAULT_AGE_BUCKETS = ['15-16']
 const PREWARM_INTEREST_COMBOS = [
@@ -5295,7 +5309,7 @@ const PREWARM_INTEREST_COMBOS = [
 const PREWARM_SEARCH_TERMS_PER_COMBO = 6
 
 function prewarmEnabled() {
-  return String(process.env.LEGISCAN_PREWARM_ENABLED ?? 'true').trim().toLowerCase() !== 'false'
+  return String(process.env.LEGISCAN_PREWARM_ENABLED ?? '').trim().toLowerCase() === 'true'
 }
 
 function prewarmAgeBuckets() {
@@ -5310,6 +5324,12 @@ async function prewarmFeedCache() {
   const searchesBefore = lsMetrics.search
   if (!prewarmEnabled()) {
     const summary = { searches: 0, durationMs: 0, skippedBecauseDisabled: true }
+    console.log('[prewarm]', JSON.stringify(summary))
+    return summary
+  }
+
+  if (!await legiscanBackgroundAllowed()) {
+    const summary = { searches: 0, durationMs: 0, skippedForBudget: true }
     console.log('[prewarm]', JSON.stringify(summary))
     return summary
   }
@@ -5397,7 +5417,9 @@ async function prewarmFeedCache() {
 cron.schedule('0 11 * * 1-5', () => {
   recordJobRun('prewarm', prewarmFeedCache).catch(err => console.error('[prewarm] Unhandled error:', err))
 })
-console.log(`   Feed pre-warm cron: ✓ scheduled (weekdays 6:00 AM ET / 11:00 UTC; ${prewarmEnabled() ? `age buckets ${prewarmAgeBuckets().join(',')}` : 'DISABLED via LEGISCAN_PREWARM_ENABLED=false'})`)
+console.log(prewarmEnabled()
+  ? `   Feed pre-warm cron: ✓ scheduled (weekdays 6:00 AM ET / 11:00 UTC; age buckets ${prewarmAgeBuckets().join(',')})`
+  : '   Feed pre-warm cron: ✗ off (default; set LEGISCAN_PREWARM_ENABLED=true to run it)')
 
 // ─── Congress.gov featured-bills curation ───────────────────────────────────
 // Daily cron that fetches recently-updated bills from the Congress.gov API,
@@ -9135,6 +9157,7 @@ app.get('/api/admin/stats', requireAdmin, async (req, res) => {
 
     // API metrics (in-memory)
     stats.api.legiScan = { ...lsMetrics, _lastLog: undefined }
+    stats.api.legiScanMonth = legiscanMonthlyUsage()
     stats.api.anthropicCallsThisHour = _anthropicCallLog.length
     stats.api.anthropicHourlyCap = ANTHROPIC_HOURLY_CAP
 
@@ -9228,9 +9251,8 @@ app.get('/api/admin/quota', requireAdmin, async (req, res) => {
   const now = Date.now()
   res.json({
     legiscan: {
-      // Counted by the shared queue in api/legiscanClient.js for this process
-      // since `countingSince`. complete=false means the process restarted
-      // mid-month, so `count` is a lower bound for the month, not the total.
+      // `count` against `limit` is what the budget guard uses. See
+      // legiscanMonthlyUsage() for what it covers when persisted=false.
       monthToDate: legiscanMonthlyUsage(),
       minIntervalMs: LEGISCAN_MIN_INTERVAL_MS,
       // Legacy per-op counters since process start (server.js calls only).
@@ -9280,5 +9302,13 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
   await ensureBillTextCache()
 })
 
-process.on('SIGTERM', () => { console.log('[shutdown] SIGTERM received'); server.close(() => process.exit(0)) })
-process.on('SIGINT', () => { console.log('[shutdown] SIGINT received'); server.close(() => process.exit(0)) })
+function shutdown(signal) {
+  console.log(`[shutdown] ${signal} received`)
+  flushLegiscanUsage() // now, in case open connections outlast the grace period
+  server.close(async () => {
+    await flushLegiscanUsage() // calls made while draining
+    process.exit(0)
+  })
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGINT', () => shutdown('SIGINT'))
