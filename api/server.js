@@ -125,6 +125,7 @@ import { dirname, join } from 'path'
 import { deriveFederalProgress } from './federalProgress.js'
 import { currentFederalCongress, previousCongressToSync, congressFromLegiscanUrl, federalBillCongress } from './federalCongress.js'
 import { endedCongressStatus } from '../src/lib/billStage.js'
+import { checkFederalBookmarks, normalizeActionText, isRecentAction, legiscanLatestAction } from './bookmarkUpdates.js'
 
 // Read version from package.json so /api/version never drifts from what we
 // actually shipped. Previously this endpoint was hardcoded to 1.0.0 while
@@ -4972,7 +4973,8 @@ async function recordJobRun(jobName, fn) {
 
 // ─── Bill-update notification cron job ──────────────────────────────────────
 // Runs daily at 8:00 AM UTC. Checks each bookmarked bill for status changes
-// on Congress.gov and sends grouped email notifications via Resend.
+// (LegiScan-backed bills against LegiScan, other federal bills against our
+// synced Congress.gov rows) and sends each user one email and push for them all.
 
 async function checkBillUpdates() {
   if (!supabase) {
@@ -5089,9 +5091,10 @@ async function checkBillUpdates() {
         vetoed:       'Vetoed',
         failed:       'Failed',
       }
+      const latest = legiscanLatestAction(b)
       currentStatuses.set(billId, {
-        latestAction: b.last_action || b.status_desc || '',
-        latestActionDate: b.last_action_date || b.status_date || '',
+        latestAction: latest.text,
+        latestActionDate: latest.date,
         changeHash: b.change_hash || '',
         milestone: stageLabels[stage] || '',
       })
@@ -5106,11 +5109,10 @@ async function checkBillUpdates() {
   const userChanges = new Map() // userId → [{ ...billInfo, oldAction, newAction }]
   const bookmarkUpdates = []    // [{ id, last_known_action, change_hash }]
 
-  // Normalize action text for comparison so cosmetic LegiScan re-imports
-  // (whitespace, punctuation, casing) don't fire false-positive notifications.
-  const normAction = (s) => String(s || '').replace(/\s+/g, ' ').replace(/[.,;]+$/g, '').trim().toLowerCase()
-
   for (const bm of bookmarks) {
+    // Bookmarks without a LegiScan id belong to checkFederalBookmarks (5b),
+    // even if someone else saved the same bill_id with one.
+    if (!bm.bill_data?.bill?.legiscan_bill_id) continue
     const current = currentStatuses.get(bm.bill_id)
     if (!current) continue
 
@@ -5123,7 +5125,13 @@ async function checkBillUpdates() {
       continue
     }
 
-    if (newAction && normAction(newAction) !== normAction(oldAction)) {
+    if (newAction && normalizeActionText(newAction) !== normalizeActionText(oldAction)) {
+      // Old news is recorded, not announced: the same week's limit the federal
+      // path uses, so a baseline that sat stale for months can't send an email.
+      if (!isRecentAction(current.latestActionDate)) {
+        bookmarkUpdates.push({ id: bm.id, last_known_action: newAction, change_hash: current.changeHash })
+        continue
+      }
       const bill = bm.bill_data?.bill || {}
       const change = {
         type: bill.type || '?',
@@ -5145,13 +5153,15 @@ async function checkBillUpdates() {
     }
   }
 
-  // Also update change_hash for unchanged bills (seed the hash for future comparisons)
+  // Also update change_hash for unchanged bills (seed the hash for future
+  // comparisons). Only the hash: these updates run after the ones above, and
+  // writing bm.last_known_action back would undo the action just stored.
   for (const bm of bookmarks) {
     const legiscanId = bm.bill_data?.bill?.legiscan_bill_id
     if (!legiscanId) continue
     const currentHash = masterListHashes.get(String(legiscanId))
     if (currentHash && !bm.change_hash) {
-      bookmarkUpdates.push({ id: bm.id, last_known_action: bm.last_known_action, change_hash: currentHash })
+      bookmarkUpdates.push({ id: bm.id, change_hash: currentHash })
     }
   }
 
@@ -5170,9 +5180,26 @@ async function checkBillUpdates() {
 
   logLsMetrics('checkBillUpdates')
 
+  // 5b. Federal bookmarks without a LegiScan id, from the synced `bills` table.
+  // Their baselines are stored before anything is sent, and their changes join
+  // the same per-user lists. A failure here must not cost the emails above.
+  let federal = null
+  try {
+    const { changes, stats } = await checkFederalBookmarks(supabase, bookmarks)
+    federal = stats
+    for (const { userId, change } of changes) {
+      if (!userChanges.has(userId)) userChanges.set(userId, [])
+      userChanges.get(userId).push(change)
+    }
+    console.log('[cron] Federal bookmarks:', JSON.stringify(stats))
+  } catch (err) {
+    console.error('[cron] Federal bookmark check failed:', err.message)
+  }
+
   // 6. Send emails to users with changes (respecting notification preferences)
   let emailsSent = 0
   let emailsFailed = 0
+  const siteUrl = (process.env.FRONTEND_URL || 'https://capitolkey.org').replace(/\/$/, '')
   if (!resend) console.log('[cron] Email sending skipped — Resend not configured')
   for (const [userId, changes] of resend ? userChanges : []) {
     try {
@@ -5192,7 +5219,7 @@ async function checkBillUpdates() {
       const { subject, html } = billUpdateEmail(
         user.user_metadata?.full_name || user.user_metadata?.name || '',
         changes,
-        FRONTEND_URL,
+        siteUrl,
       )
 
       await resend.emails.send({
@@ -5286,7 +5313,7 @@ async function checkBillUpdates() {
   }
 
   console.log(`[cron] Bill check complete. ${bookmarkUpdates.length} bookmarks updated, ${emailsSent} emails sent, ${pushSent} push notifications sent.`)
-  return { bookmarksChecked: bookmarks.length, bookmarksUpdated: bookmarkUpdates.length, emailsSent, pushSent }
+  return { bookmarksChecked: bookmarks.length, bookmarksUpdated: bookmarkUpdates.length, federal, emailsSent, pushSent }
 }
 
 // Schedule: daily at 8:00 AM UTC (needs Supabase; Resend and FCM are optional)
@@ -5846,8 +5873,8 @@ async function fetchBillTextFromLegiScan(legiscanBillId, existingBillData = null
     // bill.title interpolation — see C1 in audit).
     const canonicalMeta = {
       title: billData.bill?.title || '',
-      latestAction: billData.bill?.last_action || billData.bill?.status_desc || '',
-      latestActionDate: billData.bill?.last_action_date || billData.bill?.status_date || '',
+      latestAction: legiscanLatestAction(billData.bill).text,
+      latestActionDate: legiscanLatestAction(billData.bill).date,
       legiscanBillId: billData.bill?.bill_id || legiscanBillId,
     }
     const texts = (billData.bill?.texts || []).filter(t => t.doc_id)
