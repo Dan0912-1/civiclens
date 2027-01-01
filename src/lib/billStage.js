@@ -183,3 +183,64 @@ export function stageDisplayLabel(stage, versions = null, labels = null) {
   if (amended) return amendedStageBadge(amended)
   return (labels && n && labels[n]) || null
 }
+
+// ─── Federal bills whose Congress has ended ──────────────────────────────────
+//
+// A bill dies with its Congress, but no action is ever recorded for it: its
+// stored stage stays "in committee" or "passed one chamber" for good. This is
+// worked out when a stage is shown, from the bill's Congress and the clock.
+// Never store it: bills.status_stage and the bill-update job (api/server.js
+// checkBillUpdates) must not see a change that didn't happen.
+
+// Days after a Congress ends during which the President may still sign its
+// bills. Same as PREVIOUS_CONGRESS_SYNC_DAYS (api/federalCongress.js), the
+// days late signatures are still synced.
+export const SIGNING_WINDOW_DAYS = 60
+
+// The Nth Congress ends at noon Eastern (17:00 UTC) on Jan 3 of 1789 + 2N.
+function congressEnd(congress) {
+  return Date.UTC(1789 + 2 * congress, 0, 3, 17)
+}
+
+function ordinal(n) {
+  const suffix = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'
+  return `${n}${suffix}`
+}
+
+// Last actions that can follow the second chamber's final vote without saying
+// so; the stage only catches up at "Presented to President".
+const MAY_HAVE_CLEARED_RE = /motion\s+to\s+reconsider|title\s+of\s+the\s+measure|agreed\s+to\s+without\s+objection|cleared\s+for/i
+
+/**
+ * What to show for a federal bill whose Congress has ended without it becoming
+ * law: { dead, label, outcomes }, where `outcomes` replaces outcomeLabels().
+ * Null when the usual wording still holds: a Congress still in session, a
+ * state bill (no Congress), a law, a veto, an adopted resolution (it never
+ * needed a signature), or a bill that may still be signed.
+ */
+export function endedCongressStatus({ congress, type, stage, textVersion, latestAction } = {}, now = Date.now()) {
+  const n = Number(congress)
+  if (!Number.isInteger(n) || n <= 0) return null
+  const end = congressEnd(n)
+  if (Number(now) < end) return null
+  const s = normalizeStage(stage)
+  if (!s || STAGE_TO_DOT[s] === 5) return null
+
+  const t = String(type ?? '').toLowerCase().replace(/[^a-z]/g, '')
+  if (/^[hs]res$/.test(t) && PAST_ONE_CHAMBER.has(s)) return null
+  if (/^[hs]conres$/.test(t) && s === 'passed_both') return null
+
+  const canBeSigned = Number(now) < end + SIGNING_WINDOW_DAYS * 86400000
+  if (s === 'passed_both') {
+    if (!canBeSigned) {
+      return { dead: true, label: `Did not become law in the ${ordinal(n)} Congress`, outcomes: { passes: 'If it had become law', fails: 'What stays in place' } }
+    }
+    // Not called dead: the stored text version can lag the final vote. But
+    // "must agree next" no longer holds either.
+    return amendedStageFor(s, { textVersion, latestAction })
+      ? { dead: false, label: 'Passed both chambers in different versions', outcomes: { passes: 'If it becomes law', fails: 'If it doesn’t become law' } }
+      : null
+  }
+  if (canBeSigned && MAY_HAVE_CLEARED_RE.test(String(latestAction || ''))) return null
+  return { dead: true, label: `Did not pass before the ${ordinal(n)} Congress ended`, outcomes: { passes: 'If it had passed', fails: 'What stays in place' } }
+}

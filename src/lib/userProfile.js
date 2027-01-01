@@ -257,14 +257,14 @@ export async function getBookmarks(userId) {
     if (legiscanIds.length) {
       const { data } = await supabase
         .from('bills')
-        .select('legiscan_bill_id, status_stage, text_version, latest_action')
+        .select('legiscan_bill_id, status_stage, text_version, latest_action, latest_action_date')
         .in('legiscan_bill_id', legiscanIds)
       for (const row of (data || [])) stageByLegiscan.set(row.legiscan_bill_id, row)
     }
     if (congressIds.length) {
       const { data } = await supabase
         .from('bills')
-        .select('congress_bill_id, status_stage, text_version, latest_action')
+        .select('congress_bill_id, status_stage, text_version, latest_action, latest_action_date')
         .in('congress_bill_id', congressIds)
       for (const row of (data || [])) stageByCongress.set(row.congress_bill_id, row)
     }
@@ -281,7 +281,7 @@ export async function getBookmarks(userId) {
       const current = row?.status_stage || null
       bm.current_status_stage = current
       // For the "passed in different versions" label (src/lib/billStage.js).
-      bm.current_stage_versions = row ? { textVersion: row.text_version, latestAction: row.latest_action } : null
+      bm.current_stage_versions = row ? { textVersion: row.text_version, latestAction: row.latest_action, latestActionDate: row.latest_action_date } : null
       // Compare via the canonical vocabulary — legacy bookmarks may have
       // saved a number (1..5) while bills.status_stage is always a string,
       // so raw !== comparison was firing false-positive staleness banners.

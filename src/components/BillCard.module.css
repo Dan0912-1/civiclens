@@ -160,6 +160,11 @@
   margin-left: var(--space-1);
 }
 
+/* "Did not pass before the 119th Congress ended" needs two lines there. */
+.miniStageLabelLong {
+  white-space: normal;
+}
+
 /* Title */
 .title {
   font-family: var(--font-display);

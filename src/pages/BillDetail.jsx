@@ -22,7 +22,7 @@ import { billHref, congressGovUrl, congressGovTextUrl, isRepFinderUrl, dropLinks
 import RepsPanel from '../components/RepsPanel'
 import BillQA from '../components/BillQA'
 import OfficialSummary, { OfficialSummarySkeleton } from '../components/OfficialSummary'
-import { stageToDot, stageLabels, outcomeLabels, billWithDetailStage } from '../lib/billStage'
+import { stageToDot, stageLabels, outcomeLabels, billWithDetailStage, endedCongressStatus } from '../lib/billStage'
 import { isReadBillAction, splitActionText } from '../lib/actionLinks'
 import { describeLatestAction } from '../lib/actionDate'
 import { formatBillText } from '../lib/billText'
@@ -946,6 +946,17 @@ export default function BillDetail() {
   const stageVersions = detail?.textVersion
     ? { textVersion: detail.textVersion, latestAction: detail.latestAction?.text ?? detail.latestAction }
     : null
+  // A federal bill whose Congress ended without it becoming law.
+  const endedStatus = isStateBillPage ? null : endedCongressStatus({
+    congress: detail?.congress || bill?.congress || congress,
+    type: detail?.type || type,
+    stage: detail?.statusStage || bill?.statusStage,
+    textVersion: detail?.textVersion,
+    // LegiScan's short status ("Engrossed") can stand in for the latest
+    // action, so the newest history entry goes along.
+    latestAction: [detail?.history?.slice(-1)[0]?.action, detail?.latestAction?.text, headerAction?.text].filter(Boolean).join(' '),
+  })
+  const outcomes = endedStatus?.outcomes || outcomeLabels(detail?.statusStage || bill?.statusStage, stageVersions)
 
   // "What this bill does" for every visitor, profile or not: a few sentences
   // of the official summary the detail API already sends. Personalization
@@ -1221,8 +1232,8 @@ export default function BillDetail() {
               {/* Passed in different versions (HR 2347): say who still has
                   to agree, so "Passed both" doesn't read as "at the
                   President". The sentence comes from the API (stageNote). */}
-              {detail.stageNote && (
-                <p className={styles.stageNote}>{detail.stageNote}</p>
+              {(endedStatus || detail.stageNote) && (
+                <p className={styles.stageNote}>{endedStatus?.label || detail.stageNote}</p>
               )}
 
             {detail.history?.length > 0 && (
@@ -1288,11 +1299,11 @@ export default function BillDetail() {
 
               <div className={styles.scenarios}>
                 <div className={styles.scenario}>
-                  <h3 className={styles.scenarioLabel}>{outcomeLabels(detail?.statusStage || bill?.statusStage, stageVersions).passes}</h3>
+                  <h3 className={styles.scenarioLabel}>{outcomes.passes}</h3>
                   <p>{analysis.if_it_passes}</p>
                 </div>
                 <div className={styles.scenario}>
-                  <h3 className={styles.scenarioLabel}>{outcomeLabels(detail?.statusStage || bill?.statusStage, stageVersions).fails}</h3>
+                  <h3 className={styles.scenarioLabel}>{outcomes.fails}</h3>
                   <p>{analysis.if_it_fails}</p>
                 </div>
               </div>

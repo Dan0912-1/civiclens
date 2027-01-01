@@ -118,6 +118,7 @@ import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
 import { deriveFederalProgress } from './federalProgress.js'
 import { currentFederalCongress, previousCongressToSync, congressFromLegiscanUrl, federalBillCongress } from './federalCongress.js'
+import { endedCongressStatus } from '../src/lib/billStage.js'
 
 // Read version from package.json so /api/version never drifts from what we
 // actually shipped. Previously this endpoint was hardcoded to 1.0.0 while
@@ -2007,6 +2008,22 @@ function legiscanOrigin(b) {
   return prefix.startsWith('S') ? 'Senate' : prefix ? 'House' : null
 }
 
+// How to show a federal bill whose Congress ended without it becoming law, or
+// null (src/lib/billStage.js). Display only: never written to status_stage,
+// never read by checkBillUpdates.
+function endedStatus(bill, stage) {
+  if (!bill || bill.isStateBill) return null
+  return endedCongressStatus({
+    congress: bill.congress,
+    type: bill.type,
+    stage,
+    textVersion: bill.textVersion,
+    // LegiScan's short status ("Engrossed") can stand in for the latest
+    // action, so the newest history entry goes along.
+    latestAction: [bill.history?.at(-1)?.action, bill.latestAction?.text ?? bill.latestAction].filter(Boolean).join(' '),
+  })
+}
+
 // The stage for a bill built from a stored bills row.
 function rowStage(row) {
   return deriveStage({
@@ -2314,7 +2331,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
             result.bill.textVersion = tv?.text_version || null
           } catch { /* the badge falls back to "Passed both chambers" */ }
         }
-        result.bill.stageNote = stageBadge(result.bill.statusStage, type, { textVersion: result.bill.textVersion, latestAction: result.bill.latestAction.text }).note || null
+        result.bill.stageNote = endedStatus(result.bill, result.bill.statusStage)?.label || stageBadge(result.bill.statusStage, type, { textVersion: result.bill.textVersion, latestAction: result.bill.latestAction.text }).note || null
       }
 
       setCache(billCacheKey, result)
@@ -2434,7 +2451,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       // Last resort so the field is never blank: the earliest date we know of.
       if (!bill.introducedDate) bill.introducedDate = row.latest_action_date || ''
       // "Senate amendment pending in the House" needs the long form somewhere.
-      bill.stageNote = stageBadge(bill.statusStage, bill.originChamber || type, { textVersion: bill.textVersion, latestAction: bill.latestAction.text }).note || null
+      bill.stageNote = endedStatus(bill, bill.statusStage)?.label || stageBadge(bill.statusStage, bill.originChamber || type, { textVersion: bill.textVersion, latestAction: bill.latestAction.text }).note || null
       // HR 1's official summary is 169,000 characters, and this payload was
       // ~170 KB for it. The page shows a few sentences (src/lib/billSummary.js)
       // and links out for the rest, so send the first ~6,000 characters, cut
@@ -2997,10 +3014,16 @@ async function textVersionTags(bills) {
 //   passed_one  — passed one chamber, other chamber still debating
 //   passed_both — passed both chambers, awaiting executive signature
 //   enacted     — signed into law / became law without signature
-//   dead        — vetoed, failed, withdrawn, tabled
+//   dead        — vetoed, failed, withdrawn, tabled, or its Congress ended
 // Values align with billSync.normalizeStatus() so cache keys match the DB
 // status_stage column 1:1 when the bill record carries an explicit stage.
 function billStatusBucket(bill) {
+  const bucket = recordedStatusBucket(bill)
+  // A bill that died with its Congress gets a new summary, not the cached
+  // "if it passes" one.
+  return endedStatus(bill, bucket === 'pending' ? 'introduced' : bucket)?.dead ? 'dead' : bucket
+}
+function recordedStatusBucket(bill) {
   if (!bill) return 'pending'
   const s = typeof bill.statusStage === 'string' ? bill.statusStage.toLowerCase() : ''
   if (s === 'enacted' || s === 'signed') return 'enacted'
@@ -3214,13 +3237,18 @@ const OUTCOME_PROMPTS = {
 // The prompt and the tense guard (personalizeGuards.js) both read this.
 function outcomeBucket(bill) {
   const stage = deriveStage({ storedStage: bill.statusStage, lastAction: bill.latestAction, originChamber: bill.originChamber || bill.type })
-  return billStatusBucket({ statusStage: stage })
+  return billStatusBucket({ ...bill, statusStage: stage })
 }
 // bill.textVersion (set from the fetched text, not the client) adds the
 // "passed in different versions" line: the next step for HR 2347 was the
 // House agreeing to the Senate substitute, not a signature.
 function outcomePromptLine(bill) {
   const bucket = outcomeBucket(bill)
+  const ended = endedStatus(bill, deriveStage({ storedStage: bill.statusStage, lastAction: bill.latestAction, originChamber: bill.originChamber || bill.type }))
+  if (ended?.dead) {
+    return `- Stage for the outcome fields: ${ended.label}, so it can no longer pass. "if_it_passes" = what would have changed; "if_it_fails" = what stays in place now. Don't say it could still pass, and don't suggest asking anyone to vote on it.`
+  }
+  if (ended) return `- Stage for the outcome fields: ${OUTCOME_PROMPTS.passed_both}\n- Where it stands: ${ended.label}, and the ${bill.congress}th Congress has ended.`
   const amended = bucket === 'passed_both' ? amendedStageLine(bill.textVersion, bill.latestAction) : null
   const line = `- Stage for the outcome fields: ${OUTCOME_PROMPTS[bucket] || OUTCOME_PROMPTS.pending}`
   return amended ? `${line}\n- Where it stands: ${amended} Don't say it is waiting on the President.` : line
@@ -4230,6 +4258,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
     if (substitute && !blocks.replaced) {
       contextNote += ' This version replaced the bill\'s earlier text in full ("strike all after the enacting clause"). Describe only the text below.'
     }
+    const ended = endedStatus({ ...trustedBill, textVersion: billData?.version }, deriveStage({ storedStage: trustedBill.statusStage, lastAction: trustedBill.latestAction, originChamber: trustedBill.originChamber || trustedBill.type }))
     const billLines = [
       `- Bill: ${trustedBill.type.toUpperCase()} ${trustedBill.number} (${trustedBill.isStateBill ? `${trustedBill.state} State Legislature` : `${trustedBill.congress}th Congress`})`,
       `- Title: ${trustedBill.title || 'Not available'}`,
@@ -4237,7 +4266,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
       latestActionPromptLines(trustedBill),
       // The stored text version can say more than the stage bucket: a
       // bill passed in two different versions isn't headed to the President.
-      `- Current stage: ${((bucket === 'passed_both' || bucket === 'passed_one') && amendedStageLine(billData?.version, trustedBill.latestAction)) || ASK_STAGE_LABELS[bucket]}`,
+      `- Current stage: ${(ended && `${ended.label}. That Congress is over${ended.dead ? ', so the bill can no longer pass' : ''}`) || ((bucket === 'passed_both' || bucket === 'passed_one') && amendedStageLine(billData?.version, trustedBill.latestAction)) || ASK_STAGE_LABELS[bucket]}`,
       // Without it the model writes "takes effect October 1" about a date
       // that has already passed.
       `- Today's date: ${new Date().toISOString().slice(0, 10)}`,
@@ -5428,19 +5457,45 @@ function normaliseCongressGovType(raw) {
 async function refreshCuratedBills() {
   if (!supabase || !CONGRESS_API_KEY) return { skipped: 'no_supabase_or_congress_key' }
   const congress = currentFederalCongress()
-  console.log(`[congress-cron] Refreshing curated bills for ${congress}th Congress...`)
+  // Early in a new Congress its list is short or empty, and the last one's
+  // bills can still be signed, so both are refreshed.
+  const previousCongress = previousCongressToSync()
+  const congresses = [congress, previousCongress].filter(Boolean)
+  console.log(`[congress-cron] Refreshing curated bills for Congress ${congresses.join(' and ')}...`)
 
-  // 1. Fetch the 50 most recently updated bills
-  let bills = []
-  try {
-    const listUrl = `${CONGRESS_BASE}/bill/${congress}?api_key=${CONGRESS_API_KEY}&sort=updateDate+desc&limit=50&offset=0&format=json`
-    const resp = await fetch(listUrl)
-    if (!resp.ok) throw new Error(`Congress.gov list: ${resp.status}`)
-    const data = await resp.json()
-    bills = data.bills || []
-  } catch (err) {
-    console.error('[congress-cron] Failed to fetch bill list:', err.message)
-    throw err
+  // 1. Fetch the 50 most recently updated bills of each Congress
+  const bills = []
+  const listErrors = []
+  for (const c of congresses) {
+    try {
+      const listUrl = `${CONGRESS_BASE}/bill/${c}?api_key=${CONGRESS_API_KEY}&sort=updateDate+desc&limit=50&offset=0&format=json`
+      const resp = await fetch(listUrl)
+      if (!resp.ok) throw new Error(`Congress.gov list: ${resp.status}`)
+      const data = await resp.json()
+      bills.push(...(data.bills || []).map(b => ({ ...b, congress: c })))
+    } catch (err) {
+      console.error(`[congress-cron] Failed to fetch bill list for Congress ${c}:`, err.message)
+      listErrors.push(err)
+    }
+  }
+  if (listErrors.length === congresses.length) throw listErrors[0]
+
+  // The homepage can still show last-Congress rows that have dropped out of
+  // those 50; refresh them too, so a late signature or final vote shows up.
+  if (previousCongress) {
+    const { data: shown, error } = await supabase
+      .from('curated_bills')
+      .select('congress, bill_type, bill_number, api_url')
+      .eq('congress', previousCongress)
+      .gte('latest_action_date', featuredCutoff())
+      .order('latest_action_date', { ascending: false })
+      .limit(FEATURED_ROW_LIMIT)
+    if (error) console.error('[congress-cron] Could not list shown last-Congress bills:', error.message)
+    const listed = new Set(bills.map(b => `${b.congress}-${normaliseCongressGovType(b.type)}-${b.number}`))
+    for (const r of shown || []) {
+      if (!r.api_url || listed.has(`${r.congress}-${normaliseCongressGovType(r.bill_type)}-${r.bill_number}`)) continue
+      bills.push({ url: r.api_url, type: r.bill_type, number: r.bill_number, congress: r.congress })
+    }
   }
 
   if (!bills.length) {
@@ -5473,8 +5528,8 @@ async function refreshCuratedBills() {
       const apiUrl = entry.url || ''
 
       rows.push({
-        id: `${billType}${billNumber}-${congress}`,
-        congress,
+        id: `${billType}${billNumber}-${entry.congress}`,
+        congress: entry.congress,
         bill_type: billType,
         bill_number: billNumber,
         title: b.title || '',
@@ -5526,7 +5581,7 @@ async function refreshCuratedBills() {
   const cats = {}
   for (const r of unique) cats[r.interest_category] = (cats[r.interest_category] || 0) + 1
   console.log(`[congress-cron] Upserted ${unique.length} bills (${rows.length - unique.length} dupes skipped). Categories: ${JSON.stringify(cats)}`)
-  return { congress, fetched: bills.length, upserted: unique.length, dupesSkipped: rows.length - unique.length, categories: cats }
+  return { congress, fetched: bills.length, upserted: unique.length, dupesSkipped: rows.length - unique.length, categories: cats, ...(listErrors.length ? { listErrors: listErrors.map(e => e.message) } : {}) }
 }
 
 if (supabase && CONGRESS_API_KEY) {
@@ -6516,7 +6571,7 @@ function computeBillScore(bill, { interestTerms, interactionMap, discoveryTermSe
   }
 
   // MomentumScore (0–1): bills further in the legislative process are more impactful
-  const momentumScore = STATUS_MOMENTUM[bill.statusStage] || 0.3
+  const momentumScore = endedStatus(bill, bill.statusStage)?.dead ? STATUS_MOMENTUM.failed : STATUS_MOMENTUM[bill.statusStage] || 0.3
 
   const total = (interestScore * SCORE_WEIGHTS.interest)
     + (freshnessScore * SCORE_WEIGHTS.freshness)
@@ -6784,6 +6839,11 @@ async function ensureBillTextCache() {
 // populated from the Congress.gov API by an upstream job. This endpoint just
 // scores, diversifies, and picks the top 3 — no extra cron or API key needed.
 
+const FEATURED_ROW_LIMIT = 120
+// "Moving this week" only takes bills with an action in the last 14 days.
+function featuredCutoff() {
+  return new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10)
+}
 const FEATURED_CACHE_TTL = 1000 * 60 * 15 // 15 min — scoring is cheap, curated_bills changes slowly
 
 // Map curated_bills.interest_category → display topic tag
@@ -6829,6 +6889,8 @@ function transformCuratedBill(row) {
 // (api/billStatus.js), not a separate regex. HR 2347 read "In Congress" here.
 function deriveStatusLabel(bill) {
   const stage = deriveStage({ storedStage: bill.statusStage, lastAction: bill.latestAction, originChamber: bill.originChamber || bill.type })
+  const ended = endedStatus(bill, stage)
+  if (ended) return { label: ended.label, kind: 'committee', stage, dead: ended.dead }
   return { ...stageBadge(stage, bill.originChamber || bill.type), stage }
 }
 
@@ -6866,18 +6928,17 @@ async function buildFeaturedBills() {
   // latest_action_date (actual legislative action) rather than update_date
   // (Congress.gov record-touch), and apply a hard 14-day cutoff so bills that
   // Congress.gov merely re-indexed don't surface as "Moving this week".
-  const movingCutoff = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10)
   const { data, error } = await supabase
     .from('curated_bills')
     .select('*')
-    .gte('latest_action_date', movingCutoff)
+    .gte('latest_action_date', featuredCutoff())
     .order('latest_action_date', { ascending: false })
-    .limit(120)
+    .limit(FEATURED_ROW_LIMIT)
   if (error || !data || !data.length) return null
 
   // Transform, score, and dedupe by (type, number, congress)
   const seen = new Set()
-  const scored = []
+  let scored = []
   for (const row of data) {
     const bill = transformCuratedBill(row)
     const id = `${bill.congress}-${bill.type}-${bill.number}`
@@ -6888,9 +6949,13 @@ async function buildFeaturedBills() {
       bill,
       topicTag,
       civicScore: computeCivicImpactScore(bill, topicTag),
+      dead: !!deriveStatusLabel(bill).dead,
     })
   }
-  scored.sort((a, b) => b.civicScore - a.civicScore)
+  // Bills that died with the last Congress only fill slots live ones can't.
+  scored.sort((a, b) => a.dead - b.dead || b.civicScore - a.civicScore)
+  const live = scored.filter(item => !item.dead)
+  if (live.length >= 3) scored = live
 
   // Topic diversity: prefer 3 different topics
   const top3 = []

@@ -6,7 +6,7 @@ import { makeBillId } from '../lib/billId'
 import { stateNameFor } from '../lib/usStates'
 import { billHref, isRepFinderUrl, dropLinks } from '../lib/billUrl'
 import RepsPanel from './RepsPanel'
-import { stageToDot, stageLabels, outcomeLabels } from '../lib/billStage'
+import { stageToDot, stageLabels, outcomeLabels, endedCongressStatus } from '../lib/billStage'
 import { haptic } from '../lib/haptics'
 import { nameBillTitle } from '../lib/viewTransition'
 import { splitActionText } from '../lib/actionLinks'
@@ -78,7 +78,7 @@ function shareBill(bill, analysis) {
 // Memoized — parents pass stable callback references so cards don't
 // re-render on every personalization-wave state update. Callbacks receive
 // (billId, bill, analysis) / (bill) so parents don't need per-card closures.
-export default memo(function BillCard({ bill, analysis, isBookmarked = false, onToggleBookmark, onTrackInteraction, personalizationFailed = false, onPersonalize, personalizing = false }) {
+export default memo(function BillCard({ bill, analysis, isBookmarked = false, onToggleBookmark, onTrackInteraction, personalizationFailed = false, onPersonalize, personalizing = false, stageMayBeOld = false }) {
   const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
@@ -95,6 +95,16 @@ export default memo(function BillCard({ bill, analysis, isBookmarked = false, on
   const versions = bill.textVersion
     ? { textVersion: bill.textVersion, latestAction: bill.latestAction?.text ?? bill.latestAction }
     : null
+  // A federal bill whose Congress ended without it becoming law. Not claimed
+  // from a saved copy of the stage (`stageMayBeOld`): it may be law by now.
+  const ended = bill.isStateBill || stageMayBeOld ? null : endedCongressStatus({
+    congress: bill.congress,
+    type: bill.type,
+    stage: bill.statusStage,
+    textVersion: bill.textVersion,
+    latestAction: bill.latestAction?.text ?? bill.latestAction,
+  })
+  const outcomes = ended?.outcomes || outcomeLabels(bill.statusStage, versions)
   const contactLabel = bill.isStateBill
     ? 'Contact state legislators'
     : String(bill.type || '').toLowerCase().startsWith('s')
@@ -189,12 +199,13 @@ export default memo(function BillCard({ bill, analysis, isBookmarked = false, on
       {stageToDot(bill.statusStage) > 0 && (() => {
         const n = stageToDot(bill.statusStage)
         const labels = stageLabels(bill.statusStage, bill.originChamber || bill.type, versions)
+        const label = ended?.label || labels[n - 1]
         return (
-          <div className={styles.miniProgress} title={labels[n - 1]}>
+          <div className={styles.miniProgress} title={label}>
             {[1,2,3,4,5].map(s => (
               <div key={s} className={`${styles.miniDot} ${n >= s ? styles.miniDotReached : ''} ${n === s ? styles.miniDotCurrent : ''}`} />
             ))}
-            <span className={styles.miniStageLabel}>{labels[n - 1]}</span>
+            <span className={`${styles.miniStageLabel} ${ended ? styles.miniStageLabelLong : ''}`}>{label}</span>
           </div>
         )
       })()}
@@ -275,11 +286,11 @@ export default memo(function BillCard({ bill, analysis, isBookmarked = false, on
           {expanded && (
             <div className={styles.detail}>
               <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}>{outcomeLabels(bill.statusStage, versions).passes}</div>
+                <div className={styles.scenarioLabel}>{outcomes.passes}</div>
                 <p>{analysis.if_it_passes}</p>
               </div>
               <div className={styles.scenario}>
-                <div className={styles.scenarioLabel}><Icon name="pause" size={14} className={styles.scenarioIcon} />{outcomeLabels(bill.statusStage, versions).fails}</div>
+                <div className={styles.scenarioLabel}><Icon name="pause" size={14} className={styles.scenarioIcon} />{outcomes.fails}</div>
                 <p>{analysis.if_it_fails}</p>
               </div>
 

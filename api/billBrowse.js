@@ -16,7 +16,7 @@ import {
 } from './billSearch.js'
 import { US_STATE_NAMES, stateBillPath, sessionPhrase } from './stateBills.js'
 import { deriveStage } from './billStatus.js'
-import { stageDisplayLabel } from '../src/lib/billStage.js'
+import { stageDisplayLabel, endedCongressStatus } from '../src/lib/billStage.js'
 
 export const BROWSE_PAGE_SIZE = 24
 const MAX_OFFSET = 2400 // 100 pages of 24; deeper than anyone scrolls
@@ -132,6 +132,10 @@ export function buildBillView(row, explainer) {
   const stage = row.status_stage || row.latest_action
     ? deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.origin_chamber || row.bill_type })
     : ''
+  // A bill whose Congress ended without it becoming law.
+  const ended = isFederal
+    ? endedCongressStatus({ congress: parseInt(row.congress_bill_id, 10), type: row.bill_type, stage, textVersion: row.text_version, latestAction: row.latest_action })
+    : null
   const summarySrc = (explainer?.summary || row.crs_summary || row.description || '').trim()
   // State rows often repeat the title as the description; don't show it twice.
   const summary = summarySrc && summarySrc.toLowerCase() !== title.toLowerCase()
@@ -152,7 +156,7 @@ export function buildBillView(row, explainer) {
     statusStage: stage,
     // "Senate amendment pending in the House" for a bill passed in different
     // versions (src/lib/billStage.js), else the usual stage label.
-    statusLabel: (stage && stageDisplayLabel(stage, { textVersion: row.text_version, latestAction: row.latest_action }, BROWSE_STAGE_LABELS)) || '',
+    statusLabel: ended?.label || (stage && stageDisplayLabel(stage, { textVersion: row.text_version, latestAction: row.latest_action }, BROWSE_STAGE_LABELS)) || '',
     chamber: row.origin_chamber || '',
     latestActionDate: row.latest_action_date ? String(row.latest_action_date).slice(0, 10) : '',
     topics: Array.isArray(row.topics) ? row.topics : [],
