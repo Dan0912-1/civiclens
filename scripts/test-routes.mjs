@@ -335,6 +335,20 @@ test('/classroom has the agreed copy', () => {
   assert.match(h.body, /Sign in to create a class/)
   assert.match(h.body, /Join with code/)
 })
+test('/classroom shows returning visitors the loading message, and everyone else the introduction', () => {
+  const { html } = head(resolve('/classroom').file)
+  // Hidden unless classroom-guard.js says otherwise.
+  const [, loading] = html.match(/<\/main><div data-returning hidden>(<main[\s\S]*?<\/main>)<\/div>/)
+  assert.match(loading, /Loading classrooms\.\.\./)
+  assert.equal(html.match(/Loading classrooms/g).length, 1)
+  assert.match(html, /<div[^>]*data-nav-auth[^>]*><button[^>]*>Sign in<\/button>/)
+  // Every rule needs the guard's class and stops at the HTML React replaces.
+  const rules = [...html.matchAll(/^\s*(\S.*?) \{ [^}]+ \}$/gm)].map((m) => m[1]).filter((s) => s.includes('ck-has-classes'))
+  assert.equal(rules.length, 3)
+  for (const rule of rules) assert.match(rule, /^\.ck-has-classes \[data-static\] /)
+  assert.ok(html.indexOf('classroom-guard.js') < html.indexOf('</head>'))
+  assert.ok(!head(resolve('/about').file).html.includes('ck-has-classes'))
+})
 test('404 page is useful and stays out of search', () => {
   const h = head(resolve('/nope').file)
   assert.equal(h.title, 'Page not found | CapitolKey')

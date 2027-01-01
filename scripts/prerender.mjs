@@ -52,7 +52,7 @@ await build({
   },
   ssr: { noExternal: true },
 })
-const { renderPage, routeMeta, socialTitle, PUBLIC_PAGES, NOT_FOUND_META, TOPIC_SLUGS } =
+const { renderPage, renderClassroomsLoading, routeMeta, socialTitle, PUBLIC_PAGES, NOT_FOUND_META, TOPIC_SLUGS } =
   await import(pathToFileURL(join(SSR_OUT, 'entry.mjs')))
 
 // ── <head> ──────────────────────────────────────────────────────────────────
@@ -156,17 +156,34 @@ const SOURCES = {
   '/topics': 'TopicsIndex', '/contact': 'Contact', '/privacy': 'Privacy', '/terms': 'Terms',
 }
 
+// /classroom is built signed out. Someone with a saved sign-in or joined
+// classes gets the app's own loading message instead of the introduction, and
+// no sign-in buttons: public/classroom-guard.js sets the class before the page
+// draws. Everything here sits inside [data-static], which React replaces.
+// The buttons keep their space (visibility), so nothing moves.
+const CLASSROOM_HEAD = [
+  `<style>
+      .ck-has-classes [data-static] #main-content > main { display: none }
+      .ck-has-classes [data-static] [data-returning] { display: block }
+      .ck-has-classes [data-static] [data-nav-auth] { visibility: hidden }
+    </style>`,
+  '<script src="/classroom-guard.js"></script>',
+]
+async function withClassroomsLoading(body) {
+  const loading = `<div data-returning hidden>${await renderClassroomsLoading()}</div>`
+  return swap(body, /<\/main>/, `</main>${loading}`)
+}
+
 for (const path of Object.keys(PUBLIC_PAGES)) {
   if (!SOURCES[path]) throw new Error(`[prerender] no source file listed for ${path}`)
-  const body = await renderPage(path)
+  let body = await renderPage(path)
+  if (path === '/classroom') body = await withClassroomsLoading(body)
   if (!/<h1[\s>]/.test(body)) throw new Error(`[prerender] ${path} rendered without a heading`)
   await write(`prerender${path}.html`, page({
     meta: routeMeta(path),
     source: `src/pages/${SOURCES[path]}.jsx`,
     body,
-    head: path === '/classroom'
-      ? ['<style>.ck-has-classes [data-static] main { visibility: hidden }</style>', '<script src="/classroom-guard.js"></script>']
-      : [],
+    head: path === '/classroom' ? CLASSROOM_HEAD : [],
   }))
 }
 
