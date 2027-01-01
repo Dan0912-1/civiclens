@@ -28,6 +28,7 @@ import { supabaseUsageStore } from './legiscanBudget.js'
 import { pickBillContent, extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale, textIsWholeSubstitute } from './billExcerpt.js'
 import { deriveStage, stageBadge, alignOutcomeDates, isEnactedAction, stageToWriteBack, introducedDateFallback } from './billStatus.js'
 import { createCrsResolver } from './crsFreshness.js'
+import { deduplicateCompanionBills } from './companionBills.js'
 import { FEED_TOPICS_MAX_WORDS, buildFeedProfile, feedBillTopics, feedCacheKey, feedReaderBlock, feedReaderHash } from './feedExplanations.js'
 import { findOverreach, overreachCorrection, overreachLabel, repairOverreach } from './personalizeGuards.js'
 import { loadPDFParse } from './pdfLoader.js'
@@ -6295,52 +6296,6 @@ async function prefetchBillTexts(bills, { concurrency = 3 } = {}) {
   await Promise.all(
     Array.from({ length: Math.min(PREFETCH_CONCURRENCY, bills.length) }, worker)
   )
-}
-
-// ─── Deduplicate companion bills (Senate/House versions, amended versions) ──
-// Bills with very similar titles are likely companion bills or amended versions.
-// Keep the one with the most recent action date.
-function normalizeTitleForDedup(title) {
-  return title
-    .toLowerCase()
-    .replace(/\b(act of \d{4})\b/g, 'act')     // "Act of 2025" → "act"
-    .replace(/\b(a bill|an act|a resolution)\b/g, '')
-    .replace(/[^a-z0-9\s]/g, '')                 // strip punctuation
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-function titleSimilarity(a, b) {
-  const wordsA = new Set(a.split(' ').filter(w => w.length > 2))
-  const wordsB = new Set(b.split(' ').filter(w => w.length > 2))
-  if (wordsA.size === 0 || wordsB.size === 0) return 0
-  let overlap = 0
-  for (const w of wordsA) if (wordsB.has(w)) overlap++
-  const smaller = Math.min(wordsA.size, wordsB.size)
-  return overlap / smaller
-}
-
-function deduplicateCompanionBills(bills) {
-  const result = []
-  const usedIndices = new Set()
-
-  for (let i = 0; i < bills.length; i++) {
-    if (usedIndices.has(i)) continue
-    const normA = normalizeTitleForDedup(bills[i].title)
-
-    // Check remaining bills for near-duplicate titles
-    for (let j = i + 1; j < bills.length; j++) {
-      if (usedIndices.has(j)) continue
-      // Only compare bills in the same state/scope (both federal or same state)
-      if (bills[i].state !== bills[j].state) continue
-      const normB = normalizeTitleForDedup(bills[j].title)
-      if (titleSimilarity(normA, normB) >= 0.85) {
-        usedIndices.add(j) // drop the later (less recent) duplicate
-      }
-    }
-    result.push(bills[i])
-  }
-  return result
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

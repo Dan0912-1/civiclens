@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
+import { deduplicateCompanionBills, titleSimilarity } from '../api/companionBills.js'
 import {
   parseBillNumberQuery, exactBillMatches, attachStateSessions,
   narrowSearchHits, searchHasMore, storedBillTypes, billRowToSearchCard,
@@ -211,5 +212,28 @@ for (const level of ['NE', 'DC']) {
 }
 db = await browseCalls({ level: 'NY', q: 'S 1234' })
 assert.deepEqual(called(db, 'in'), [['bill_type', ['sb', 's']]])
+
+// Companion merge: same bill in two chambers, yes; a short title inside a longer one, no.
+{
+  const us = title => ({ title, state: 'US' })
+  assert.equal(titleSimilarity('Raise the Wage Act of 2025', 'Raise the Wage Act'), 1)
+  assert.ok(titleSimilarity('Education Act', 'Higher Education Student Loan Transparency Act') < 0.85)
+  const kept = deduplicateCompanionBills([
+    us('Raise the Wage Act of 2025'),
+    us('Raise the Wage Act'),
+    us('Education Act'),
+    us('Higher Education Student Loan Transparency Act'),
+    us('To protect student privacy, and for other purposes.'),
+    us('To protect student privacy.'),
+    { title: 'Education Act', state: 'CT' },
+  ]).map(b => `${b.state}:${b.title}`)
+  assert.deepEqual(kept, [
+    'US:Raise the Wage Act of 2025',
+    'US:Education Act',
+    'US:Higher Education Student Loan Transparency Act',
+    'US:To protect student privacy, and for other purposes.',
+    'CT:Education Act',
+  ])
+}
 
 console.log('✓ exact bill-number search identity tests passed')
