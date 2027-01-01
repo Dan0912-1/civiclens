@@ -21,6 +21,7 @@ import { getSessionNote } from '../lib/stateSessions'
 import Icon from '../components/ui/Icon.jsx'
 import styles from './Results.module.css'
 import { formatBillNumber } from '../lib/pageMeta'
+import { assignmentHref, assignmentBill } from '../lib/billUrl'
 
 const API_BASE = getApiBase()
 const BILLS_PER_PAGE = 3
@@ -578,20 +579,16 @@ export default function Results() {
             <div className={styles.assignmentsList}>
               {pendingAssignments.map(a => {
                 const bd = a.bill_data || {}
-                const congress = bd.congress
-                const billType = (bd.type || bd.bill_type || '').toLowerCase()
-                const billNum = bd.number || bd.bill_number
                 return (
                   <button
                     key={a.id}
                     className={styles.assignmentItem}
                     onClick={() => {
-                      if (congress && billType && billNum) {
-                        const legiscanParam = bd.legiscan_bill_id ? `?legiscan_id=${bd.legiscan_bill_id}` : ''
-                        const { analysis: _tAnalysis, ...billOnly } = bd
-                        navigate(`/bill/${congress}/${billType}/${billNum}${legiscanParam}`, {
+                      const href = assignmentHref(bd)
+                      if (href) {
+                        navigate(href, {
                           state: {
-                            bill: billOnly,
+                            bill: assignmentBill(bd),
                             assignment: a.id,
                             classroom: a.classroomId,
                             assignmentInstructions: a.instructions || '',

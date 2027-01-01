@@ -156,6 +156,9 @@ export default function AssignBillModal({ classroomId, onClose, onAssigned }) {
         latestAction: selected.latestAction || selected.latest_action,
         jurisdiction: selected.state === 'US' ? 'Federal' : (selected.state || selected.jurisdiction),
         legiscan_bill_id: selected.legiscan_bill_id,
+        state: selected.state,
+        session: selected.session,
+        isStateBill: Boolean(selected.isStateBill),
       }
 
       await createAssignment(token, classroomId, {

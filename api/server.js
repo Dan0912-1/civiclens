@@ -7517,6 +7517,34 @@ app.get('/api/classroom/:id/assignments', classroomLimiter, async (req, res) => 
   }
 })
 
+// Record a signed-in student's completion. Throws when it isn't saved.
+// Not an upsert: the unique index on (assignment_id, user_id) is partial
+// (add_anonymous_classroom_members.sql), which ON CONFLICT can't use (42P10).
+async function saveCompletion(assignmentId, userId, timeSpent) {
+  const values = { time_spent_sec: timeSpent, completed_at: new Date().toISOString() }
+
+  const { data: existing, error: findErr } = await supabase.from('assignment_completions')
+    .select('id')
+    .eq('assignment_id', assignmentId)
+    .eq('user_id', userId)
+    .maybeSingle()
+  if (findErr) throw findErr
+
+  if (!existing) {
+    const { error: insertErr } = await supabase.from('assignment_completions')
+      .insert({ assignment_id: assignmentId, user_id: userId, ...values })
+    if (!insertErr) return
+    // Two taps raced and the other insert won: update that row instead.
+    if (insertErr.code !== '23505') throw insertErr
+  }
+
+  const { error: updateErr } = await supabase.from('assignment_completions')
+    .update(values)
+    .eq('assignment_id', assignmentId)
+    .eq('user_id', userId)
+  if (updateErr) throw updateErr
+}
+
 // Mark assignment complete (student)
 app.post('/api/classroom/:id/assignments/:assignmentId/complete', classroomLimiter, async (req, res) => {
   try {
@@ -7524,8 +7552,9 @@ app.post('/api/classroom/:id/assignments/:assignmentId/complete', classroomLimit
     if (user.classroomRole !== 'student') return res.status(403).json({ error: 'Only students can mark assignments complete' })
 
     // Verify assignment belongs to this classroom
-    const { data: assignment } = await supabase.from('classroom_assignments')
-      .select('id').eq('id', req.params.assignmentId).eq('classroom_id', req.params.id).single()
+    const { data: assignment, error: assignmentErr } = await supabase.from('classroom_assignments')
+      .select('id').eq('id', req.params.assignmentId).eq('classroom_id', req.params.id).maybeSingle()
+    if (assignmentErr) throw assignmentErr
     if (!assignment) return res.status(404).json({ error: 'Assignment not found' })
 
     let timeSpent = null
@@ -7533,20 +7562,14 @@ app.post('/api/classroom/:id/assignments/:assignmentId/complete', classroomLimit
       timeSpent = Math.min(3600, Math.round(req.body.timeSpentSec / 30) * 30) // round to 30s, cap 1hr
     }
 
-    await supabase.from('assignment_completions')
-      .upsert({
-        assignment_id: req.params.assignmentId,
-        user_id: user.id,
-        time_spent_sec: timeSpent,
-        completed_at: new Date().toISOString(),
-      }, { onConflict: 'assignment_id,user_id' })
+    await saveCompletion(req.params.assignmentId, user.id, timeSpent)
 
     res.json({ completed: true })
   } catch (err) {
     if (err.message === 'Unauthorized' || err.message === 'Invalid token') return res.status(401).json({ error: err.message })
     if (err.message === 'Not found' || err.message === 'Forbidden') return res.status(err.message === 'Not found' ? 404 : 403).json({ error: err.message })
     console.error('[classroom] complete error:', err.message)
-    res.status(500).json({ error: 'Failed to mark assignment complete' })
+    res.status(500).json({ error: 'Your completion was not saved. Please try again.' })
   }
 })
 
@@ -8470,26 +8493,34 @@ app.post('/api/google/coursework/:assignmentId/complete', classroomLimiter, asyn
   try {
     const user = await requireAuth(req)
     if (!supabase) return res.status(503).json({ error: 'Service unavailable' })
-    const { data: assignment } = await supabase.from('classroom_assignments')
+    const { data: assignment, error: assignmentErr } = await supabase.from('classroom_assignments')
       .select('id, classroom_id, assigned_by, google_course_id, google_coursework_id, google_max_points')
       .eq('id', req.params.assignmentId).maybeSingle()
+    if (assignmentErr) throw assignmentErr
     if (!assignment || !assignment.google_coursework_id) return res.status(404).json({ error: 'Assignment not found' })
 
-    const { data: existingMember } = await supabase.from('classroom_members')
+    const { data: existingMember, error: memberErr } = await supabase.from('classroom_members')
       .select('id').eq('classroom_id', assignment.classroom_id).eq('user_id', user.id).maybeSingle()
+    if (memberErr) throw memberErr
     if (!existingMember) {
-      await supabase.from('classroom_members').insert({ classroom_id: assignment.classroom_id, user_id: user.id, role: 'student' })
+      const { error: joinErr } = await supabase.from('classroom_members')
+        .insert({ classroom_id: assignment.classroom_id, user_id: user.id, role: 'student' })
+      if (joinErr && joinErr.code !== '23505') throw joinErr
     }
 
     let timeSpent = null
     if (typeof req.body.timeSpentSec === 'number') timeSpent = Math.min(3600, Math.round(req.body.timeSpentSec / 30) * 30)
-    await supabase.from('assignment_completions').upsert({
-      assignment_id: assignment.id, user_id: user.id, time_spent_sec: timeSpent, completed_at: new Date().toISOString(),
-    }, { onConflict: 'assignment_id,user_id' })
+    // Throws before any grade passback if the completion wasn't saved.
+    await saveCompletion(assignment.id, user.id, timeSpent)
 
     let graded = { graded: false, reason: 'no_teacher_token' }
-    const { data: teacherTok } = await supabase.from('google_oauth_tokens').select('refresh_token_enc').eq('user_id', assignment.assigned_by).maybeSingle()
-    if (teacherTok?.refresh_token_enc && user.email) {
+    const { data: teacherTok, error: tokErr } = await supabase.from('google_oauth_tokens').select('refresh_token_enc').eq('user_id', assignment.assigned_by).maybeSingle()
+    if (tokErr) {
+      // The work is already saved, so this is a late grade, not a failure.
+      console.error('[google] teacher token lookup error:', tokErr.message)
+      // The nightly sweep picks up any completion with no grade sent.
+      graded = { graded: false, reason: 'lookup_failed' }
+    } else if (teacherTok?.refresh_token_enc && user.email) {
       graded = await passbackGrade(decryptSecret(teacherTok.refresh_token_enc), assignment, user.email)
       await recordGradeOutcome(assignment.id, user.id, graded)
       if (graded.reason === 'reconnect') await markGoogleHealth(assignment.assigned_by, 'reconnect')
@@ -8509,7 +8540,7 @@ app.post('/api/google/coursework/:assignmentId/complete', classroomLimiter, asyn
   } catch (err) {
     if (err.message === 'Unauthorized' || err.message === 'Invalid token') return res.status(401).json({ error: err.message })
     console.error('[google] complete error:', err.message)
-    res.status(500).json({ error: 'Failed to submit for credit' })
+    res.status(500).json({ error: 'Your work was not submitted. Please try again.' })
   }
 })
 

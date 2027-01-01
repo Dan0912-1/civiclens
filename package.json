@@ -31,8 +31,9 @@
     "test:bill-summary": "node scripts/test-bill-summary.mjs",
     "refresh:legislators": "node scripts/refresh-legislators.mjs",
     "test:congress": "node scripts/test-federal-congress.mjs",
+    "test:assignment-href": "node scripts/test-assignment-href.mjs",
     "check:sessions": "node scripts/check-session-freshness.mjs",
-    "verify": "npm run lint:css && npm run check:backend && npm run check:dupes && npm run test:links && npm run test:search && npm run test:personalization && npm run test:google && npm run test:auth && npm run test:sentry && npm run test:action-date && npm run test:freshness && npm run test:questions && npm run test:ask-latency && npm run test:bill-summary && npm run test:catalog && npm run test:congress && npm run check:sessions && npm run smoke:backend && npm run test:renderer && npm run build && npm run test:routes",
+    "verify": "npm run lint:css && npm run check:backend && npm run check:dupes && npm run test:links && npm run test:search && npm run test:personalization && npm run test:google && npm run test:auth && npm run test:sentry && npm run test:action-date && npm run test:freshness && npm run test:questions && npm run test:ask-latency && npm run test:bill-summary && npm run test:catalog && npm run test:congress && npm run test:assignment-href && npm run check:sessions && npm run smoke:backend && npm run test:renderer && npm run build && npm run test:routes",
     "postinstall": "bash scripts/patch-apple-signin.sh"
   },
   "dependencies": {
