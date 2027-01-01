@@ -82,6 +82,8 @@ import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
 import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits } from './billSearch.js'
 import { searchLocalBills } from './billBrowse.js'
 import { validateFundingClaims } from './personalizationValidation.js'
+import { cleanShareDrafts } from './sharePostGuards.js'
+import { isBillCacheStale } from './billCacheFreshness.js'
 import { representativesFor } from './representatives.js'
 import { classifyActionDate, todayIso } from '../src/lib/actionDate.js'
 import { stripMarginLineNumbers } from '../src/lib/billText.js'
@@ -966,6 +968,21 @@ async function setBillCacheToSupabase(cacheKey, billData, changeHash, sessionId)
   }
 }
 
+// The nightly catalog sync's change_hash for one bill (unique index on
+// legiscan_bill_id). Null when we have no row or can't read it.
+async function currentBillChangeHash(legiscanId) {
+  const id = Number(legiscanId)
+  if (!supabase || !Number.isInteger(id)) return null
+  try {
+    const { data } = await supabase
+      .from('bills')
+      .select('change_hash')
+      .eq('legiscan_bill_id', id)
+      .maybeSingle()
+    return data?.change_hash || null
+  } catch { return null }
+}
+
 // 3-layer cached getBill: L1 (in-memory) → L2 (Supabase) → L3 (LegiScan API)
 // Returns the full LegiScan getBill response (with .bill property).
 // `bill-ls-<id>` only ever holds that raw response; the page payload built
@@ -977,20 +994,34 @@ async function cachedGetBill(legiscanId) {
   const memCached = getCache(cacheKey)
   if (memCached) { lsMetrics.cacheHitL1++; return memCached }
 
-  // L2: Supabase persistent (bill data doesn't expire — change_hash validates freshness)
+  // L2: Supabase persistent. No expiry: the copy stands until the bill's
+  // change_hash moves.
   const dbCached = await getBillCacheFromSupabase(cacheKey)
+  let currentHash = null
   if (dbCached?.bill_data) {
-    lsMetrics.cacheHitL2++
-    setCache(cacheKey, dbCached.bill_data)
-    return dbCached.bill_data
+    currentHash = await currentBillChangeHash(legiscanId)
+    if (!isBillCacheStale(dbCached, currentHash)) {
+      lsMetrics.cacheHitL2++
+      setCache(cacheKey, dbCached.bill_data)
+      return dbCached.bill_data
+    }
   }
 
   // L3: LegiScan API
   lsMetrics.cacheMiss++
-  const data = await legiscanRequest('getBill', { id: legiscanId })
+  let data
+  try {
+    data = await legiscanRequest('getBill', { id: legiscanId })
+  } catch (err) {
+    if (!dbCached?.bill_data) throw err
+    // An old copy beats an error page. L1 holds it for an hour before retrying.
+    console.error(`[bill_cache] Refresh failed for ${legiscanId}, serving stored copy:`, err.message)
+    setCache(cacheKey, dbCached.bill_data)
+    return dbCached.bill_data
+  }
 
   // Store in both layers (capture change_hash and session_id for bookmark cron)
-  const changeHash = data.bill?.change_hash || ''
+  const changeHash = currentHash || data.bill?.change_hash || ''
   const sessionId = data.bill?.session_id || data.bill?.session?.session_id || null
   setCache(cacheKey, data)
   setBillCacheToSupabase(cacheKey, data, changeHash, sessionId) // fire-and-forget
@@ -3763,10 +3794,10 @@ RULES
    - Draft B: a single surprising fact from the bill + why it matters
    - Draft C: a direct call to action (contact rep, register to vote, show up)
 2. Stay under the platform's character limit. Count characters carefully.
-3. Use facts from the bill summary provided. Never invent numbers or claims.
-4. Always include ONE call to action somewhere across the 3 drafts (link to congress.gov, "text your rep", etc.). The CTA goes in the draft, not as separate field.
-5. No hashtag spam. 0-3 hashtags max, only if natural for the platform.
-6. NEVER use slurs, partisan attack lines, or call any group evil/stupid/etc. Critique policy, not people.
+3. Use facts from the bill summary provided. No statistics, numbers or factual claims that are not in that summary, even ones you believe are true.
+4. Always include ONE call to action somewhere across the 3 drafts ("look up the bill", "text your rep", etc.). The CTA goes in the draft, not as separate field. Never include a URL, web link or domain name (not even congress.gov); they are removed from the draft.
+5. No hashtag spam. 0-3 hashtags max, only if natural for the platform. Never a hashtag that names a political party or a candidate.
+6. NEVER use slurs, partisan attack lines, or call any group evil/stupid/etc. No attacks on any person or group. Critique policy, not people.
 7. NEVER claim the student said something they didn't say. If they gave no perspective, don't put words in their mouth — keep it factual + curious.
 
 OUTPUT — return ONLY this JSON, nothing else:
@@ -3902,9 +3933,7 @@ app.post('/api/share-post', personalizeLimiter, async (req, res) => {
       if (!Array.isArray(parsed.drafts) || !parsed.drafts.length) {
         throw new Error('LLM returned no drafts')
       }
-      const drafts = parsed.drafts
-        .filter(d => d && typeof d.text === 'string' && d.text.trim())
-        .map(d => ({ angle: d.angle || 'draft', text: d.text.trim() }))
+      const drafts = cleanShareDrafts(parsed.drafts)
       if (!drafts.length) throw new Error('All drafts were empty')
       return res.json({ drafts, platform })
     } catch (err) {
@@ -5866,9 +5895,9 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
   // Try to reuse bill data from bill_cache to avoid a redundant getBill call
   let textResult = null
   if (legiscanBillId) {
-    const cachedBill = getCache(`bill-ls-${legiscanBillId}`) || await getBillCacheFromSupabase(`bill-ls-${legiscanBillId}`)
-    const billData = cachedBill?.bill_data || (cachedBill?.bill ? cachedBill : null)
-    textResult = await fetchBillTextFromLegiScan(legiscanBillId, billData)
+    // Reads the bill through cachedGetBill, so a changed bill doesn't get the
+    // document list of its old version.
+    textResult = await fetchBillTextFromLegiScan(legiscanBillId)
   } else {
     // Try to find the bill on LegiScan by searching
     try {

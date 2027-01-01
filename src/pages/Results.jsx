@@ -39,7 +39,7 @@ function readProfileSync() {
 
 export default function Results() {
   const navigate = useNavigate()
-  const { user } = useAuth()
+  const { user, loading: authLoading } = useAuth()
   const [profile, setProfile] = useState(readProfileSync)
   const [bills, setBills] = useState([])
   const [analyses, setAnalyses] = useState({}) // billId → analysis
@@ -87,6 +87,10 @@ export default function Results() {
     let cancelled = false
     async function sync() {
       const cached = readProfileSync()
+      // Nothing cached and auth hasn't settled yet: wait. A signed-in student
+      // in a fresh tab still has `user` null here, and their profile is in
+      // Supabase. The effect re-runs when authLoading flips.
+      if (!cached && authLoading) return
       if (user) {
         let cloud = await readProfileRow(user.id)
         if (cancelled) return
@@ -136,7 +140,7 @@ export default function Results() {
     }
     sync()
     return () => { cancelled = true }
-  }, [navigate, user])
+  }, [navigate, user, authLoading])
 
   // Sync anonymous local interactions up to the account on login. No summary
   // fetch-back needed: the feed endpoint scores signed-in users from

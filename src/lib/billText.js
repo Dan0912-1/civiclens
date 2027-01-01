@@ -313,6 +313,24 @@ function countsFromOne(run) {
   return run.length >= 3 && run.every((hit, index) => hit.value === index + 1)
 }
 
+/**
+ * A candidate two above the last margin number is taken on the assumption that
+ * the one between went missing. Check that it didn't: if `last + 1` is still to
+ * come, and the candidate's value turns up again after it (or the count ends
+ * there), the candidate is a figure in the law ("under the age of 18", beside
+ * line 17) and deleting it would rewrite the sentence.
+ */
+function skipsAheadOfCount(value, last, upcoming) {
+  if (value !== last + 2) return false
+  const expected = upcoming.indexOf(last + 1)
+  if (expected < 0) return false
+  const rest = upcoming.slice(expected + 1)
+  return rest.includes(value) || !rest.includes(value + 1)
+}
+
+// How many numbers past a candidate skipsAheadOfCount looks at.
+const LOOKAHEAD = 6
+
 /** The longest ascending count of margin numbers on one printed page. */
 function findMarginRun(text, compounds = new Set()) {
   // The bare form has to match at a page edge too: the last number on a page
@@ -353,6 +371,8 @@ function findMarginRun(text, compounds = new Set()) {
       const last = candidate[candidate.length - 1]
       const step = hits[next].value - last.value
       if (step < 1 || step > 2) continue
+      if (step === 2 && skipsAheadOfCount(hits[next].value, last.value,
+        hits.slice(next + 1, next + 1 + LOOKAHEAD).map(hit => hit.value))) continue
       // Every printed line carries words, so two numbers with nothing between
       // them are not two lines. That is the whole of what separates the count
       // from the citation in "chapter 1 2 of such Code" — they sit side by
@@ -524,6 +544,10 @@ function marginNumberIndices(tokens) {
       const gap = candidate.index - current.index
       // A skipped number means roughly a line's worth of extra words.
       if (gap < MIN_GAP || gap > MAX_GAP * step) continue
+      if (step === 2 && skipsAheadOfCount(candidate.value, current.value,
+        numbers.slice(next + 1, next + 1 + LOOKAHEAD)
+          .filter(n => n.index - current.index <= MAX_GAP * 2)
+          .map(n => n.value))) continue
       run.push(candidate)
       cursor = next
     }
