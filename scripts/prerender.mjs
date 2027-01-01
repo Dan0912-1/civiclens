@@ -198,6 +198,8 @@ await write('404.html', page({ meta: NOT_FOUND_META, source: 'src/pages/NotFound
 // it (src/lib/routeMeta.js).
 const home = routeMeta('/')
 await write('prerender/app.html', page({ meta: { ...home, canonical: null }, fonts: [] }))
+// Join links get shared, so their preview says what they are.
+await write('prerender/join.html', page({ meta: { ...routeMeta('/classroom/join'), canonical: null }, fonts: [] }))
 await write('prerender/bill.html', page({
   meta: {
     ...home,
@@ -211,7 +213,7 @@ await write('prerender/bill.html', page({
 }))
 
 await rm(join(DIST, '.vite'), { recursive: true, force: true })
-console.log(`[prerender] ${Object.keys(PUBLIC_PAGES).length} pages, ${TOPIC_SLUGS.length} topics, 404 and 2 shells`)
+console.log(`[prerender] ${Object.keys(PUBLIC_PAGES).length} pages, ${TOPIC_SLUGS.length} topics, 404 and 3 shells`)
 
 // The app's modules open channels and timers meant for a browser tab, which
 // would keep this process, and the deploy, waiting forever.

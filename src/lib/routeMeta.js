@@ -63,8 +63,13 @@ const PERSONAL_PAGES = {
   '/bookmarks': 'Saved Bills | CapitolKey',
   '/settings': 'Settings | CapitolKey',
   '/admin': 'Admin | CapitolKey',
-  '/classroom/join': 'Join Classroom | CapitolKey',
   '/__ui': 'UI kit | CapitolKey',
+}
+
+// A join link is what a teacher shares, so it has its own preview.
+const JOIN_PAGE = {
+  title: 'Join your class | CapitolKey',
+  description: 'Your teacher invited you to a class on CapitolKey. Enter the join code to read the bills your class is studying, explained in plain language.',
 }
 
 export const NOT_FOUND_META = {
@@ -100,8 +105,8 @@ export function routeMeta(pathname) {
   if (path.startsWith('/bill/') || path.startsWith('/states/')) {
     return page({ title: null, description: null })
   }
+  if (path === '/classroom/join' || path.startsWith('/classroom/join/')) return page(JOIN_PAGE)
   if (PERSONAL_PAGES[path]) return page({ title: PERSONAL_PAGES[path] })
-  if (path.startsWith('/classroom/join/')) return page({ title: PERSONAL_PAGES['/classroom/join'] })
   if (path.startsWith('/classroom/')) return page({ title: 'Classroom | CapitolKey' })
   return page(HOME)
 }
