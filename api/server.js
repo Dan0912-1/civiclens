@@ -112,6 +112,7 @@ import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
 import { deriveFederalProgress } from './federalProgress.js'
+import { currentFederalCongress, previousCongressToSync, congressFromLegiscanUrl, federalBillCongress } from './federalCongress.js'
 
 // Read version from package.json so /api/version never drifts from what we
 // actually shipped. Previously this endpoint was hardcoded to 1.0.0 while
@@ -1004,8 +1005,9 @@ function transformLegiScanBill(hit, searchTerm = '') {
   // Derive chamber from type prefix
   const chamber = rawType.startsWith('S') ? 'Senate' : 'House'
 
-  // Current Congress — see currentFederalCongress() for the date math.
-  const congress = currentFederalCongress()
+  // The hit's own Congress, not today's: a search still returns last
+  // Congress's bills after Jan 3.
+  const congress = congressFromLegiscanUrl(hit.url)
 
   return {
     congress,
@@ -1857,23 +1859,6 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
 
 // ─── Get single bill detail ───────────────────────────────────────────────────
 // Supports both LegiScan bill ID (?legiscan_id=123) and legacy congress/type/number URL
-// Compute the current U.S. Congress number from the calendar year. The
-// Nth Congress runs from Jan 3 of (1789 + 2*(N-1)) through Jan 3 two years
-// later, so `floor((year - 1787) / 2)` gives the current number. This
-// replaces the previously hardcoded `119` which would silently mislabel
-// federal bills once the 120th Congress begins on 2027-01-03.
-function currentFederalCongress() {
-  // A new Congress begins at noon on Jan 3 of every odd year. From Jan 1-2
-  // of an odd year, the calendar year already advanced but the previous
-  // Congress is still in session. Subtract one in that two-day window.
-  const now = new Date()
-  let year = now.getFullYear()
-  if (year % 2 === 1 && now.getMonth() === 0 && now.getDate() < 3) {
-    year -= 1
-  }
-  return Math.floor((year - 1787) / 2)
-}
-
 // Derive a bill's origin chamber from its type prefix. Works for federal
 // (hr, hres, hjres, hconres → House; s, sres, sjres, sconres → Senate) and
 // is at least stable for state bills that follow the HB/SB convention.
@@ -2172,11 +2157,12 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       const data = await cachedGetBill(legiscanId)
       const b = data.bill
       const isFederal = b.state === 'US'
+      const billCongress = isFederal ? federalBillCongress(b, congress) : 0
       const sponsors = mapLegiscanSponsors(b)
       // Transform to a shape the frontend expects
       const result = {
         bill: {
-          congress: isFederal ? currentFederalCongress() : 0,
+          congress: billCongress,
           type: type,
           number: parseInt(number, 10),
           title: b.title,
@@ -2185,7 +2171,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
           latestAction: { text: b.status_desc || b.last_action || '', actionDate: b.status_date || b.last_action_date || '' },
           url: b.url || '',
           textUrl: isFederal
-            ? (federalTextUrl(currentFederalCongress(), type, number) || legiscanTextUrl(b))
+            ? (federalTextUrl(billCongress, type, number) || legiscanTextUrl(b))
             : legiscanTextUrl(b),
           sponsors,
           cosponsors: { count: sponsors.filter(s => !s.isPrimary).length },
@@ -2219,7 +2205,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       // the member's party, state and district — LegiScan's federal sponsor
       // rows carry a numeric state_id we can't render.
       if (isFederal) {
-        const meta = await fetchCongressBillMeta(currentFederalCongress(), type, number)
+        const meta = await fetchCongressBillMeta(billCongress, type, number)
         if (meta?.sponsors?.length) {
           result.bill.sponsors = meta.sponsors
           result.bill.cosponsors = { count: meta.cosponsorCount }
@@ -2233,7 +2219,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
         if (supabase) {
           try {
             const { data: tv } = await supabase.from('bills').select('text_version')
-              .eq('congress_bill_id', `${currentFederalCongress()}-${String(type).toLowerCase()}-${number}`).maybeSingle()
+              .eq('congress_bill_id', `${billCongress}-${String(type).toLowerCase()}-${number}`).maybeSingle()
             result.bill.textVersion = tv?.text_version || null
           } catch { /* the badge falls back to "Passed both chambers" */ }
         }
@@ -5137,6 +5123,7 @@ if (supabase) {
           const sync = await runDailySync(supabase, {
             congressApiKey: CONGRESS_API_KEY,
             congress: currentFederalCongress(),
+            previousCongress: previousCongressToSync(),
             openStatesApiKey: OPENSTATES_KEY,
             // LegiScan used daily for change-hash detection (~51 getMasterList
             // calls/day ≈ 1,530/month — ~15% of the 10K/month allowance that

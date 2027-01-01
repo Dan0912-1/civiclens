@@ -274,7 +274,7 @@ function classifyTopics(subjects, title, fullText = null) {
 // Free API, rate limit ~80/min. We pace at 1 req/sec to be safe.
 
 async function syncCongressGov(supabase, congressApiKey, options = {}) {
-  const { since, congress = 119, onProgress } = options
+  const { since, congress = 119, onProgress, metadataOnly = false } = options
   const BASE = 'https://api.congress.gov/v3'
   const headers = { 'X-Api-Key': congressApiKey }
   let totalSynced = 0
@@ -372,6 +372,10 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
     // Rate limit: 1 req/sec
     await sleep(1000)
   }
+
+  // Text and summary phases below aren't scoped to one Congress, so a second
+  // pass in the same run only needs the list above.
+  if (metadataOnly) return { synced: totalSynced, calls: totalCalls }
 
   // Phase 2: Fetch text for bills that don't have it yet
   const { data: needText } = await supabase
@@ -1218,7 +1222,7 @@ async function runDailySync(supabase, config) {
   // congress: server.js passes currentFederalCongress(). Without it,
   // syncCongressGov falls back to its hard-coded default, which goes stale
   // when the 120th Congress convenes on 2027-01-03.
-  const { congressApiKey, openStatesApiKey, legiscanApiKey, states, congress } = config
+  const { congressApiKey, openStatesApiKey, legiscanApiKey, states, congress, previousCongress } = config
   const startTime = Date.now()
   const results = {}
 
@@ -1233,6 +1237,17 @@ async function runDailySync(supabase, config) {
     } catch (err) {
       console.error('[sync] Congress.gov sync failed:', err.message)
       results.congress = { error: err.message }
+    }
+
+    // Early in a new Congress the last one's bills still change (signatures),
+    // and listing only the new Congress would never revisit them.
+    if (previousCongress) {
+      try {
+        results.previousCongress = await syncCongressGov(supabase, congressApiKey, { congress: previousCongress, metadataOnly: true })
+      } catch (err) {
+        console.error('[sync] Previous-Congress sync failed:', err.message)
+        results.previousCongress = { error: err.message }
+      }
     }
   }
 
