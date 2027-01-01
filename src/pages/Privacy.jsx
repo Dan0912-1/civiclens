@@ -189,8 +189,8 @@ export default function Privacy() {
             answers) is sent to our backend and AI providers when we generate a
             personalized bill explanation, but it is not saved to a user account. We
             keep generated explanations for up to 30 days so they can be reused,
-            stored with the age and topic interests they were written for, not with
-            your name, email, or account.
+            stored with the age or age range and the topic interests they were
+            written for, not with your name, email, or account.
           </p>
           <p>
             We use industry-standard security measures including HTTPS encryption,

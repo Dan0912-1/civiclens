@@ -94,6 +94,19 @@ function assumedFact(sentence, profile) {
   return null
 }
 
+// ─── An exact age on a shared feed card ──────────────────────────────────────
+// Feed cards are shared by everyone in an age range (feedExplanations.js), so
+// "as a 17-year-old" is wrong for the 16-year-old who reads it too. Only an
+// age pinned on the reader counts: "18-year-olds could register" and "once
+// you're 18" are about the law.
+const EXACT_AGE_RE = /\b(?:(?:as|being|for)\s+an?\s+\d{1,2}(?:-|\s+)years?(?:-|\s+)old\b|as\s+(?:someone|somebody)\s+(?:who(?:'s|\s+is)|aged?)\s+\d{1,2}\b(?!\s*(?:[-–]|to\b|or\b))|you(?:'re|\s+are)\s+(?:(?:now|only|currently|already|just)\s+)?(?:an?\s+)?\d{1,2}\b(?=(?:-|\s+)years?(?:-|\s+)old|\s*(?:[.,;:!?)]|$|and\b|so\b|now\b|in\b))|your\s+age\s*(?:\(|of\s+|is\s+)\d{1,2}\b(?!\s*(?:[-–]|to\b|or\b)))/i
+function exactAge(sentence) {
+  const m = sentence.match(EXACT_AGE_RE)
+  if (!m) return null
+  const youAt = m.index + Math.max(0, m[0].toLowerCase().indexOf('you'))
+  return CONDITIONAL_BEFORE_RE.test(sentence.slice(0, youAt + 4)) ? null : m[0]
+}
+
 // ─── Tense for bills already law ─────────────────────────────────────────────
 // QA, CT HB 5323 (signed 2026-06-04): "NOW THAT IT'S LAW: If the bill becomes
 // law, any school-based health center..." and "WHAT IT REPLACED: If the bill
@@ -293,9 +306,10 @@ function aboutTheReader(sentence, match) {
 /**
  * The sentences that overreach, as [{ field, sentence, kind, status? }].
  * `profile` is the profile the model was shown (the stripped feed profile on
- * the feed path).
+ * the feed path). `exactAgeUnknown`: the model was given an age range, so no
+ * sentence may give the reader an exact age.
  */
-export function findOverreach(parsed, profile = {}, { sourceText, bill, stage, today } = {}) {
+export function findOverreach(parsed, profile = {}, { sourceText, bill, stage, today, exactAgeUnknown = false } = {}) {
   const found = []
   for (const field of FIELDS) {
     for (const sentence of sentences(parsed?.[field])) {
@@ -305,6 +319,8 @@ export function findOverreach(parsed, profile = {}, { sourceText, bill, stage, t
       if (speculation && !certainty) found.push({ field, sentence, kind: 'speculation', match: speculation[0] })
       const assumed = !certainty && assumedFact(sentence, profile)
       if (assumed) found.push({ field, sentence, kind: 'assumed', match: assumed })
+      const age = exactAgeUnknown && exactAge(sentence)
+      if (age) found.push({ field, sentence, kind: 'exact_age', match: age })
       for (const s of STATUSES) {
         const m = sentence.match(s.re)
         if (!m) continue
@@ -341,6 +357,7 @@ function correctionLine(f) {
   if (f.kind === 'certainty') return `- ${JSON.stringify(f.sentence)} says what will happen to the reader personally ("${f.match}"), which the bill can't say.`
   if (f.kind === 'speculation') return `- ${JSON.stringify(f.sentence)} guesses at an effect on the reader ("${f.match}") that the bill doesn't describe. Leave it out.`
   if (f.kind === 'assumed') return `- ${JSON.stringify(f.sentence)} states a fact about the reader ("${f.match}") that the READER PROFILE doesn't give (a habit, health condition, disability, or service they use). Write it as a conditional instead ("if you drink bottled water...", "if you receive services..."), or leave it out.`
+  if (f.kind === 'exact_age') return `- ${JSON.stringify(f.sentence)} gives the reader an exact age ("${f.match}"). You only know a range: leave the number out, and say nothing that is true for only part of the range.`
   if (f.kind === 'tense' && f.reason === 'conditional') return `- ${JSON.stringify(f.sentence)} says "${f.match}", but this bill is already law. Describe what the law does now, in present tense ("school-based health centers must..."); in if_it_fails, describe the rule it replaced, in past tense.`
   if (f.kind === 'tense') return `- ${JSON.stringify(f.sentence)} uses future tense for ${f.match}, which has already passed (today is ${f.today || 'later'}). Write "took effect on ${f.match}" or "has been in effect since ${f.match}".`
   if (f.kind === 'impersonal') return '- The summary never connects the bill to this reader. End it with one honest sentence: the specific tie to the reader\'s state, age or interests, or, if there is none, say so plainly (for example "This doesn\'t directly affect Connecticut residents; it matters if you follow federal land policy"). Don\'t invent a tie.'

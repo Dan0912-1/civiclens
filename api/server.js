@@ -18,7 +18,7 @@ import cron from 'node-cron'
 import { Resend } from 'resend'
 import { GoogleAuth } from 'google-auth-library'
 import { billUpdateEmail } from './emailTemplates.js'
-import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts } from './billSync.js'
+import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts, classifyTopics } from './billSync.js'
 import { runRanker } from './billRanker.js'
 import {
   legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, legiscanBackgroundAllowed,
@@ -28,6 +28,7 @@ import { supabaseUsageStore } from './legiscanBudget.js'
 import { pickBillContent, extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale, textIsWholeSubstitute } from './billExcerpt.js'
 import { deriveStage, stageBadge, alignOutcomeDates, isEnactedAction, stageToWriteBack, introducedDateFallback } from './billStatus.js'
 import { createCrsResolver } from './crsFreshness.js'
+import { FEED_TOPICS_MAX_WORDS, buildFeedProfile, feedBillTopics, feedCacheKey, feedReaderBlock, feedReaderHash } from './feedExplanations.js'
 import { findOverreach, overreachCorrection, overreachLabel, repairOverreach } from './personalizeGuards.js'
 import { loadPDFParse } from './pdfLoader.js'
 import {
@@ -2919,37 +2920,8 @@ function buildProfileHashInput(profile) {
   return `${norm.age}-${norm.state || ''}-${norm.employment}-${sortedFamily.join(',')}-${sortedInterests.join('-')}-${sortedSubs.join(',')}-${norm.career || ''}-${norm.additionalContext || ''}`
 }
 
-// Feed-level profile hash — coarse bucket of grade + state + coreInterests only.
-// Drops employment, familySituation, career, subInterests, additionalContext so
-// thousands of unique students converge on a small shared cache. The feed card
-// only has room for a 2-3 sentence hook anyway, so the LLM doesn't need the
-// granular free-form context. Paired with stripProfileForFeed so prompt input
-// matches the hash (otherwise two students in the same bucket could race to
-// populate the cache and either one's richer profile would "win" inconsistently).
-function buildFeedProfileHashInput(profile) {
-  const norm = normalizeProfile(profile)
-  const sortedInterests = (norm.interests || []).slice().sort()
-  return `feed-${norm.age}-${norm.state || ''}-${sortedInterests.join('-')}`
-}
-
-// Matches the fields included in the feed-level hash. Strips everything the
-// hash drops so the LLM produces the same output for any student that lands
-// in the same bucket. Detail-view (/api/personalize) continues to use the
-// full normalized profile where additionalContext / career / subInterests
-// drive richer personalization.
-function stripProfileForFeed(profile) {
-  const norm = normalizeProfile(profile)
-  return {
-    ...norm,
-    familySituation: [],
-    // Stripped, not "none": the prompt says "Working: Not specified" rather
-    // than telling the model this reader doesn't work.
-    employment: '',
-    subInterests: [],
-    career: '',
-    additionalContext: '',
-  }
-}
+// Feed cards share explanations between readers in the same situation: see
+// api/feedExplanations.js for what the feed prompt is told and how it's keyed.
 
 // Cache-key namespace for the personalization prompt. v11 entries were written
 // by a prompt that addressed every reader as a high-school student, which is
@@ -2987,6 +2959,10 @@ function stripProfileForFeed(profile) {
 // stage bucket stayed passed_both, so a v16 entry written about the old tax
 // bill kept being served. The bump retires every v16 entry now instead of
 // after the 30-day TTL.
+//
+// Full bill page only from here on: feed cards have their own version,
+// FEED_PROMPT_VERSION in feedExplanations.js. Bump both for a change to the
+// shared system prompt or bill block.
 function promptVersion(_profile) {
   return 'v17'
 }
@@ -3048,6 +3024,52 @@ async function textVersionTags(bills) {
     if (!tags.has(identity)) tags.set(identity, '0')
   }
   return tags
+}
+
+// The topics each feed bill touches (feedExplanations.js feedBillTopics), by
+// bill identity. Read from our own rows, never the client's copy. A bill that
+// isn't stored, has no text or is too long maps to null, which keeps the
+// reader's whole interest list in the prompt and the key. Memoized for an
+// hour like the text tags; a failed read isn't, so it is retried.
+async function feedTopicsForBills(bills) {
+  const topics = new Map()
+  if (!supabase) return topics
+  const columns = 'topics, subjects, text_word_count, full_text'
+  const remember = (identity, row) => {
+    const value = row ? feedBillTopics(row, classifyTopics) : null
+    topics.set(identity, value)
+    setCache(`feed-topics-${identity}`, { topics: value }, TEXT_TAG_TTL)
+  }
+  const wanted = { legiscan_bill_id: new Map(), congress_bill_id: new Map() }
+  const reads = []
+  for (const bill of bills) {
+    const identity = billIdentityKey(bill)
+    const memo = getCache(`feed-topics-${identity}`)
+    if (memo) { topics.set(identity, memo.topics); continue }
+    const look = textTagLookupKey(bill)
+    if (look) wanted[look.column].set(look.value, identity)
+    else if (bill.isStateBill) {
+      // No LegiScan id: the only way to the row is state + number + session.
+      reads.push(findRequestedStateBill(bill, columns).then((row) => { if (row) remember(identity, row) }))
+    }
+  }
+  for (const [column, ids] of Object.entries(wanted)) {
+    if (!ids.size) continue
+    reads.push((async () => {
+      const { data, error } = await supabase.from('bills')
+        .select(`${column}, title, ${columns}`)
+        .in(column, [...ids.keys()])
+        .gt('text_word_count', 0)
+        .lte('text_word_count', FEED_TOPICS_MAX_WORDS)
+      if (error) throw error
+      const rows = new Map((data || []).map(row => [row[column], row]))
+      for (const [value, identity] of ids) remember(identity, rows.get(value))
+    })())
+  }
+  for (const r of await Promise.allSettled(reads)) {
+    if (r.status === 'rejected') console.warn('[personalize-batch] bill topic lookup failed:', r.reason?.message)
+  }
+  return topics
 }
 
 // Coarse status bucket — cache keys include this so when a bill advances
@@ -3227,20 +3249,14 @@ function employmentPromptLabel(employment) {
     : 'No'
 }
 
-function buildUserPrompt(profile, bill, billContent, contextNote = '') {
+// The READER PROFILE block for the full bill page: one exact reader. The feed
+// has its own (feedExplanations.js feedReaderBlock).
+function detailReaderBlock(profile) {
   const norm = normalizeProfile(profile)
   const employmentLabel = employmentPromptLabel(norm.employment)
   const familyLabel = norm.familySituation.length
     ? norm.familySituation.map(v => FAMILY_PROMPT_LABELS[v] || v).join(', ')
     : 'Not specified'
-  // buildBillContent already picks a context-appropriate text strategy:
-  // full text for short bills, head+middle+tail smart truncation for long
-  // bills without interest signal, or topic-filtered sections when we have
-  // the student's interests. Each mode is already bounded at ~4K words
-  // (~6K chars of raw text on top of CRS summary + structured excerpt), so
-  // we no longer need the outer 8K char cap that used to re-truncate back
-  // down to table-of-contents boilerplate on omnibus bills.
-  const cappedContent = billContent
   const ageLine = norm.age ? `- Age: ${norm.age}` : '- Age: not specified'
   const careerLabel = norm.career || 'Not specified'
   const subInterestsLabel = (norm.subInterests && norm.subInterests.length > 0)
@@ -3254,7 +3270,19 @@ ${ageLine}
 - Top interests: ${(norm.interests || []).join(', ') || 'Not specified'}
 - Specific issues: ${subInterestsLabel}
 - Field of work or interest: ${careerLabel}
-- Other context: ${norm.additionalContext || 'None provided'}
+- Other context: ${norm.additionalContext || 'None provided'}`
+}
+
+function buildUserPrompt(readerBlock, bill, billContent, contextNote = '') {
+  // buildBillContent already picks a context-appropriate text strategy:
+  // full text for short bills, head+middle+tail smart truncation for long
+  // bills without interest signal, or topic-filtered sections when we have
+  // the student's interests. Each mode is already bounded at ~4K words
+  // (~6K chars of raw text on top of CRS summary + structured excerpt), so
+  // we no longer need the outer 8K char cap that used to re-truncate back
+  // down to table-of-contents boilerplate on omnibus bills.
+  const cappedContent = billContent
+  return `${readerBlock}
 
 BILL:
 - Bill: ${bill.type} ${bill.number} (${bill.isStateBill ? `${bill.state} State Legislature` : `${ordinal(bill.congress)} Congress`})
@@ -3403,7 +3431,7 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
 
       const systemPrompt = PERSONALIZE_SYSTEM_PROMPT
       const contextNote = buildContextNote(blocks)
-      const userPrompt = buildUserPrompt(profile, trustedBill, billContent, contextNote)
+      const userPrompt = buildUserPrompt(detailReaderBlock(profile), trustedBill, billContent, contextNote)
 
       const MAX_RETRIES = 4
       const billLabel = identity
@@ -3499,29 +3527,27 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
     }
   }
 
-  const sortedInterests = (normalizeProfile(profile).interests || []).slice().sort()
-  // Feed endpoint uses the LEAN hash (grade + state + coreInterests only) so
-  // thousands of students with the same core profile share one cache entry.
-  // The prompt input below is also stripped to match — otherwise the first
-  // student to miss would "win" the bucket with their richer context.
-  const feedHash = crypto.createHash('md5').update(
-    buildFeedProfileHashInput(profile)
-  ).digest('hex').slice(0, 12)
-  const feedProfile = stripProfileForFeed(profile)
+  const norm = normalizeProfile(profile)
+  // For the logs only: the reader's group before interests are narrowed per bill.
+  const feedHash = feedReaderHash(buildFeedProfile(norm))
   const results = {}
   const errors = {}
-  const billsToPersonalize = [] // { bill, cacheKey, billType }
+  const billsToPersonalize = [] // { bill, cacheKey, feedProfile, billType }
 
   // v9 cache key — keyed on canonical bill identity (legiscan_bill_id when
   // available) so attacker-supplied metadata can't poison cache entries.
   // Includes statusBucket so stale present-tense summaries age out when a
   // bill advances stages (Introduced → Passed House → Signed into Law).
-  // v17: plus the text tag (see textVersionTags).
-  const feedVersion = promptVersion(profile)
-  const feedTextTags = await textVersionTags(bills)
-  const cacheKeys = bills.map(b =>
-    `${feedVersion}-feed-${billIdentityKey(b)}-${billStatusBucket(b)}-t${feedTextTags.get(billIdentityKey(b)) || '0'}-${feedHash}`
-  )
+  // Plus the text tag (see textVersionTags) and a hash of what the prompt says
+  // about the reader (feedExplanations.js), which depends on the bill's topics.
+  const [feedTextTags, feedTopics] = await Promise.all([textVersionTags(bills), feedTopicsForBills(bills)])
+  const feedProfiles = bills.map(b => buildFeedProfile(norm, feedTopics.get(billIdentityKey(b)) || null))
+  const cacheKeys = bills.map((b, i) => feedCacheKey({
+    billIdentity: billIdentityKey(b),
+    statusBucket: billStatusBucket(b),
+    textTag: feedTextTags.get(billIdentityKey(b)),
+    feedProfile: feedProfiles[i],
+  }))
 
   let cachedResults = new Map()
   if (supabase) {
@@ -3539,7 +3565,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
   // array-ordering inconsistency, state code mismatch). Emitted as a single
   // structured log line below so ops can aggregate by bucket.
   let l1Hits = 0, l2Hits = 0, misses = 0, mismatches = 0
-  const studentState = normalizeProfile(profile).state || ''
+  const studentState = norm.state
 
   // Also check in-memory cache
   const cacheHits = [] // { billId, bill, cached } — sanitized after the loop
@@ -3567,6 +3593,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
       billsToPersonalize.push({
         bill,
         cacheKey,
+        feedProfile: feedProfiles[i],
         billId,
         billType: bill.type?.toLowerCase().replace(/\./g, '') || '',
       })
@@ -3682,17 +3709,17 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
   req.on('close', () => { clientGone = true })
 
   // 3. Fire LLM calls with concurrency limit and retry on transient failures
-  async function personalizeOneBill({ bill, cacheKey, billId, billData }) {
+  async function personalizeOneBill({ bill, cacheKey, feedProfile, billId, billData }) {
     const { billContent, sources, blocks } = buildBillContent(billData, {
-      userInterests: Array.isArray(feedProfile?.interests) ? feedProfile.interests : [],
+      userInterests: feedProfile.interests,
     })
     const trustedBill = buildTrustedBill(bill, billData?.meta)
     trustedBill.textVersion = billData?.version || ''
     const systemPrompt = PERSONALIZE_SYSTEM_PROMPT
     const contextNote = buildContextNote(blocks)
-    // Use the stripped feed profile so output is consistent for every student
-    // sharing this cache bucket — matches what buildFeedProfileHashInput keys on.
-    const userPrompt = buildUserPrompt(feedProfile, trustedBill, billContent, contextNote)
+    // The same block the cache key hashes, so every reader sharing this entry
+    // is someone the model was told exactly these things about.
+    const userPrompt = buildUserPrompt(feedReaderBlock(feedProfile), trustedBill, billContent, contextNote)
 
     const MAX_RETRIES = 4
     let lastError = null
@@ -3721,9 +3748,9 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         const parsed = validatePersonalizeShape(extractJson(llmResult.text))
         validateFundingClaims(parsed, billContent)
         // Checked against the stripped profile the model actually saw: on the
-        // feed path that's state, age and interests only, so "student",
+        // feed path that's state, age range and interests only, so "student",
         // "your job" and the like are never backed here (QA, CT HB 5323).
-        const overreach = findOverreach(parsed, feedProfile, { sourceText: `${billContent || ''}\n${latestActionPromptLines(trustedBill)}`, bill: trustedBill, stage: outcomeBucket(trustedBill), today: todayIso() })
+        const overreach = findOverreach(parsed, feedProfile, { sourceText: `${billContent || ''}\n${latestActionPromptLines(trustedBill)}`, bill: trustedBill, stage: outcomeBucket(trustedBill), today: todayIso(), exactAgeUnknown: true })
         if (overreach.length) {
           if (!overreachFix) {
             overreachFix = overreachCorrection(overreach)
@@ -3746,7 +3773,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         const result = { analysis: parsed, personalized: true }
 
         setCache(cacheKey, result)
-        setSupabaseCache(cacheKey, billId, feedProfile.age, sortedInterests, result)
+        setSupabaseCache(cacheKey, billId, feedProfile.ageBand, feedProfile.interests, result)
           .catch(err => console.error('[cache] bg batch Supabase write failed:', err.message))
 
         return { billId, result }
@@ -3786,7 +3813,9 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         // Dedup: if another request/batch is already personalizing this bill+profile, share the result
         const item = billsWithText[i]
         const dedupResult = await dedup(item.cacheKey, () => personalizeOneBill(item))
-        settled[i] = { status: 'fulfilled', value: dedupResult }
+        // Under this request's id for the bill: a classmate's request that
+        // started the work may have named the same bill differently.
+        settled[i] = { status: 'fulfilled', value: { ...dedupResult, billId: item.billId } }
       } catch (reason) {
         settled[i] = { status: 'rejected', reason }
       }
@@ -3828,7 +3857,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
   const ok = Object.keys(results).length
   const err = Object.keys(errors).length
   console.log(
-    `[metrics] feed-batch feedHash=${feedHash} state=${studentState} age=${normalizeProfile(profile).age || ''} `
+    `[metrics] feed-batch feedHash=${feedHash} state=${studentState} ageBand=${feedProfiles[0].ageBand} `
     + `total=${bills.length} ok=${ok} err=${err} l1=${l1Hits} l2=${l2Hits} miss=${misses} `
     + `hitRate=${((l1Hits + l2Hits) / bills.length).toFixed(2)} mismatches=${mismatches} buckets=[${bucketStr}]`
   )
