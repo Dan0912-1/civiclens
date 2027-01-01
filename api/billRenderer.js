@@ -26,6 +26,7 @@
 //   503  we couldn't tell (database or Congress.gov trouble), with Retry-After.
 //        Never a 404: that would drop a real bill from search results.
 
+import { ordinal } from '../src/lib/ordinal.js'
 import { SITE_URL } from './seoConfig.js'
 import { deriveStage } from './billStatus.js'
 import { stageDisplayLabel, endedCongressStatus, amendedStage, amendedStageSentence } from '../src/lib/billStage.js'
@@ -104,12 +105,7 @@ function billLabel(type, number) {
 
 function congressOrdinal(congress) {
   const n = parseInt(congress, 10)
-  if (!Number.isInteger(n) || n <= 0) return ''
-  const mod100 = n % 100
-  const suffix = mod100 >= 11 && mod100 <= 13
-    ? 'th'
-    : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'
-  return `${n}${suffix} Congress`
+  return Number.isInteger(n) && n > 0 ? `${ordinal(n)} Congress` : ''
 }
 
 // Build the bot-facing HTML for one bill. `bill` may be null (unknown bill).

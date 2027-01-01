@@ -8,6 +8,7 @@ import {
 import { searchLocalBills, browseBills, parseBrowseParams } from '../api/billBrowse.js'
 import { billHref } from '../src/lib/billUrl.js'
 import { makeBillId } from '../src/lib/billId.js'
+import { shownUnderChamber } from '../src/lib/chamber.js'
 
 const federal = parseBillNumberQuery('S. 5225', 'US')
 assert.deepEqual(
@@ -194,7 +195,16 @@ const browseCalls = async (raw) => {
   return calls
 }
 db = await browseCalls({ level: 'NC', chamber: 'senate' })
-assert.deepEqual(called(db, 'or'), [['origin_chamber.eq.Senate,and(origin_chamber.is.null,or(bill_type.like.s*,bill_type.eq.jrs))']])
+// Types that name no chamber (LD, CACR) are listed under both.
+const noChamber = 'and(origin_chamber.is.null,bill_type.not.like.h*,bill_type.not.like.a*,bill_type.not.like.s*,bill_type.neq.jrh,bill_type.neq.jrs)'
+assert.deepEqual(called(db, 'or'), [[`origin_chamber.eq.Senate,and(origin_chamber.is.null,or(bill_type.like.s*,bill_type.eq.jrs)),${noChamber}`]])
+assert.equal(billRowToSearchCard({ ...ctRow, jurisdiction: 'ME', bill_type: 'ld', origin_chamber: null }).originChamber, '')
+for (const chip of ['All', 'House', 'Senate']) {
+  assert.ok(shownUnderChamber({ state: 'ME', originChamber: '' }, chip), chip)
+  assert.ok(shownUnderChamber({ state: 'NE', originChamber: 'House' }, chip), chip)
+}
+assert.ok(shownUnderChamber({ state: 'CT', originChamber: 'House' }, 'House'))
+assert.ok(!shownUnderChamber({ state: 'CT', originChamber: 'House' }, 'Senate'))
 for (const level of ['NE', 'DC']) {
   db = await browseCalls({ level, chamber: 'House' })
   assert.deepEqual(called(db, 'or'), [], `${level} has one chamber: nothing to filter`)

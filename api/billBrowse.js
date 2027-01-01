@@ -16,6 +16,7 @@ import {
 } from './billSearch.js'
 import { US_STATE_NAMES, stateBillPath, sessionPhrase } from './stateBills.js'
 import { deriveStage } from './billStatus.js'
+import { ordinal } from '../src/lib/ordinal.js'
 import { stageDisplayLabel, endedCongressStatus } from '../src/lib/billStage.js'
 
 export const BROWSE_PAGE_SIZE = 24
@@ -86,6 +87,9 @@ const CHAMBER_TYPE_FILTERS = {
   House: 'bill_type.like.h*,bill_type.like.a*,bill_type.eq.jrh',
   Senate: 'bill_type.like.s*,bill_type.eq.jrs',
 }
+// A type that matches neither list above (ME's LD, NH's CACR) names no chamber,
+// so those rows show under both rather than neither.
+const NO_CHAMBER_TYPE_FILTER = 'bill_type.not.like.h*,bill_type.not.like.a*,bill_type.not.like.s*,bill_type.neq.jrh,bill_type.neq.jrs'
 
 function clampText(s, n) {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim()
@@ -95,12 +99,7 @@ function clampText(s, n) {
 
 function congressOrdinalLabel(congress) {
   const n = parseInt(congress, 10)
-  if (!Number.isInteger(n) || n <= 0) return ''
-  const mod100 = n % 100
-  const suffix = mod100 >= 11 && mod100 <= 13
-    ? 'th'
-    : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'
-  return `${n}${suffix} Congress`
+  return Number.isInteger(n) && n > 0 ? `${ordinal(n)} Congress` : ''
 }
 
 // Shape one bills row (+ optional published explainer) into the card view the
@@ -243,7 +242,11 @@ export async function browseBills(supabase, params, topic = null) {
 
   if (stage) query = query.in('status_stage', BROWSE_STAGES[stage])
   if (chamber && !UNICAMERAL_LEVELS.has(level)) {
-    query = query.or(`origin_chamber.eq.${chamber},and(origin_chamber.is.null,or(${CHAMBER_TYPE_FILTERS[chamber]}))`)
+    query = query.or([
+      `origin_chamber.eq.${chamber}`,
+      `and(origin_chamber.is.null,or(${CHAMBER_TYPE_FILTERS[chamber]}))`,
+      `and(origin_chamber.is.null,${NO_CHAMBER_TYPE_FILTER})`,
+    ].join(','))
   }
 
   if (q) {

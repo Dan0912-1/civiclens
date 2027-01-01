@@ -2,6 +2,7 @@
 // fuzzy; a query that names a bill identity is not. Keeping the type and
 // number together prevents `S 5225` from silently returning `HB 5225`.
 
+import { UNICAMERAL_LEVELS } from '../src/lib/chamber.js'
 import { deriveStage } from './billStatus.js'
 import { slugifySession } from './stateBills.js'
 
@@ -139,7 +140,7 @@ export function storedBillTypes(type, jurisdiction) {
 }
 
 // Legislatures with one chamber: a House/Senate filter can't apply to them.
-export const UNICAMERAL_LEVELS = new Set(['NE', 'DC'])
+export { UNICAMERAL_LEVELS }
 
 /**
  * "House" / "Senate" as a bill-type prefix implies it, or null when it doesn't
@@ -260,8 +261,9 @@ export function billRowToSearchCard(row, searchTerm = '') {
   const linkable = isState ? (slugifySession(row.session) || row.legiscan_bill_id) : congress
   if (!type || row.bill_number == null || !linkable) return null
 
-  // LegiScan-sourced rows have no origin_chamber; the type prefix gives it.
-  const originChamber = row.origin_chamber || (type.startsWith('s') ? 'Senate' : 'House')
+  // LegiScan-sourced rows have no origin_chamber; the type prefix gives it, or
+  // '' when it names no chamber.
+  const originChamber = row.origin_chamber || chamberFromBillType(type, row.jurisdiction) || ''
   return {
     congress,
     type,

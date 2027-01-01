@@ -34,6 +34,7 @@ import BillDate from '../components/BillDate'
 import { Button, Card, EmptyState, ErrorState, Icon, IconButton, Skeleton, Tag } from '../components/ui'
 import OfficialLink from '../components/OfficialLink'
 import styles from './BillDetail.module.css'
+import { ordinal } from '../lib/ordinal'
 
 const API_BASE = getApiBase()
 
@@ -358,8 +359,6 @@ export default function BillDetail() {
   useEffect(() => {
     if (trackedRef.current || !analysis || stateRouteId !== currentRouteId) return
     trackedRef.current = true
-    // LegiScan-backed bills keep the type-number-congress id here.
-    const billId = bill?.legiscan_bill_id ? routeCongressId : pageBillId
     const doTrack = async () => {
       let token = null
       if (user && supabase) {
@@ -367,7 +366,7 @@ export default function BillDetail() {
         token = session?.access_token
       }
       trackInteraction(user?.id, token, {
-        billId,
+        billId: pageBillId,
         actionType: 'view_detail',
         topicTag: analysis.topic_tag,
       })
@@ -850,7 +849,7 @@ export default function BillDetail() {
     : (detail?.latestAction?.text ? { text: detail.latestAction.text, date: detail.latestAction.actionDate } : null)
   const billHeaderLabel = isStateBillPage
     ? [`${headerState ? `${headerState} ` : ''}${formatBillNumber(type, number)}`, sessionLabel].filter(Boolean).join(' · ')
-    : `${formatBillNumber(type, number)} · ${congress}th Congress`
+    : `${formatBillNumber(type, number)} · ${ordinal(congress)} Congress`
 
   // A unique <title> and description per bill ("HR 2347: Bipartisan American
   // Affordability and Jobs Act of 2026 | CapitolKey"). Every bill page used
@@ -1134,7 +1133,7 @@ export default function BillDetail() {
               {billHeaderLabel}
             </span>
             <Tag tone="neutral">
-              {bill?.originChamber || detail?.originChamber || 'Congress'}
+              {bill?.originChamber || detail?.originChamber || (isStateBillPage ? 'State' : 'Congress')}
             </Tag>
             {analysis && (
               <Tag tone="navy" className={topicClass}>

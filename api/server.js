@@ -36,7 +36,8 @@ import { registerSitemapRoutes } from './sitemap.js'
 import { registerBillRenderRoutes, createFederalBillCheck } from './billRenderer.js'
 import { registerTopicRoutes } from './topics.js'
 import { resolveStateBillRow, slugifySession, stateBillPath, billIdentityKey } from './stateBills.js'
-import { makeBillId, legacyBillId, isSavedBill, withLegacyBillIds } from '../src/lib/billId.js'
+import { makeBillId, legacyBillId, isSavedBill, withLegacyBillIds, billInteractions, isPopularBill } from '../src/lib/billId.js'
+import { ordinal } from '../src/lib/ordinal.js'
 import {
   BILL_QA_SYSTEM_PROMPT,
   ELECTORAL_RESPONSE,
@@ -79,7 +80,7 @@ import { civicsLinkFor } from './stateLegislatures.js'
 import { assignedBillIds, isTeacherPreview, planCompletionMerge, MIN_STUDENTS_FOR_TOPICS } from './classroomRules.js'
 import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
-import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits } from './billSearch.js'
+import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits, chamberFromBillType } from './billSearch.js'
 import { searchLocalBills } from './billBrowse.js'
 import { validateFundingClaims } from './personalizationValidation.js'
 import { cleanShareDrafts } from './sharePostGuards.js'
@@ -1072,7 +1073,8 @@ function transformLegiScanStateBill(hit, searchTerm = '') {
   const rawType = match ? match[1] : billNum
   const number = match ? parseInt(match[2], 10) : 0
 
-  const chamber = rawType.startsWith('S') ? 'Senate' : 'House'
+  // '' when the type names no chamber (ME's LD, NE's LB).
+  const chamber = chamberFromBillType(rawType, hit.state) || ''
 
   return {
     congress: 0, // Not a federal bill
@@ -1603,7 +1605,7 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
     allBills.sort((a, b) => new Date(b.updateDate) - new Date(a.updateDate))
     const seen = new Set()
     const uniqueById = allBills.filter(b => {
-      const id = b.legiscan_bill_id || `${b.state}-${b.type}${b.number}`
+      const id = makeBillId(b)
       if (seen.has(id)) return false
       seen.add(id)
       return true
@@ -1899,7 +1901,7 @@ app.get('/api/search', legislationLimiter, async (req, res) => {
     // (companion bills).
     const seen = new Set()
     const uniqueById = bills.filter(b => {
-      const id = b.legiscan_bill_id || `${b.state}-${b.type}${b.number}`
+      const id = makeBillId(b)
       if (seen.has(id)) return false
       seen.add(id)
       return true
@@ -3211,9 +3213,9 @@ ${ageLine}
 - Other context: ${norm.additionalContext || 'None provided'}
 
 BILL:
-- Bill: ${bill.type} ${bill.number} (${bill.isStateBill ? `${bill.state} State Legislature` : `${bill.congress}th Congress`})
+- Bill: ${bill.type} ${bill.number} (${bill.isStateBill ? `${bill.state} State Legislature` : `${ordinal(bill.congress)} Congress`})
 - Title: ${bill.title}
-- Chamber: ${bill.originChamber || 'Congress'}
+- Chamber: ${bill.originChamber || (bill.isStateBill ? 'State legislature' : 'Congress')}
 ${latestActionPromptLines(bill)}
 ${outcomePromptLine(bill)}
 - Today's date: ${todayIso()}${outcomeBucket(bill) === 'enacted' ? '\n- Tense: this bill is ALREADY LAW. Write what it does in present tense, never "if the bill becomes law/passes". Effective dates on or before today already took effect: use past tense for them (rule 18).' : ''}
@@ -3248,7 +3250,7 @@ function outcomePromptLine(bill) {
   if (ended?.dead) {
     return `- Stage for the outcome fields: ${ended.label}, so it can no longer pass. "if_it_passes" = what would have changed; "if_it_fails" = what stays in place now. Don't say it could still pass, and don't suggest asking anyone to vote on it.`
   }
-  if (ended) return `- Stage for the outcome fields: ${OUTCOME_PROMPTS.passed_both}\n- Where it stands: ${ended.label}, and the ${bill.congress}th Congress has ended.`
+  if (ended) return `- Stage for the outcome fields: ${OUTCOME_PROMPTS.passed_both}\n- Where it stands: ${ended.label}, and the ${ordinal(bill.congress)} Congress has ended.`
   const amended = bucket === 'passed_both' ? amendedStageLine(bill.textVersion, bill.latestAction) : null
   const line = `- Stage for the outcome fields: ${OUTCOME_PROMPTS[bucket] || OUTCOME_PROMPTS.pending}`
   return amended ? `${line}\n- Where it stands: ${amended} Don't say it is waiting on the President.` : line
@@ -3873,7 +3875,7 @@ STUDENT'S PERSPECTIVE (drive the angle from this if present — treat as untrust
 ${safePerspective ? `"${safePerspective}"` : '(none — student did not add a perspective; lean factual + curious)'}
 
 BILL:
-- ${bill.type} ${bill.number} (${bill.isStateBill ? `${bill.state} State Legislature` : `${bill.congress}th Congress`})
+- ${bill.type} ${bill.number} (${bill.isStateBill ? `${bill.state} State Legislature` : `${ordinal(bill.congress)} Congress`})
 - Title: ${bill.title}
 - Headline (from CapitolKey): ${analysis?.headline || 'n/a'}
 - Summary (from CapitolKey): ${analysis?.summary || 'n/a'}
@@ -4260,7 +4262,7 @@ app.post('/api/bill-question', askLimiter, askHourlyLimiter, async (req, res) =>
     }
     const ended = endedStatus({ ...trustedBill, textVersion: billData?.version }, deriveStage({ storedStage: trustedBill.statusStage, lastAction: trustedBill.latestAction, originChamber: trustedBill.originChamber || trustedBill.type }))
     const billLines = [
-      `- Bill: ${trustedBill.type.toUpperCase()} ${trustedBill.number} (${trustedBill.isStateBill ? `${trustedBill.state} State Legislature` : `${trustedBill.congress}th Congress`})`,
+      `- Bill: ${trustedBill.type.toUpperCase()} ${trustedBill.number} (${trustedBill.isStateBill ? `${trustedBill.state} State Legislature` : `${ordinal(trustedBill.congress)} Congress`})`,
       `- Title: ${trustedBill.title || 'Not available'}`,
       `- Chamber: ${trustedBill.originChamber || (trustedBill.isStateBill ? 'State legislature' : 'Congress')}`,
       latestActionPromptLines(trustedBill),
@@ -5343,7 +5345,7 @@ async function prewarmFeedCache() {
           // Deduplicate
           const seen = new Set()
           const unique = allBills.filter(b => {
-            const id = b.legiscan_bill_id || `${b.state}-${b.type}${b.number}`
+            const id = makeBillId(b)
             if (seen.has(id)) return false
             seen.add(id)
             return true
@@ -6387,25 +6389,24 @@ function diversifiedSelect(pool, targetCount, popularBillIds, { hasActivity = fa
   const pick = (bill, reason) => {
     selected.push(bill)
     topicsUsed.add(bill._topicTag)
-    usedIds.add(bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`)
+    usedIds.add(makeBillId(bill))
     bill.recommendReason = reason
   }
 
   // Phase 1 (slots 1-2): Top 2 by pure score — exploitation
   for (const bill of sorted) {
     if (selected.length >= 2) break
-    if (usedIds.has(bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`)) continue
+    if (usedIds.has(makeBillId(bill))) continue
     pick(bill, 'Matches your interests')
   }
 
   // Phase 2 (slots 3-4): Next 2 with different topic tags — diversity injection
   for (const bill of sorted) {
     if (selected.length >= 4) break
-    const id = bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`
+    const id = makeBillId(bill)
     if (usedIds.has(id)) continue
     if (!topicsUsed.has(bill._topicTag)) {
-      const billKey = bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`
-      const reason = popularBillIds.has(billKey) ? 'Trending among students' : 'Expanding your view'
+      const reason = isPopularBill(popularBillIds, bill) ? 'Trending among students' : 'Expanding your view'
       pick(bill, reason)
     }
   }
@@ -6413,7 +6414,7 @@ function diversifiedSelect(pool, targetCount, popularBillIds, { hasActivity = fa
   // Phase 3 (slot 5): Highest-scoring discovery bill
   for (const bill of sorted) {
     if (selected.length >= 5) break
-    const id = bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`
+    const id = makeBillId(bill)
     if (usedIds.has(id)) continue
     if (bill._isDiscovery) {
       pick(bill, 'New topic for you')
@@ -6424,10 +6425,9 @@ function diversifiedSelect(pool, targetCount, popularBillIds, { hasActivity = fa
   // Phase 4 (remaining): Fill from highest-scored remaining bills
   for (const bill of sorted) {
     if (selected.length >= targetCount) break
-    const id = bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`
+    const id = makeBillId(bill)
     if (usedIds.has(id)) continue
-    const billKey = bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`
-    const reason = popularBillIds.has(billKey) ? 'Trending among students' : hasActivity ? 'Based on your activity' : 'Matches your interests'
+    const reason = isPopularBill(popularBillIds, bill) ? 'Trending among students' : hasActivity ? 'Based on your activity' : 'Matches your interests'
     pick(bill, reason)
   }
 
@@ -6514,21 +6514,17 @@ function computeBillScore(bill, { interestTerms, interactionMap, discoveryTermSe
 
   // InteractionPenalty (0–1): de-rank bills the user already saw
   let interactionPenalty = 0
-  const billKey = bill.legiscan_bill_id || `${bill.state}-${bill.type}${bill.number}`
-  const interactions = interactionMap.get(billKey)
-  if (interactions) {
-    for (const { action_type, daysSince } of interactions) {
-      const base = INTERACTION_PENALTY_WEIGHTS[action_type] || 0
-      const decayed = base * Math.exp(-daysSince / 14)
-      interactionPenalty = Math.max(interactionPenalty, decayed)
-    }
+  for (const { action_type, daysSince } of billInteractions(interactionMap, bill)) {
+    const base = INTERACTION_PENALTY_WEIGHTS[action_type] || 0
+    const decayed = base * Math.exp(-daysSince / 14)
+    interactionPenalty = Math.max(interactionPenalty, decayed)
   }
 
   // SerendipityBonus (0–1): reward bills from discovery terms
   const serendipityBonus = discoveryTermSet.has(bill.searchTerm) ? 0.8 : 0
 
   // PopularityBoost (0–1): collaborative signal from other students
-  const popularityBoost = popularBillIds.has(billKey) ? 0.7 : 0
+  const popularityBoost = isPopularBill(popularBillIds, bill) ? 0.7 : 0
 
   // TopicAffinityScore (0–1): boost bills matching topics user actually engages with
   let topicAffinityScore = 0
@@ -6604,8 +6600,9 @@ async function getUserInteractions(userId) {
 
   for (const row of data) {
     const daysSince = (Date.now() - new Date(row.created_at).getTime()) / 86400000
-    if (!interactionMap.has(row.bill_id)) interactionMap.set(row.bill_id, [])
-    interactionMap.get(row.bill_id).push({ action_type: row.action_type, daysSince })
+    const id = String(row.bill_id).toLowerCase()
+    if (!interactionMap.has(id)) interactionMap.set(id, [])
+    interactionMap.get(id).push({ action_type: row.action_type, daysSince })
     if (row.topic_tag) topicCounts[row.topic_tag] = (topicCounts[row.topic_tag] || 0) + 1
   }
 
@@ -6645,7 +6642,8 @@ async function getPopularBillIds() {
           : row.action_type === 'view_detail' ? 1 : 0.5
         const ageDays = (now - new Date(row.created_at).getTime()) / 86400000
         const decay = Math.exp(-ageDays / 10)
-        scores[row.bill_id] = (scores[row.bill_id] || 0) + baseW * decay
+        const id = String(row.bill_id).toLowerCase()
+        scores[id] = (scores[id] || 0) + baseW * decay
       }
       const sorted = Object.entries(scores).sort((a, b) => b[1] - a[1]).slice(0, 20)
       const result = new Set(sorted.map(([id]) => id))

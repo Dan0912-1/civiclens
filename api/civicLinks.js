@@ -14,6 +14,8 @@
 // congress.gov path segments come from the Congress.gov API's own
 // legislationUrl field, not from memory.
 
+import { ordinal } from '../src/lib/ordinal.js'
+
 // Verified against api.congress.gov v3 legislationUrl for the 119th Congress.
 const FEDERAL_TYPE_PATHS = {
   hr: 'house-bill',
@@ -38,7 +40,7 @@ export const STATE_LEGISLATOR_FINDER = 'https://openstates.org/find_your_legisla
 export function federalBillUrl(congress, type, number) {
   const path = FEDERAL_TYPE_PATHS[String(type || '').toLowerCase().replace(/\./g, '')]
   if (!path || !congress || !number) return null
-  return `https://www.congress.gov/bill/${congress}th-congress/${path}/${number}`
+  return `https://www.congress.gov/bill/${ordinal(congress)}-congress/${path}/${number}`
 }
 
 // congress.gov opens a bill on its Summary tab. An action that told a student

@@ -20,6 +20,7 @@
 
 import { SECTION_SPLIT_REGEX } from './billExcerpt.js'
 import { amendedStage, amendedStageSentence } from '../src/lib/billStage.js'
+import { ordinal } from '../src/lib/ordinal.js'
 
 export const QUESTION_MIN_CHARS = 3
 // Matches the answer_flags.question check constraint
@@ -1694,7 +1695,7 @@ export function sanitizeAnswerFlag(body) {
 // promises actually runs; a copy in an inbox would outlive it.
 export function buildFlagAlertEmail(row, adminUrl) {
   const billLabel = row.bill_jurisdiction === 'US'
-    ? `${row.bill_type.toUpperCase()} ${row.bill_number}${row.bill_session ? ` (${row.bill_session}th Congress)` : ''}`
+    ? `${row.bill_type.toUpperCase()} ${row.bill_number}${row.bill_session ? ` (${ordinal(Number(row.bill_session))} Congress)` : ''}`
     : `${row.bill_jurisdiction} ${row.bill_type.toUpperCase()} ${row.bill_number}${row.bill_session ? ` (${row.bill_session} session)` : ''}`
   const reason = FLAG_REASONS[row.reason] || row.reason
   return {

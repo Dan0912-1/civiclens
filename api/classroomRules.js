@@ -1,6 +1,8 @@
 // Pure classroom rules, kept out of server.js so they can be tested
 // (scripts/test-classroom-rules.mjs).
 
+import { makeBillId } from '../src/lib/billId.js'
+
 // Fewer students than this and a class topic breakdown points at individuals.
 export const MIN_STUDENTS_FOR_TOPICS = 5
 
@@ -21,6 +23,9 @@ export function assignedBillIds(assignments) {
     if (bd.legiscan_bill_id) add(`ls-${bd.legiscan_bill_id}`)
     const type = String(bd.type || bd.bill_type || '').toLowerCase()
     const number = bd.number || bd.bill_number
+    // What cards and the bill page record for a bill with no LegiScan id,
+    // including a state bill assigned under its legacy id.
+    if (type && number) add(makeBillId(bd))
     const isState = Boolean(bd.isStateBill) || bd.congress === 0 || bd.congress === '0'
     const congress = isState ? '0' : bd.congress
     if (type && number && congress) {

@@ -21,6 +21,7 @@ import { makeBillId, savedBillIds, stripBillForPersonalize } from '../lib/billId
 import useFocusAfterLoad from '../lib/useFocusAfterLoad'
 import { sentenceCase } from '../lib/sentenceCase'
 import styles from './Search.module.css'
+import { shownUnderChamber } from '../lib/chamber'
 
 const API_BASE = getApiBase()
 
@@ -360,8 +361,7 @@ export default function Search() {
 
   // Client-side chamber filter
   const filteredBills = useMemo(() => {
-    if (chamberFilter === 'All') return bills
-    return bills.filter(b => b.originChamber === chamberFilter)
+    return bills.filter(b => shownUnderChamber(b, chamberFilter))
   }, [bills, chamberFilter])
 
   function handleSubmit(e) {

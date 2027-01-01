@@ -4,7 +4,9 @@
 import assert from 'node:assert/strict'
 import {
   makeBillId, legacyBillId, isSavedBill, savedBillIds, batchEntry, withLegacyBillIds,
+  billInteractions, isPopularBill,
 } from '../src/lib/billId.js'
+import { ordinal } from '../src/lib/ordinal.js'
 import { billIdentityKey } from '../api/stateBills.js'
 
 const ct = { type: 'hb', number: 5001, congress: 0, state: 'CT', session: '2026 Regular Session', isStateBill: true, legiscan_bill_id: null }
@@ -62,5 +64,23 @@ assert.equal(batchEntry(both, va, [ct, va]), 'VA')
 // A new build against a server that still answers with legacy ids.
 assert.equal(batchEntry({ 'hb5001-0': 'CT' }, ct, [ct, hr1]), 'CT')
 assert.equal(batchEntry({ 'hb5001-0': '?' }, ct, [ct, va]), undefined)
+
+// Feed ranking finds "already seen" and "popular" under the ids the client
+// records, plus the older forms.
+const ls = { ...ct, legiscan_bill_id: 42 }
+const fed = { ...hr1, legiscan_bill_id: 7 }
+const seen = new Map([['ls-42', ['card']], ['hb5001-0', ['old page']], ['hr1-119', ['old fed page']], [makeBillId(va), ['va']]])
+assert.deepEqual(billInteractions(seen, ls), ['card', 'old page'])
+assert.deepEqual(billInteractions(seen, fed), ['old fed page'])
+assert.deepEqual(billInteractions(seen, va), ['va', 'old page'])
+assert.deepEqual(billInteractions(seen, { ...ls, number: 9, legiscan_bill_id: 9 }), [])
+assert.ok(isPopularBill(new Set(['ls-42']), ls))
+assert.ok(isPopularBill(new Set(['hr1-119']), hr1) && isPopularBill(new Set(['hr1-119']), fed))
+assert.ok(isPopularBill(new Set([makeBillId(ct)]), ct))
+assert.ok(!isPopularBill(new Set(['hb5001-0']), ct) && !isPopularBill(new Set(['hb5001-0']), ls))
+assert.ok(!isPopularBill(new Set([42]), ls))
+
+assert.deepEqual([1, 2, 3, 11, 12, 13, 112, 119, 121, '122', 123].map(ordinal),
+  ['1st', '2nd', '3rd', '11th', '12th', '13th', '112th', '119th', '121st', '122nd', '123rd'])
 
 console.log('bill ids: ok')
