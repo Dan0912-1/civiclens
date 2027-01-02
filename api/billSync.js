@@ -205,35 +205,55 @@ const SUBJECT_TO_TOPIC = {
 }
 
 // Keyword-based fallback: if subject mapping doesn't match, scan title
-// AND the first 500 words of full_text (which carries far more signal than
+// AND the first 800 words of full_text (which carries far more signal than
 // titles alone — many real bills have bland "Protecting Americans Act"-style
 // titles but their text reveals the actual policy area).
+//
+// A keyword matches whole words only (plus a plural s/es), in any case, so
+// "rent" is not found in "parent" nor "fema" in "female". Within a keyword:
+//   a|b   spellings of one idea; together they count as one hit
+//   abc*  a stem: matches any word that starts with it
+// A RegExp is used as it is, on the original capitals.
 const TITLE_KEYWORDS_TO_TOPIC = [
-  { keywords: ['student', 'school', 'education', 'teacher', 'college', 'university', 'tuition', 'pell grant', 'scholarship', 'curriculum', 'classroom', 'literacy', 'stem', 'k-12', 'preschool', 'kindergarten', 'academic'], topic: 'education' },
-  { keywords: ['climate', 'environment', 'clean energy', 'carbon', 'pollution', 'renewable', 'electric vehicle', 'wildlife', 'energy', 'solar', 'wind power', 'emission', 'greenhouse', 'conservation', 'forest', 'endangered', 'national park', 'epa ', 'toxic', 'clean water', 'clean air', 'coal', 'oil', 'natural gas', 'offshore drilling'], topic: 'environment' },
-  { keywords: ['minimum wage', 'workforce', 'small business', 'unemployment', 'tax', 'cost of living', 'wage', 'inflation', 'trade', 'tariff', 'banking', 'consumer protection', 'bankruptcy', 'credit card', 'economic', 'fiscal', 'budget', 'deficit', 'commerce', 'retirement', 'social security', 'pension', 'labor union', 'industry'], topic: 'economy' },
-  { keywords: ['health', 'mental', 'medicaid', 'drug', 'insurance', 'telehealth', 'substance', 'medicare', 'hospital', 'physician', 'prescription', 'pharmaceutical', 'opioid', 'fentanyl', 'addiction', 'disease', 'cancer', 'diabetes', 'abortion', 'reproductive', 'medical', 'nursing', 'hospice', 'vaccine', 'epidemic', 'pandemic'], topic: 'healthcare' },
-  { keywords: ['artificial intelligence', 'data privacy', 'broadband', 'social media', 'cyber', 'algorithm', 'internet', ' ai ', 'machine learning', 'deepfake', 'digital', 'software', 'technology', 'semiconductor', 'quantum', 'spectrum', 'telecom', '5g', 'blockchain', 'cryptocurrency'], topic: 'technology' },
-  { keywords: ['housing', 'rent', 'homeless', 'mortgage', 'tenant', 'zoning', 'affordable housing', 'section 8', 'public housing', 'eviction', 'real estate', 'landlord', 'home loan', 'first-time buyer'], topic: 'housing' },
-  { keywords: ['immigration', 'daca', 'visa', 'asylum', 'citizen', 'border', 'refugee', 'deportat', 'naturalization', 'dreamer', 'undocumented', 'migrant', 'ice ', 'immigrant', 'green card', 'guest worker', 'customs'], topic: 'immigration' },
-  { keywords: ['voting', 'civil rights', 'discrimination', 'police', 'racial', 'disability', 'lgbtq', 'equal pay', 'criminal justice', 'gun ', 'firearm', 'second amendment', 'incarceration', 'prison', 'parole', 'death penalty', 'hate crime', 'free speech', 'privacy rights', 'voting rights', 'elections', 'census', 'ballot', 'veteran benefits'], topic: 'civil_rights' },
-  { keywords: ['americorps', 'volunteer', 'nonprofit', 'community', 'food assistance', 'library', 'rural', 'snap', 'food stamp', 'wic ', 'disaster relief', 'fema', 'agriculture', 'farm', 'rural development', 'public service', 'charity', 'philanthropy', 'senior center', 'childcare'], topic: 'community' },
+  // STEM in capitals: "stem cell", "brain stem" and "stem the flow" aren't education.
+  { keywords: ['student', 'school*|preschool*|homeschool*|afterschool', 'education*', 'teacher', 'college', 'university', 'tuition', 'pell grant', 'scholarship', 'curriculum', 'classroom', 'literacy', /\bSTEM\b(?!\s+[Cc](?:ell|ELL))/, 'k-12', 'kindergarten*|prekindergarten', 'academic*'], topic: 'education' },
+  { keywords: ['climate', 'environment*', 'clean energy', 'carbon', 'pollution', 'renewable', 'electric vehicle', 'wildlife', 'energy', 'solar', 'wind power', 'emission', 'greenhouse', 'conservation', 'forest*|reforestation|deforestation', 'endangered', 'national park', 'epa', 'toxic', 'clean water', 'clean air', 'coal', 'oil|oilfield', 'natural gas', 'offshore drilling'], topic: 'environment' },
+  { keywords: ['minimum wage', 'workforce', 'small business', 'unemployment', 'tax|taxation|taxable|taxing|taxed|taxpayer|surtax', 'cost of living', 'wage', 'inflation', 'trade', 'tariff', 'banking', 'consumer protection', 'bankruptcy', 'credit card', 'economic*|socioeconomic', 'fiscal', 'budget*', 'deficit', 'commerce', 'retirement', 'social security', 'pension|pensioner', 'labor union', 'industry'], topic: 'economy' },
+  { keywords: ['health*', 'mental*', 'medicaid', 'drug', 'insurance|reinsurance', 'telehealth', 'substance', 'medicare', 'hospital|hospitaliz*', 'physician', 'prescription', 'pharmaceutical', 'opioid', 'fentanyl', 'addiction', 'disease', 'cancer', 'diabetes', 'abortion', 'reproductive', 'medical*|biomedical', 'nursing', 'hospice', 'vaccine', 'epidemic', 'pandemic', 'stem cell'], topic: 'healthcare' },
+  { keywords: ['artificial intelligence', 'data privacy', 'broadband', 'social media', 'cyber*', 'algorithm*', 'internet', 'ai', 'machine learning', 'deepfake', 'digital*', 'software', 'technology|biotechnology|nanotechnology', 'semiconductor', 'quantum', 'spectrum', 'telecom*', '5g', 'blockchain', 'cryptocurrency'], topic: 'technology' },
+  { keywords: ['housing', 'rent|rental|renter|renting|rented', 'homeless*', 'mortgage*', 'tenant|subtenant', 'zoning|rezoning', 'affordable housing', 'section 8', 'public housing', 'eviction', 'real estate', 'landlord', 'home loan', 'first-time buyer'], topic: 'housing' },
+  // ICE in capitals, and not in an all-capitals title, where "ICE" may be ice.
+  // "Immigration and Customs Enforcement" is found through "immigration".
+  { keywords: ['immigration', 'daca', 'visa', 'asylum', 'citizenship|noncitizen|non-citizen', 'border', 'refugee', 'deportat*', 'naturalization', 'dreamer', 'undocumented', 'migrant', /^(?=.*[a-z]).*\bICE\b/s, 'immigrant|nonimmigrant', 'green card', 'guest worker', 'customs'], topic: 'immigration' },
+  { keywords: ['voting', 'civil rights', 'discrimination|nondiscrimination|antidiscrimination', 'police', 'racial*', 'disability', 'lgbtq*', 'equal pay', 'criminal justice', 'gun|handgun|shotgun', 'firearm', 'second amendment', 'incarceration', 'prison|prisoner|imprisonment', 'parole|parolee', 'death penalty', 'hate crime', 'free speech', 'privacy rights', 'voting rights', 'elections', 'census', 'ballot', 'veteran benefits'], topic: 'civil_rights' },
+  { keywords: ['americorps', 'volunteer*', 'nonprofit', 'community', 'food assistance', 'library', 'rural', 'snap', 'food stamp', 'wic', 'disaster relief', 'fema', 'agriculture', 'farm|farmer|farming|farmland|farmworker|farmstead', 'rural development', 'public service', 'charity', 'philanthropy', 'senior center', 'childcare'], topic: 'community' },
 ]
+
+// Built once: the sync classifies hundreds of thousands of rows a night.
+const keywordRegex = (kw) => kw instanceof RegExp ? kw : new RegExp(
+  `\\b(?:${kw.split('|').map(k => k.endsWith('*') ? k.slice(0, -1) : `${k}(?:s|es)?\\b`).join('|')})`, 'i')
+const TOPIC_KEYWORD_REGEXES = TITLE_KEYWORDS_TO_TOPIC.map(({ keywords, topic }) => ({ topic, regexes: keywords.map(keywordRegex) }))
+
+// Subject tags are matched loosely below ("Environmental", "Telehealth"), but
+// these two keys also sit inside "Parents" and "Laboratories".
+const WHOLE_WORD_SUBJECTS = { rent: keywordRegex('rent|rental|renter'), labor: keywordRegex('labor') }
 
 function classifyTopics(subjects, title, fullText = null) {
   const topics = new Set()
 
   // 1. Map known subjects
   for (const subj of subjects) {
-    const lower = subj.toLowerCase()
+    const lower = subj.trim().toLowerCase()
+    if (!lower) continue
     // Try exact match first
     if (SUBJECT_TO_TOPIC[subj]) topics.add(SUBJECT_TO_TOPIC[subj])
     // Then case-insensitive
     else if (SUBJECT_TO_TOPIC[lower]) topics.add(SUBJECT_TO_TOPIC[lower])
-    // Then partial match
+    // Then partial match: the tag contains a key, or begins one of its words
     else {
       for (const [key, topic] of Object.entries(SUBJECT_TO_TOPIC)) {
-        if (lower.includes(key.toLowerCase()) || key.toLowerCase().includes(lower)) {
+        const inTag = WHOLE_WORD_SUBJECTS[key] ? WHOLE_WORD_SUBJECTS[key].test(lower) : lower.includes(key.toLowerCase())
+        if (inTag || ` ${key.toLowerCase()}`.includes(` ${lower}`)) {
           topics.add(topic)
           break
         }
@@ -244,21 +264,17 @@ function classifyTopics(subjects, title, fullText = null) {
   // 2. Keyword scan from title + first 800 words of full_text if provided.
   // We always run this (not just when subjects fail) so full-text signal can
   // add topics that subject tags missed. Multi-topic bills score better.
-  const corpus = [
-    (title || '').toLowerCase(),
-    fullText ? fullText.toLowerCase().split(/\s+/).slice(0, 800).join(' ') : '',
-  ].join(' ')
-  if (corpus.trim()) {
-    for (const { keywords, topic } of TITLE_KEYWORDS_TO_TOPIC) {
+  const titleText = title || ''
+  const corpus = fullText ? `${titleText} ${fullText.split(/\s+/).slice(0, 800).join(' ')}` : ''
+  if (titleText.trim() || corpus.trim()) {
+    for (const { topic, regexes } of TOPIC_KEYWORD_REGEXES) {
       // Require at least 2 keyword hits if classifying from full_text to avoid
       // single-mention false positives. Title alone needs only 1.
-      const titleLower = (title || '').toLowerCase()
-      const titleHit = keywords.some(kw => titleLower.includes(kw))
-      if (titleHit) { topics.add(topic); continue }
-      if (fullText) {
+      if (regexes.some(re => re.test(titleText))) { topics.add(topic); continue }
+      if (corpus) {
         let hits = 0
-        for (const kw of keywords) {
-          if (corpus.includes(kw)) hits++
+        for (const re of regexes) {
+          if (re.test(corpus)) hits++
           if (hits >= 2) { topics.add(topic); break }
         }
       }
