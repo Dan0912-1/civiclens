@@ -153,7 +153,8 @@ export default function App() {
       .then(({ Capacitor }) => {
         if (!Capacitor.isNativePlatform()) return
         return import('@capacitor/status-bar').then(({ StatusBar, Style }) => {
-          StatusBar.setStyle({ style: Style.Light })
+          // Style.Dark means light text, for dark backgrounds.
+          StatusBar.setStyle({ style: Style.Dark })
           // Native API takes a hex string, not a CSS variable: this is --navy-9.
           StatusBar.setBackgroundColor({ color: '#0A1929' }).catch(() => {})
         })
