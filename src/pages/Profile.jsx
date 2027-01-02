@@ -236,7 +236,7 @@ export default function Profile() {
   }
 
   const ageNum = Number(profile.age)
-  const ageValid = profile.age !== '' && !isNaN(ageNum) && Number.isInteger(ageNum) && ageNum > 0
+  const ageValid = profile.age !== '' && !isNaN(ageNum) && Number.isInteger(ageNum) && ageNum > 0 && ageNum <= 99
   const isUnder13 = ageValid && ageNum < 13
 
   // The COPPA lock is a device-scoped anonymous-bypass deterrent. Once a
