@@ -153,7 +153,8 @@ export default function App() {
       .then(({ Capacitor }) => {
         if (!Capacitor.isNativePlatform()) return
         return import('@capacitor/status-bar').then(({ StatusBar, Style }) => {
-          StatusBar.setStyle({ style: Style.Light })
+          // Style.Dark means light text, for dark backgrounds.
+          StatusBar.setStyle({ style: Style.Dark })
           // Native API takes a hex string, not a CSS variable: this is --navy-9.
           StatusBar.setBackgroundColor({ color: '#0A1929' }).catch(() => {})
         })
@@ -226,7 +227,8 @@ export default function App() {
             const parts = path.split('/')
             const congress = parts[2], type = parts[3], number = parts[4]
             if (/^\d+$/.test(congress) && /^[a-z]+$/i.test(type) && /^\d+$/.test(number)) {
-              navigate(`/bill/${congress}/${type}/${number}`)
+              // The query carries the assignment id (?gcr=, ?assignment=).
+              navigate(`/bill/${congress}/${type}/${number}${url.search}`)
             }
           } else if (path.startsWith('/classroom/join/')) {
             // Validate /classroom/join/:code — 6 alphanumeric chars
@@ -242,6 +244,10 @@ export default function App() {
             if (/^[A-Z0-9]{6}$/i.test(code)) {
               navigate(`/classroom/view/${code.toUpperCase()}`)
             }
+          } else if (url.protocol === 'https:' && isKnownPath(path)) {
+            // Other universal links (/search, /bookmarks, /classroom/:id).
+            // https only: the sign-in callback scheme is AuthContext's.
+            navigate(path + url.search)
           }
         })
         cleanup = () => listener.then?.(l => l.remove()) || listener.remove?.()

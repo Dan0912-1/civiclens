@@ -1,5 +1,8 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react'
-import { supabase, getSessionSafe, withAuthTimeout, broadcastAuthChange, onAuthBroadcast } from '../lib/supabase'
+import {
+  supabase, getSessionSafe, withAuthTimeout, wipeAuthStorage, broadcastAuthChange, onAuthBroadcast,
+  passwordRecoveryReady,
+} from '../lib/supabase'
 import {
   saveProfile, readProfileRow, seedProfileIfAbsent, PROFILE_READ_FAILED,
 } from '../lib/userProfile'
@@ -9,6 +12,7 @@ import { Capacitor } from '@capacitor/core'
 import { Browser } from '@capacitor/browser'
 import { App } from '@capacitor/app'
 import { SignInWithApple } from '@capacitor-community/apple-sign-in'
+import AuthModal from '../components/AuthModal.jsx'
 
 const isNative = Capacitor.getPlatform() !== 'web'
 const isIOS = Capacitor.getPlatform() === 'ios'
@@ -50,6 +54,7 @@ const AuthContext = createContext({
   signInWithEmail: () => {},
   signUpWithEmail: () => {},
   resetPassword: () => {},
+  updatePassword: () => {},
   signOut: () => {},
   getToken: async () => null,
 })
@@ -61,6 +66,9 @@ export function useAuth() {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
+  // The "Choose a new password" dialog: null until a reset link opens it, then
+  // true, then false (still mounted, so it can play its exit).
+  const [recoveryOpen, setRecoveryOpen] = useState(null)
   // Tracks whether onAuthStateChange has already delivered a session so the
   // mount-time getSession race doesn't clobber a valid user with null when
   // its 3s timeout arm fires.
@@ -73,6 +81,9 @@ export function AuthProvider({ children }) {
   // De-dupes concurrent refreshes: two components mounting at once share one
   // getSessionSafe() call instead of racing two.
   const tokenInflightRef = useRef(null)
+  // The user whose sign-in work (profile merge, class joins) has run or is
+  // running, so the SIGNED_IN on every tab refocus doesn't repeat it.
+  const syncedUserRef = useRef(null)
 
   function cacheSession(session) {
     if (session?.access_token) {
@@ -146,7 +157,100 @@ export function AuthProvider({ children }) {
       }
     }
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+    passwordRecoveryReady.then((ready) => { if (ready) setRecoveryOpen(true) })
+
+    // Auto-create profile row for new OAuth sign-ups so they don't appear "profileless"
+    async function syncSignedInUser(session) {
+      let synced = true
+      const existing = await readProfileRow(session.user.id)
+      // Signed out (or switched accounts) while we waited: this tab's local
+      // profile is no longer this user's to upload.
+      if (syncedUserRef.current !== session.user.id) return
+      // Merge local sessionStorage profile into cloud on first sign-in
+      // so students who filled out their profile before creating an
+      // account don't lose their work.
+      const localRaw = sessionStorage.getItem('civicProfile')
+      let localProfile = null
+      if (localRaw) {
+        try { localProfile = JSON.parse(localRaw) } catch {}
+      }
+      if (existing === PROFILE_READ_FAILED) {
+        // We don't know what's up there, so we write nothing. This branch
+        // used to be indistinguishable from "no row yet" — loadProfile
+        // returned null for a 4s timeout exactly as it did for a new
+        // account — and the seed below would then overwrite a complete
+        // profile with just a name and an email. A student signing in on a
+        // fresh tab while Supabase was slow lost their profile for real,
+        // and the app then asked them to build it again.
+        console.warn('[auth] profile read inconclusive — skipping seed/merge')
+        synced = false
+      } else if (!existing && localProfile && localProfile.interests?.length) {
+        // Local profile is richer than a bare seed — upload it
+        const meta = session.user.user_metadata || {}
+        synced = await saveProfile(session.user.id, {
+          ...localProfile,
+          name: meta.full_name || meta.name || localProfile.name || '',
+          email: meta.email || session.user.email || localProfile.email || '',
+        })
+      } else if (!existing) {
+        // No local profile — seed an empty one so they don't appear
+        // "profileless". Insert-only, so even if the read above was wrong
+        // this cannot clobber an existing profile.
+        const meta = session.user.user_metadata || {}
+        synced = await seedProfileIfAbsent(session.user.id, {
+          name: meta.full_name || meta.name || '',
+          email: meta.email || session.user.email || '',
+        })
+      } else if (existing && localProfile && localProfile.interests?.length && !existing.interests?.length) {
+        // Cloud profile exists but is bare; local is richer — merge up
+        const meta = session.user.user_metadata || {}
+        synced = await saveProfile(session.user.id, {
+          ...localProfile,
+          name: existing.name || meta.full_name || localProfile.name || '',
+          email: existing.email || meta.email || localProfile.email || '',
+        })
+      }
+
+      // Migrate any classrooms the student joined anonymously so signing up
+      // doesn't silently drop their class membership. Each peek-joined room
+      // is re-joined via the authenticated endpoint; already-member responses
+      // (409) are harmless.
+      //
+      // Reads through classroom.js, which owns the storage location. This
+      // used to read sessionStorage directly after classroom.js had moved the
+      // list to localStorage, so the migration found nothing and signed-up
+      // students were never added to their class on the server. Entries that
+      // fail for a transient reason stay stored and retry on the next sign-in.
+      try {
+        if (session.access_token) {
+          const { joinClassroom, getJoinedClassrooms, setJoinedClassrooms } = await import('../lib/classroom')
+          const joined = getJoinedClassrooms()
+          if (Array.isArray(joined) && joined.length) {
+            const remaining = []
+            for (const entry of joined) {
+              if (!entry?.code) continue
+              try {
+                await joinClassroom(session.access_token, entry.code)
+              } catch (err) {
+                // Already a member, or a dead/invalid code: nothing to retry.
+                // Offline joins are queued by joinClassroom itself.
+                const msg = String(err?.message || '')
+                const permanent = /already|invalid|no longer|not found|6 characters|appear offline/i.test(msg)
+                if (!permanent) remaining.push(entry)
+              }
+            }
+            setJoinedClassrooms(remaining)
+            if (remaining.length) synced = false
+          }
+        }
+      } catch {}
+
+      // Something didn't go through: let the next SIGNED_IN (a tab refocus
+      // sends one) try again.
+      if (!synced && syncedUserRef.current === session.user.id) syncedUserRef.current = null
+    }
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       authResolvedRef.current = true
       setUser(session?.user ?? null)
       cacheSession(session)
@@ -175,85 +279,19 @@ export function AuthProvider({ children }) {
         broadcastAuthChange(event)
       }
 
-      // Auto-create profile row for new OAuth sign-ups so they don't appear "profileless"
-      if (event === 'SIGNED_IN' && session?.user) {
-        const existing = await readProfileRow(session.user.id)
-        // Merge local sessionStorage profile into cloud on first sign-in
-        // so students who filled out their profile before creating an
-        // account don't lose their work.
-        const localRaw = sessionStorage.getItem('civicProfile')
-        let localProfile = null
-        if (localRaw) {
-          try { localProfile = JSON.parse(localRaw) } catch {}
-        }
-        if (existing === PROFILE_READ_FAILED) {
-          // We don't know what's up there, so we write nothing. This branch
-          // used to be indistinguishable from "no row yet" — loadProfile
-          // returned null for a 4s timeout exactly as it did for a new
-          // account — and the seed below would then overwrite a complete
-          // profile with just a name and an email. A student signing in on a
-          // fresh tab while Supabase was slow lost their profile for real,
-          // and the app then asked them to build it again.
-          console.warn('[auth] profile read inconclusive — skipping seed/merge')
-        } else if (!existing && localProfile && localProfile.interests?.length) {
-          // Local profile is richer than a bare seed — upload it
-          const meta = session.user.user_metadata || {}
-          await saveProfile(session.user.id, {
-            ...localProfile,
-            name: meta.full_name || meta.name || localProfile.name || '',
-            email: meta.email || session.user.email || localProfile.email || '',
-          })
-        } else if (!existing) {
-          // No local profile — seed an empty one so they don't appear
-          // "profileless". Insert-only, so even if the read above was wrong
-          // this cannot clobber an existing profile.
-          const meta = session.user.user_metadata || {}
-          await seedProfileIfAbsent(session.user.id, {
-            name: meta.full_name || meta.name || '',
-            email: meta.email || session.user.email || '',
-          })
-        } else if (existing && localProfile && localProfile.interests?.length && !existing.interests?.length) {
-          // Cloud profile exists but is bare; local is richer — merge up
-          const meta = session.user.user_metadata || {}
-          await saveProfile(session.user.id, {
-            ...localProfile,
-            name: existing.name || meta.full_name || localProfile.name || '',
-            email: existing.email || meta.email || localProfile.email || '',
-          })
-        }
+      if (event === 'PASSWORD_RECOVERY') setRecoveryOpen(true)
+      if (event === 'SIGNED_OUT') {
+        syncedUserRef.current = null
+        setRecoveryOpen((open) => (open === null ? null : false))
+      }
 
-        // Migrate any classrooms the student joined anonymously so signing up
-        // doesn't silently drop their class membership. Each peek-joined room
-        // is re-joined via the authenticated endpoint; already-member responses
-        // (409) are harmless.
-        //
-        // Reads through classroom.js, which owns the storage location. This
-        // used to read sessionStorage directly after classroom.js had moved the
-        // list to localStorage, so the migration found nothing and signed-up
-        // students were never added to their class on the server. Entries that
-        // fail for a transient reason stay stored and retry on the next sign-in.
-        try {
-          if (session.access_token) {
-            const { joinClassroom, getJoinedClassrooms, setJoinedClassrooms } = await import('../lib/classroom')
-            const joined = getJoinedClassrooms()
-            if (Array.isArray(joined) && joined.length) {
-              const remaining = []
-              for (const entry of joined) {
-                if (!entry?.code) continue
-                try {
-                  await joinClassroom(session.access_token, entry.code)
-                } catch (err) {
-                  // Already a member, or a dead/invalid code: nothing to retry.
-                  // Offline joins are queued by joinClassroom itself.
-                  const msg = String(err?.message || '')
-                  const permanent = /already|invalid|no longer|not found|6 characters|appear offline/i.test(msg)
-                  if (!permanent) remaining.push(entry)
-                }
-              }
-              setJoinedClassrooms(remaining)
-            }
-          }
-        } catch {}
+      // supabase-js holds its auth lock until this callback returns, and every
+      // database call needs that lock. Awaiting the sign-in work in here froze
+      // the app for 4s on each refocus and could time out a good sign-in, so
+      // it runs after the callback instead.
+      if (event === 'SIGNED_IN' && session?.user && syncedUserRef.current !== session.user.id) {
+        syncedUserRef.current = session.user.id
+        setTimeout(() => syncSignedInUser(session), 0)
       }
     })
 
@@ -270,6 +308,7 @@ export function AuthProvider({ children }) {
       if (!msg?.event) return
       if (msg.event === 'SIGNED_OUT') {
         setUser(null)
+        syncedUserRef.current = null
         clearLocalUserState()
         resetPushState()
         phReset()
@@ -302,6 +341,17 @@ export function AuthProvider({ children }) {
           supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken }),
           { label: 'setSession' },
         )
+        return
+      }
+      // Our sign-in setup (PKCE) sends back a one-time code, not tokens.
+      const code = params.get('code')
+      if (code) {
+        const { data, error } = await withAuthTimeout(
+          supabase.auth.exchangeCodeForSession(code),
+          { label: 'Sign in' },
+        )
+        if (error) console.error('[auth] Could not finish sign-in from link:', error.message)
+        else if (data?.redirectType === 'PASSWORD_RECOVERY') setRecoveryOpen(true)
       }
     }).then(h => { handle = h })
     return () => { handle?.remove() }
@@ -458,6 +508,16 @@ export function AuthProvider({ children }) {
     )
   }
 
+  // For someone who arrived from a reset link, which signs them in.
+  async function updatePassword(password) {
+    if (!supabase) return { error: { message: 'Auth not configured' } }
+    return withAuthTimeout(
+      supabase.auth.updateUser({ password }),
+      // Reset links work once: wiping the session would mean a new email.
+      { label: 'Password change', wipeOnTimeout: false },
+    )
+  }
+
   async function handleSignOut() {
     if (!supabase) return
 
@@ -470,8 +530,9 @@ export function AuthProvider({ children }) {
     // Drop the cached access token immediately — a stale one here would let a
     // page fire an authenticated request after the user signed out.
     cacheSession(null)
+    syncedUserRef.current = null
     clearLocalUserState()
-    resetPushState()
+    const deviceToken = resetPushState()
     // Tell peer tabs immediately so they also drop state without waiting on
     // the local teardown to finish.
     broadcastAuthChange('SIGNED_OUT')
@@ -492,7 +553,7 @@ export function AuthProvider({ children }) {
         const accessToken = session?.access_token
         if (accessToken) {
           await Promise.race([
-            teardownPushNotifications(accessToken),
+            teardownPushNotifications(accessToken, deviceToken),
             new Promise((r) => setTimeout(r, 2000)),
           ])
         }
@@ -501,15 +562,19 @@ export function AuthProvider({ children }) {
       }
 
       try {
-        await Promise.race([
+        // signOut() reports a network or server error by returning it, and
+        // keeps the stored session when it does.
+        const { error } = await Promise.race([
           supabase.auth.signOut({ scope: 'local' }),
           new Promise((_, reject) => setTimeout(() => reject(new Error('signOut timeout')), 2000)),
         ])
+        if (error) throw error
       } catch {
-        try {
-          const keys = Object.keys(localStorage).filter((k) => k.startsWith('sb-'))
-          keys.forEach((k) => localStorage.removeItem(k))
-        } catch {}
+        // Supabase sends no SIGNED_OUT event here, so finish the job by hand.
+        wipeAuthStorage()
+        cacheSession(null)
+        setUser(null)
+        phReset()
       }
     })()
   }
@@ -523,10 +588,14 @@ export function AuthProvider({ children }) {
       signInWithEmail,
       signUpWithEmail,
       resetPassword,
+      updatePassword,
       signOut: handleSignOut,
       getToken,
     }}>
       {children}
+      {recoveryOpen !== null && (
+        <AuthModal isOpen={recoveryOpen} onClose={() => setRecoveryOpen(false)} initialMode="newpassword" />
+      )}
     </AuthContext.Provider>
   )
 }

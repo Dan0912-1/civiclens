@@ -53,12 +53,12 @@ function prettyStage(stage, versions = null) {
   return map[normalized] || stage || 'Unknown'
 }
 
-// A saved federal bill carries the stage it had when it was saved. Give the
-// card today's, so a bill that has since become law isn't shown as one that
-// died with its Congress.
+// A saved bill carries the stage it had when it was saved. Give the card
+// today's, so its dots, outcome labels and latest action match the banner (and
+// a federal law isn't shown as a bill that died with its Congress).
 function withCurrentStage(bm) {
   const bill = bm.bill_data.bill
-  if (bill.isStateBill || !bm.current_status_stage) return bill
+  if (!bm.current_status_stage) return bill
   const now = bm.current_stage_versions
   return {
     ...bill,
@@ -80,9 +80,12 @@ export default function Bookmarks() {
   const { showToast } = useToast()
   const [bookmarks, setBookmarks] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [showAuth, setShowAuth] = useState(false)
-  const [emailNotif, setEmailNotif] = useState(false)
-  const [pushNotif, setPushNotif] = useState(false)
+  // null = not known (still loading, or the read failed)
+  const [emailNotif, setEmailNotif] = useState(null)
+  const [pushNotif, setPushNotif] = useState(null)
+  const [prefsFailed, setPrefsFailed] = useState(false)
   // The push switch is locked while a change is being made. Turning it on can
   // take several seconds (permission prompt, device registration), and a tap
   // in that time used to show Off and then be saved as On when the
@@ -94,41 +97,43 @@ export default function Bookmarks() {
   const [pushNote, setPushNote] = useState('')
   const [isNative] = useState(isNativePlatform)
 
+  // On a failed read, keep whatever list is already showing.
   const refreshBookmarks = useCallback(async () => {
     if (!user) return
     const bm = await getBookmarks(user.id)
-    setBookmarks(bm)
+    setLoadFailed(!bm)
+    if (bm) setBookmarks(bm)
   }, [user])
 
   const { refreshing, pullProgress } = usePullToRefresh(refreshBookmarks)
 
+  const loadPrefs = useCallback(async () => {
+    setPrefsFailed(false)
+    const session = supabase ? await getSessionSafe() : null
+    const prefs = session?.access_token ? await getNotificationPrefs(session.access_token) : null
+    setEmailNotif(prefs ? prefs.email_notifications === true : null)
+    setPrefsFailed(!prefs)
+    if (!prefs) return setPushNotif(null)
+    // The push switch is about this device: it reads On only when the
+    // account has push on and this device allows notifications.
+    const wantsPush = prefs.push_notifications === true
+    const permission = wantsPush ? await pushPermissionState() : 'unavailable'
+    setPushNotif(wantsPush && (permission === 'granted' || permission === 'unavailable'))
+    setPushNote(wantsPush && permission === 'denied' ? pushBlockedNote() : '')
+  }, [])
+
   useEffect(() => {
     if (authLoading) return
     if (!user) {
+      // Don't leave one account's list for the next one to see.
+      setBookmarks([])
+      setLoadFailed(false)
       setLoading(false)
       return
     }
-    getBookmarks(user.id).then(bm => {
-      setBookmarks(bm)
-      setLoading(false)
-    }).catch(() => setLoading(false))
-    // Load notification preferences
-    if (supabase) {
-      getSessionSafe().then((session) => {
-        if (session?.access_token) {
-          getNotificationPrefs(session.access_token).then(async prefs => {
-            setEmailNotif(prefs.email_notifications ?? false)
-            // The switch is about this device: it reads On only when the
-            // account has push on and this device allows notifications.
-            const wantsPush = prefs.push_notifications ?? false
-            const permission = wantsPush ? await pushPermissionState() : 'unavailable'
-            setPushNotif(wantsPush && (permission === 'granted' || permission === 'unavailable'))
-            if (wantsPush && permission === 'denied') setPushNote(pushBlockedNote())
-          })
-        }
-      })
-    }
-  }, [user, authLoading])
+    refreshBookmarks().finally(() => setLoading(false))
+    loadPrefs()
+  }, [user, authLoading, loadPrefs, refreshBookmarks])
 
   async function toggleEmailNotif() {
     const next = !emailNotif
@@ -201,6 +206,33 @@ export default function Bookmarks() {
     return ok ? 'removed' : 'failed'
   }
 
+  function renderSwitch(value, onClick, name, busy = false) {
+    if (value === null) {
+      return prefsFailed ? (
+        <div className={styles.notifStatus} role="status">
+          Couldn't load this setting.{' '}
+          <button className={styles.retryBtn} onClick={loadPrefs}>Try again</button>
+        </div>
+      ) : (
+        <div className={styles.notifStatus}>Loading…</div>
+      )
+    }
+    return (
+      <button
+        className={styles.toggle}
+        data-on={value}
+        onClick={onClick}
+        disabled={busy}
+        aria-busy={busy}
+        role="switch"
+        aria-checked={value}
+        aria-label={`${name === 'push' ? 'Push' : 'Email'} notifications`}
+      >
+        <div className={styles.toggleKnob} />
+      </button>
+    )
+  }
+
   if (authLoading || loading) {
     return (
       <main className={styles.page}>
@@ -232,6 +264,10 @@ export default function Bookmarks() {
     )
   }
 
+  const noList = loadFailed && bookmarks.length === 0
+  // The switches stay reachable when the list can't load, so nobody is stuck on.
+  const showSwitches = bookmarks.length > 0 || loadFailed
+
   return (
     <main className={styles.page}>
       {(pullProgress > 0 || refreshing) && (
@@ -243,52 +279,51 @@ export default function Bookmarks() {
       <div className={styles.container}>
         <div className={styles.header}>
           <h1 className={styles.heading}>Saved Bills</h1>
-          <p className={styles.subhead}>
-            {bookmarks.length} bookmarked bill{bookmarks.length !== 1 ? 's' : ''}
-          </p>
+          {!noList && (
+            <p className={styles.subhead}>
+              {bookmarks.length} bookmarked bill{bookmarks.length !== 1 ? 's' : ''}
+            </p>
+          )}
         </div>
 
         {/* Notification preferences — hidden when empty since they're meaningless
             without saved bills to watch. Shown once the user has bookmarks. */}
-        {bookmarks.length > 0 && isNative && (
+        {showSwitches && isNative && (
           <div className={styles.notifBar}>
             <div>
               <div className={styles.notifLabel}>Push notifications</div>
               <div className={styles.notifDesc}>Get push alerts on your phone when a saved bill changes status</div>
               {pushNote && <div className={styles.notifNote} role="alert">{pushNote}</div>}
             </div>
-            <button
-              className={styles.toggle}
-              data-on={pushNotif}
-              onClick={togglePushNotif}
-              disabled={pushBusy}
-              aria-busy={pushBusy}
-              role="switch"
-              aria-checked={pushNotif}
-              aria-label="Push notifications"
-            >
-              <div className={styles.toggleKnob} />
-            </button>
+            {renderSwitch(pushNotif, togglePushNotif, 'push', pushBusy)}
           </div>
         )}
-        {bookmarks.length > 0 && (
+        {showSwitches && (
           <div className={styles.notifBar}>
             <div>
               <div className={styles.notifLabel}>Email notifications</div>
               <div className={styles.notifDesc}>Get emailed when a saved bill changes status in Congress or your state legislature</div>
             </div>
-            <button
-              className={styles.toggle}
-              data-on={emailNotif}
-              onClick={toggleEmailNotif}
-              aria-label={emailNotif ? 'Disable email notifications' : 'Enable email notifications'}
-            >
-              <div className={styles.toggleKnob} />
-            </button>
+            {renderSwitch(emailNotif, toggleEmailNotif, 'email')}
           </div>
         )}
 
-        {bookmarks.length === 0 ? (
+        {loadFailed && bookmarks.length > 0 && (
+          <div className={styles.notifBar} role="alert">
+            <div className={styles.notifDesc}>Couldn't load your saved bills. This list may be out of date.</div>
+            <button className={styles.retryBtn} onClick={refreshBookmarks}>Try again</button>
+          </div>
+        )}
+
+        {noList ? (
+          <div className={styles.empty} role="alert">
+            <h2 className={styles.emptyTitle}>Couldn't load your saved bills</h2>
+            <p className={styles.emptyBody}>Check your connection and try again.</p>
+            <button className={styles.ctaBtn} onClick={refreshBookmarks}>
+              Try again
+            </button>
+          </div>
+        ) : bookmarks.length === 0 ? (
           <div className={styles.empty}>
             <div className={styles.emptyIcon} aria-hidden="true">
               <Icon name="bookmark" size={28} />

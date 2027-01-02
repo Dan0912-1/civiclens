@@ -19,9 +19,23 @@ import {
   formatServerTiming,
   formatAskTimingLog,
 } from '../api/askLatency.js'
+import { groqIsUsable, llmCallBlocked } from '../api/llmAvailability.js'
 
 let unhandled = null
 process.on('unhandledRejection', err => { unhandled = err })
+
+// ── Provider availability ────────────────────────────────────────────────────
+// A pause or spend cap on the backup (Claude) blocks nothing while Groq works.
+{
+  const now = 1000
+  const up = { groqConfigured: true, groqDisabledUntil: 0, now }
+  assert.equal(llmCallBlocked({ claudeBlocked: true, ...up }), false)
+  assert.equal(llmCallBlocked({ claudeBlocked: true, ...up, groqDisabledUntil: 2000 }), true, 'Groq switched off too')
+  assert.equal(llmCallBlocked({ claudeBlocked: true, ...up, groqDisabledUntil: 1000 }), false, 'Groq back on')
+  assert.equal(llmCallBlocked({ claudeBlocked: true, groqConfigured: false, now }), true, 'Claude is the only provider')
+  assert.equal(llmCallBlocked({ claudeBlocked: false, groqConfigured: false, now }), false)
+  assert.equal(groqIsUsable({ groqConfigured: false, now }), false)
+}
 
 // ── A. Deadline across attempts ──────────────────────────────────────────────
 // Groq must fail over well inside the total budget, leaving Haiku real time.

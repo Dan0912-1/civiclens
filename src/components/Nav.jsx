@@ -67,6 +67,7 @@ export default function Nav() {
               className={styles.hamburger}
               onClick={() => setMenuOpen(o => !o)}
               aria-label="Menu"
+              aria-expanded={menuOpen}
             >
               <span className={`${styles.bar} ${menuOpen ? styles.barTop : ''}`} />
               <span className={`${styles.bar} ${menuOpen ? styles.barMid : ''}`} />
@@ -80,6 +81,7 @@ export default function Nav() {
                 <Link className={styles.dropItem} to="/ask" onClick={close}>
                   Ask About a Bill <span className={styles.newBadge}>New</span>
                 </Link>
+                <Link className={styles.dropItem} to="/topics" onClick={close}>Topics</Link>
                 {user && (
                   <Link className={styles.dropItem} to="/bookmarks" onClick={close}>Saved Bills</Link>
                 )}

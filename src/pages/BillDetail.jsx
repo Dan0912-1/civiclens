@@ -380,7 +380,7 @@ export default function BillDetail() {
     if (!user) return
     let cancelled = false
     getBookmarks(user.id).then(bms => {
-      if (!cancelled) setSavedIds(savedBillIds(bms, identityBill))
+      if (!cancelled) setSavedIds(savedBillIds(bms || [], identityBill))
     })
     return () => { cancelled = true }
     // identityBill is rebuilt every render; pageBillId changes when it does.
@@ -1681,7 +1681,8 @@ export default function BillDetail() {
               iconStart={shareMsg === 'copied' ? 'check' : 'share'}
               onClick={async () => {
                 const WEB_ORIGIN = 'https://capitolkey.org'
-                const origin = window.location.origin.startsWith('capacitor://') ? WEB_ORIGIN : window.location.origin
+                const inApp = Boolean(window.Capacitor?.isNativePlatform?.()) || window.location.origin.startsWith('capacitor://')
+                const origin = inApp ? WEB_ORIGIN : window.location.origin
                 // Clean canonical URL: /states/... for state bills, /bill/... for federal.
                 const shareSource = bill || { type, number, congress, state, session, isStateBill: isStateRoute }
                 const shareUrl = `${origin}${billHref(shareSource, { canonical: true })}`

@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { classifyActionDate, describeLatestAction, formatActionDate } from '../src/lib/actionDate.js'
 import { computeScore } from '../api/billRanker.js'
 import { normalizeStatus, laterStage } from '../api/billSync.js'
-import { deriveStage, stageBadge, alignOutcomeDates, stageToWriteBack, introducedDateFallback } from '../api/billStatus.js'
+import { deriveStage, stageFromLegiScanStatus, stageBadge, alignOutcomeDates, stageToWriteBack, introducedDateFallback } from '../api/billStatus.js'
 import { stageLabels, outcomeLabels, billWithDetailStage, stageDisplayLabel } from '../src/lib/billStage.js'
 import { isCurrentLink } from '../src/lib/navLinks.js'
 import { deriveFederalProgress } from '../api/federalProgress.js'
@@ -190,6 +190,99 @@ check('normalizeStatus: Florida chapter and approval actions are enacted', () =>
   assert.notEqual(normalizeStatus('', 'Laid on Table, companion bill(s) passed, see CS/HB 1159 (Ch. 2026-20)'), 'enacted')
   assert.equal(normalizeStatus('', 'Referred to Community Affairs; Appropriations; Rules'), 'in_committee')
   assert.equal(normalizeStatus('', 'Amends chapter 163, F.S.; referred to Rules'), 'in_committee')
+})
+// Review 2, #14: steps before the governor's desk read "Signed into law".
+check('normalizeStatus: waiting for the governor is not enacted', () => {
+  for (const [text, stage] of [
+    ['Signed by the President of the Senate', 'passed_both'],
+    ['Signed by President Pro Tempore', 'passed_both'],
+    ['Signed by President and Speaker', 'passed_both'],
+    ['Senate/ signed by President/ returned to House', 'passed_both'],
+    ['(S) Signed by President', 'passed_both'],
+    ['Signed by President; to Governor', 'passed_both'],
+    ['Enacted and laid before the Governor', 'passed_both'],
+    ['PASSED TO BE ENACTED, in concurrence.', 'passed_one'],
+    ['Enacted in House', 'passed_one'],
+    ['Failed to be enacted', 'failed'],
+    ['Disapproved by the Governor', 'vetoed'],
+  ]) assert.equal(normalizeStatus('', text), stage, text)
+  // Bare, it is the U.S. President only on a federal bill.
+  assert.equal(normalizeStatus('', 'Signed by President.', 'hr'), 'enacted')
+  assert.equal(normalizeStatus('', 'Signed by President.', 'House', 'US'), 'enacted')
+  assert.equal(normalizeStatus('', 'Signed by President', 'House', 'ID'), 'passed_both')
+  assert.equal(deriveStage({ lastAction: 'Signed by President', state: 'ID' }), 'passed_both')
+})
+check('normalizeStatus: a real signing beside those steps is still enacted', () => {
+  for (const text of [
+    'Signed by the President of the Senate; signed by the Governor',
+    'Passed to be enacted; Signed by the Governor, Chapter 12 of the Acts of 2026',
+    'Enacted in House; became law without signature',
+    'Signed by the President of the United States',
+    'Enacted', 'Governor Approved by Governor', 'Line items disapproved by Governor; approved by Governor',
+    'Became law without being approved by the Governor',
+  ]) assert.equal(normalizeStatus('', text, null, text.includes('United') ? 'US' : 'MA'), 'enacted', text)
+  assert.notEqual(normalizeStatus('', 'Line items disapproved by Governor'), 'vetoed')
+})
+// Review 2, #33: an amendment or a motion failing read "Failed".
+check('normalizeStatus: an amendment or motion failing is not the bill failing', () => {
+  for (const [text, stage] of [
+    ['Amendment withdrawn', 'introduced'],
+    ['House Amendment No. 3 failed', 'introduced'],
+    ['Withdrawn from committee; referred to Finance', 'in_committee'],
+    ['Withdrawn from Rules; Placed on Calendar, 2nd reading', 'introduced'],
+    ['Committee substitute adopted; amendment failed', 'in_committee'],
+    ['Amendment failed; passed House', 'passed_one'],
+    ['Motion to table failed', 'introduced'],
+    ['Motion to recommit failed', 'introduced'],
+    ['Tabled, 3rd Reading', 'introduced'],
+    ['Tabled for the Calendar, House', 'introduced'],
+    ['Senate failed to concur in House amendments', 'introduced'],
+  ]) assert.equal(normalizeStatus('', text), stage, text)
+})
+check('normalizeStatus: a bill failing is still failed', () => {
+  for (const text of [
+    'Failed to pass', 'Failed House', 'Bill failed', 'Defeated', 'Died in Committee', 'Tabled', 'Tabled in Committee',
+    'Withdrawn', 'Withdrawn by sponsor', 'Withdrawn from further consideration', 'Withdrawn from consideration by committee',
+    'Amendment withdrawn; bill failed to pass', 'Amendment adopted. Failed House', 'Amendment adopted, failed on third reading',
+    'Failed to pass with House amendments', 'Third reading failed', 'Constitutional amendment failed', 'Motion to pass failed',
+    'Do pass motion failed', 'Motion to override veto failed', 'Motion to table prevailed; bill tabled',
+    'On motion to suspend the rules and pass the bill Failed by the Yeas and Nays: (2/3 required): 200 - 220.',
+    'Withdrawn from Rules; Placed on Calendar; Died on Calendar', 'Withdrawn from Rules Committee, died in Senate',
+    'Died in conference committee; House amendment pending',
+  ]) assert.equal(normalizeStatus('', text), 'failed', text)
+  assert.equal(normalizeStatus('Failed', ''), 'failed')
+})
+check('deriveStage: a stored "failed" gives way to LegiScan progress only', () => {
+  const passed = [{ event: 1 }, { event: 2 }]
+  assert.equal(deriveStage({ storedStage: 'failed', progress: passed, lastAction: 'Amendment withdrawn' }), 'passed_one')
+  assert.equal(deriveStage({ storedStage: 'failed', progress: passed, lastAction: 'Died in Committee' }), 'failed')
+  assert.equal(deriveStage({ storedStage: 'failed', progress: [...passed, { event: 6 }] }), 'failed')
+  assert.equal(deriveStage({ storedStage: 'failed', lastAction: 'Indefinitely postponed' }), 'failed')
+  assert.equal(deriveStage({ storedStage: 'failed', progress: [{ event: 1 }], lastAction: 'Sine die' }), 'failed')
+})
+// Review 2, #15: LegiScan's catalog rows never got a stage.
+check('stageFromLegiScanStatus: the number and the action together', () => {
+  for (const [status, lastAction, billType, stage] of [
+    [4, 'Ch. SL 2026-12', 'h', 'enacted'],
+    [4, 'Public Act 26-45', 'hb', 'enacted'],
+    [4, 'Signed by the President of the Senate', 'sb', 'passed_both'],
+    [4, 'Line item vetoed by Governor', 'hb', 'enacted'],
+    [4, 'Adopted', 'hr', 'passed_one'],
+    [4, 'Filed with Secretary of State', 'scr', 'passed_both'],
+    [1, 'Signed by the Governor', 'hb', 'enacted'],
+    [1, null, 'hb', 'introduced'],
+    [1, 'Referred to Committee on Rules', 'hb', 'in_committee'],
+    [2, 'Referred to Committee on Rules', 'hb', 'passed_one'],
+    [2, 'Died in Committee', 'hb', 'failed'],
+    [2, 'Amendment withdrawn', 'hb', 'passed_one'],
+    [3, 'Sent to Governor', 'hb', 'passed_both'],
+    [5, 'Pocket Veto by Governor', 'hb', 'vetoed'],
+    [5, 'Veto overridden; became law', 'hb', 'enacted'],
+    [6, 'Sine Die', 'hb', 'failed'],
+    [6, 'Inexpedient to Legislate', 'hb', 'failed'],
+    [null, 'Vetoed by Governor', 'hb', 'vetoed'],
+    [0, '', 'hb', 'introduced'],
+  ]) assert.equal(stageFromLegiScanStatus({ status, lastAction, billType, state: 'NC' }), stage, `${status} ${lastAction}`)
 })
 check('deriveStage + stageBadge: FL SB 1134 stored "introduced" reads "Signed into law"', () => {
   const stage = deriveStage({ storedStage: 'introduced', lastAction: 'Chapter No. 2026-43', originChamber: 'Senate' })

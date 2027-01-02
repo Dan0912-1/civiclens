@@ -190,6 +190,10 @@ export default function Settings() {
             This permanently deletes your profile, bookmarks, interaction
             history, and notification settings. This action cannot be undone.
           </p>
+          <p>
+            If you are a teacher, this also deletes your classes, their
+            assignments and your students' completion records.
+          </p>
 
           {!confirmDelete ? (
             <button
@@ -201,7 +205,9 @@ export default function Settings() {
           ) : (
             <div className={styles.confirmBox}>
               <p className={styles.confirmText}>
-                Are you sure? All your data will be permanently removed.
+                Are you sure? All your data will be permanently removed. If you
+                are a teacher, that includes your classes, their assignments and
+                your students' completion records.
               </p>
               {error && <p className={styles.error}>{error}</p>}
               <div className={styles.confirmActions}>

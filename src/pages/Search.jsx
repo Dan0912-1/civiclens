@@ -138,7 +138,7 @@ export default function Search() {
 
   useEffect(() => {
     if (!user) return
-    getBookmarks(user.id).then(setBookmarks)
+    getBookmarks(user.id).then(bms => setBookmarks(bms || []))
   }, [user])
 
   // Fetch when URL search param changes

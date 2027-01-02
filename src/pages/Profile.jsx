@@ -168,6 +168,11 @@ export default function Profile() {
   // field changes.
   const [errors, setErrors] = useState({})
   const [showAuth, setShowAuth] = useState(false)
+  // Close the sign-in box once signed in: native Apple sign-in finishes
+  // without a page reload. Nav does the same for its own copy.
+  useEffect(() => {
+    if (user) setShowAuth(false)
+  }, [user])
   // The signed-in user whose saved profile has been read into the form.
   const [prefilledFor, setPrefilledFor] = useState(null)
   // The saved profile couldn't be read (timeout, network, RLS). Not the
@@ -236,7 +241,7 @@ export default function Profile() {
   }
 
   const ageNum = Number(profile.age)
-  const ageValid = profile.age !== '' && !isNaN(ageNum) && Number.isInteger(ageNum) && ageNum > 0
+  const ageValid = profile.age !== '' && !isNaN(ageNum) && Number.isInteger(ageNum) && ageNum > 0 && ageNum <= 99
   const isUnder13 = ageValid && ageNum < 13
 
   // The COPPA lock is a device-scoped anonymous-bypass deterrent. Once a

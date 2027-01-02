@@ -18,6 +18,8 @@
 // The caller regenerates once with overreachCorrection(); if the same thing
 // comes back, repairOverreach() takes the sentences out.
 
+import { findNeutralityViolation, neutralityCorrection } from './billQuestions.js'
+
 const FIELDS = ['headline', 'summary', 'if_it_passes', 'if_it_fails']
 
 const SCHOOL_WORDS = /\b(?:student|school|college|university|class(?:es)?|classmates?|grade\s*\d|freshman|sophomore|junior|senior|homeschool)/i
@@ -120,7 +122,7 @@ const PAST_WORDING_RE = /\b(?:took\s+effect|went\s+into\s+effect|has\s+been|have
 function tenseFindings(parsed, today) {
   const found = []
   for (const field of FIELDS) {
-    for (const sentence of sentences(parsed?.[field])) {
+    for (const sentence of explanationSentences(parsed?.[field])) {
       const cond = sentence.match(ENACTED_CONDITIONAL_RE)
       if (cond) { found.push({ field, sentence, kind: 'tense', reason: 'conditional', match: cond[0] }); continue }
       if (!today) continue
@@ -192,7 +194,7 @@ function contentNouns(sentence) {
 function dateFindings(parsed, sourceText) {
   const found = []
   const all = []
-  for (const field of FIELDS) for (const sentence of sentences(parsed?.[field])) all.push({ field, sentence, dates: datesIn(sentence).map(d => d.key) })
+  for (const field of FIELDS) for (const sentence of explanationSentences(parsed?.[field])) all.push({ field, sentence, dates: datesIn(sentence).map(d => d.key) })
   const hasSource = String(sourceText || '').length >= 200
   const known = hasSource ? sourceDateKeys(sourceText) : null
   const norm = String(sourceText || '').replace(/\s+/g, ' ')
@@ -283,14 +285,38 @@ export function relevanceLine({ bill = {}, profile = {}, topic = '', sourceText 
   return `Nothing in it is specific to ${home}, where you live${follow}.`
 }
 
-function sentences(text) {
+// A period after one of these never ends a sentence: a name or number follows.
+const TITLE_ABBREV_RE = /(?:^|[\s("“‘'[])(?:Secs?|Nos?|Mr|Mrs|Ms|Dr|St|Gov|Sen|Rep|Reps|Sens|Arts?|Ch|Cl|Para|Subsec|Pub|Stat|vs|e\.g|i\.e|approx|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.$/i
+// "the answer is no." and "modern art." are words unless a number follows.
+const LOWERCASE_WORDS_RE = /(?:^|\s)(?:no|nos|arts?|mar)\.$/
+// These can end a sentence or not ("in the U.S. Schools there", "the U.S.
+// Department of Labor"), and only the next word tells.
+const MAYBE_ABBREV_RE = /(?:(?:^|[^A-Za-z])(?:[A-Za-z]\.)+|\b(?:Inc|Co|Corp|Dept|Jr|Sr|Ltd|etc|Ave|Blvd)\.)$/
+const SENTENCE_OPENER_RE = /^["“‘'([]*(?:The|This|That|These|Those|It|Its|If|You|Your|They|Their|There|He|She|We|A|An|In|On|At|By|For|From|To|Under|With|Without|And|But|Or|So|As|When|While|Because|Since|Starting|Beginning|After|Before|Until|Once|Although|However|Current|Currently|Today|No|Not|Nothing|Any|Every|Each|All|Some|Most|Many|Only|Schools|Students|Employers|Workers|Businesses|States|People|Families|Instead|Right)\b/
+
+/**
+ * The sentences of a generated field. Joined back with a space they give the
+ * same text, so a "." inside "$17.50" or "U.S. Department" isn't an end.
+ */
+export function explanationSentences(text) {
+  const str = String(text || '')
   const out = []
-  const re = /[^.!?]+(?:[.!?]+|$)/g
-  let m
-  while ((m = re.exec(String(text || '')))) {
-    const s = m[0].trim()
+  let start = 0
+  const push = end => {
+    const s = str.slice(start, end).trim()
     if (s) out.push(s)
+    start = end
   }
+  for (const m of str.matchAll(/([.!?]+)["”’')\]]*(?=\s+["“‘'([]*[A-Z0-9$])/g)) {
+    if (m[1] === '.') {
+      const before = str.slice(start, m.index + 1)
+      const after = str.slice(m.index + m[0].length).trimStart()
+      if (TITLE_ABBREV_RE.test(before) && !(LOWERCASE_WORDS_RE.test(before) && !/^\d/.test(after))) continue
+      if (MAYBE_ABBREV_RE.test(before) && !SENTENCE_OPENER_RE.test(after)) continue
+    }
+    push(m.index + m[0].length)
+  }
+  push(str.length)
   return out
 }
 
@@ -312,7 +338,7 @@ function aboutTheReader(sentence, match) {
 export function findOverreach(parsed, profile = {}, { sourceText, bill, stage, today, exactAgeUnknown = false } = {}) {
   const found = []
   for (const field of FIELDS) {
-    for (const sentence of sentences(parsed?.[field])) {
+    for (const sentence of explanationSentences(parsed?.[field])) {
       const certainty = sentence.match(CERTAINTY_RE)
       if (certainty) found.push({ field, sentence, kind: 'certainty', match: certainty[0] })
       const speculation = sentence.match(SPECULATION_RE)
@@ -393,12 +419,12 @@ const EMPTY_FIELD_ENACTED = {
   if_it_fails: 'Before this law, the earlier rules on this applied.',
 }
 export function repairOverreach(parsed, found) {
-  const enacted = found.some(f => f.kind === 'tense')
+  const enacted = found.some(f => f.kind === 'tense' || f.stage === 'enacted')
   for (const field of FIELDS) {
     const mine = found.filter(f => f.field === field && f.sentence)
     if (!mine.length || typeof parsed[field] !== 'string') continue
     const out = []
-    for (const s of sentences(parsed[field])) {
+    for (const s of explanationSentences(parsed[field])) {
       const hits = mine.filter(f => f.sentence === s)
       if (!hits.length) { out.push(s); continue }
       // A tense problem alone is usually fixable in place instead of losing
@@ -415,4 +441,177 @@ export function repairOverreach(parsed, found) {
     parsed.summary = `${parsed.summary.trim()} ${impersonal.line}`
   }
   return parsed
+}
+
+// ─── One-sided or partisan wording ───────────────────────────────────────────
+// Ask's neutrality screen (billQuestions.js), applied to explanations. Ask
+// answers one question and can avoid these words altogether; an explanation
+// reports what a bill does and who says what, so the screen alone flagged
+// "Supporters say the bill is needed; opponents say it is unfair", "you must
+// vote in person" and "assault on a police officer". Those uses are excused
+// below. A verdict, a prediction, advice, a loaded label or one party's view
+// standing alone is still caught.
+const PRO_SIDE = '(?:supporters|proponents|backers|advocates)'
+const CON_SIDE = '(?:opponents|critics|skeptics|detractors)'
+const GROUP = '(?:\\s+(?:lawmakers|leaders|members|senators|representatives|sponsors))?'
+const REPUBLICANS = `(?:republicans?${GROUP})`
+const DEMOCRATS = `(?:democrat(?:s|ic)?${GROUP})`
+const SAYS = '(?:says?|said|argued?|argues|contends?|claims?|believes?|calls?|called|warns?)'
+const ON_BILL = '(?:it|(?:the|this)\\s+(?:bill|measure|proposal|law|change)|for|against|yes|no)'
+const TAKES = `(?:supports?|supported|opposed?|opposes|backed|favor(?:ed)?|voted)\\s+${ON_BILL}`
+const COUNT = '(?:(?:\\d+|an?|one|two|three|four|five|six|some|most|many|other)\\s+)?'
+const re = src => new RegExp(src, 'i')
+const speaks = side => re(`\\b${side}\\b[^.;]{0,60}?\\b${SAYS}\\b`)
+const SPEAKS = { pro: speaks(PRO_SIDE), con: speaks(CON_SIDE), rep: speaks(REPUBLICANS), dem: speaks(DEMOCRATS) }
+const ANY_SPEAKER = speaks(`(?:${PRO_SIDE}|${CON_SIDE}|${REPUBLICANS}|${DEMOCRATS})`)
+const SPEAKS_NEXT = re(`^[^.;]{0,60}?\\b${SAYS}\\b`)
+const NAMES_REPUBLICANS = re(`\\b${REPUBLICANS}\\b`)
+const NAMES_DEMOCRATS = re(`\\b${DEMOCRATS}\\b`)
+// "Democrats and Republicans", "212 Republicans and 6 Democrats"
+const PARTIES_TOGETHER = re(`\\b(?:${REPUBLICANS}\\s+and\\s+${COUNT}${DEMOCRATS}|${DEMOCRATS}\\s+and\\s+${COUNT}${REPUBLICANS})\\b`)
+const REPUBLICANS_TAKE = re(`\\b${REPUBLICANS}\\s+${TAKES}\\b`)
+const DEMOCRATS_TAKE = re(`\\b${DEMOCRATS}\\s+${TAKES}\\b`)
+const CLAUSE_BREAK = /[.;]\s+|,?\s+(?:but|while|whereas|so|because|though|although)\s+|,\s+(?:and|yet)\s+/i
+
+// Both sides get to speak in this field, and this match is one of them talking.
+function bothSidesReported(field, before, after) {
+  if (!(SPEAKS.pro.test(field) && SPEAKS.con.test(field)) && !(SPEAKS.rep.test(field) && SPEAKS.dem.test(field))) return null
+  return { quoted: ANY_SPEAKER.test(before.split(CLAUSE_BREAK).pop()), speaking: SPEAKS_NEXT.test(after) }
+}
+
+function neutralUse(rule, match, sentence, field, source) {
+  const before = sentence.slice(0, match.index)
+  const after = sentence.slice(match.index + match[0].length)
+  const sides = bothSidesReported(field, before, after)
+  switch (rule.id) {
+    case 'party_reference':
+      if (!/republican|democrat/i.test(match[0])) return false
+      return PARTIES_TOGETHER.test(sentence)
+        || (REPUBLICANS_TAKE.test(sentence) && DEMOCRATS_TAKE.test(sentence))
+        || !!(sides?.speaking && NAMES_REPUBLICANS.test(field) && NAMES_DEMOCRATS.test(field))
+    case 'evaluates_bill':
+      return !!sides?.quoted
+        // The bill's own finding, or a test it sets ("must show that the change is fair").
+        || /\b(?:bill|text|findings)\s+(?:says?|states?|finds?|declares?)\s+(?:that\s+)?$/i.test(before)
+        || /\b(?:to|must|shall)\s+(?:show|prove|certify|determine|find)\s+that\s+$/i.test(before)
+    case 'loaded_language': {
+      if (sides?.quoted) return true
+      const word = match[0].toLowerCase()
+      // The crime, not the figure of speech.
+      if (/^assault/.test(word)) return /^\s+(?:(?:an?|any|another)\s+)?(?:[\w-]+\s+){0,2}?(?:officers?|workers?|persons?|people|employees?|nurses?|teachers?|students?|staff|child(?:ren)?|drivers?|firefighters?)\b/i.test(after)
+      if (/^handout/.test(word)) return /\b(?:printed|paper|written|classroom)\s+$/i.test(before)
+      // The bill uses the word in another form ("extremism", "extremists").
+      const root = word.match(/^(extrem|commun|social|fasc)is[mt]s?$/)?.[1]
+      return !!root && new RegExp(`\\b${root}is[mt]`, 'i').test(source)
+    }
+    case 'advice_to_take_side':
+      // A rule the bill or current law sets, not advice about the bill.
+      return (/vote$/i.test(match[0]) && /^\s+(?:in\s+person|by\s+(?:mail|absentee)|at\s+|early\b|absentee\b)/i.test(after))
+        || (/stop$/i.test(match[0]) && /^\s+(?:at|for|when|using|driving)\b/i.test(after))
+        || (/support$/i.test(match[0]) && /^\s+(?:yourself|(?:your|a)\s+(?:family|child(?:ren)?|spouse))\b/i.test(after))
+        || (/back$/i.test(match[0]) && /^\s+up\b/i.test(after))
+    case 'predicts_outcome':
+      // Students or bridges, not the bill.
+      return /\bto\s+(?:pass|fail)$/i.test(match[0]) && /^\s+(?:an?|the|their|its)\s+(?:[\w-]+\s+)?(?:class|course|grade|test|exam|inspection|audit)\b/i.test(after)
+    default:
+      return false
+  }
+}
+
+/**
+ * The sentences that take a side, in findOverreach's shape so repairOverreach
+ * can remove them. `source` is the bill title plus the content the model saw.
+ */
+export function findPartisanWording(parsed, source = '', { stage } = {}) {
+  const found = []
+  for (const field of FIELDS) {
+    const text = String(parsed?.[field] || '')
+    for (const sentence of explanationSentences(text)) {
+      const v = findNeutralityViolation(sentence, source, { allow: (rule, match) => neutralUse(rule, match, sentence, text, source) })
+      if (v) found.push({ field, sentence, kind: 'neutrality', reason: v.id, match: v.match, describe: v.describe, stage })
+    }
+  }
+  return found
+}
+
+function partisanCorrection(found) {
+  return `${neutralityCorrection(found[0])} Wording to replace: ${found.slice(0, 6).map(f => JSON.stringify(f.sentence)).join('; ')}. Describe only what the bill does.`
+}
+
+/**
+ * What to do with a draft, given its overreach findings and a function that
+ * returns its partisan ones. `fixes` ({ overreach, partisan }) lasts for all
+ * of one explanation's attempts and holds the notes for the next prompt.
+ * Each check gets one regenerate if an attempt is left (`canRetry`); after
+ * that its sentences come out. Returns 'retry', 'repaired' or 'ok'.
+ */
+export function settleDraft(parsed, { overreach, findPartisan, fixes, canRetry }) {
+  let partisan = findPartisan(parsed)
+  if (!overreach.length && !partisan.length) return 'ok'
+  if (canRetry && ((overreach.length && !fixes.overreach) || (partisan.length && !fixes.partisan))) {
+    if (overreach.length) fixes.overreach = overreachCorrection(overreach)
+    if (partisan.length) fixes.partisan = partisanCorrection(partisan)
+    return 'retry'
+  }
+  repairOverreach(parsed, [...overreach, ...partisan])
+  // Taking a sentence out can leave the other side's view standing alone.
+  while ((partisan = findPartisan(parsed)).length) repairOverreach(parsed, partisan)
+  return 'repaired'
+}
+
+// ─── Relevance post-processing ────────────────────────────────────────────
+// The Groq model (originally Qwen3, now gpt-oss-120b) tends to over-rate relevance on bills with no real connection
+// to the student. This function only pulls DOWN clearly inflated scores —
+// it never touches scores where a reasonable connection exists.
+export function limitRelevance(parsed, profile) {
+  const raw = Number(parsed.relevance)
+  if (isNaN(raw) || raw <= 3) return // already low — trust it
+
+  const tag = (parsed.topic_tag || 'Other').toLowerCase()
+  const interests = (profile.interests || []).map(i => i.toLowerCase())
+  const hasJob = profile.employment
+    && !['none', 'retired'].includes(profile.employment)
+  const age = parseInt(profile.age ?? profile.grade, 10) || 0
+  const isNearCollegeAge = age >= 16 && age <= 20
+
+  // The topic is one the reader picked ("Civil Rights" → civil_rights).
+  if (interests.includes(tag.replace(/\s+/g, '_'))) return
+
+  // Direct-connection checks — any of these = trust the LLM score
+  if (hasJob && ['economy', 'housing'].includes(tag)) return
+  if (isNearCollegeAge && tag === 'education') return
+
+  // Mostly interest names from an older profile form. The check above covers
+  // the current ones.
+  const affinityMap = {
+    education:      ['education', 'teaching', 'college prep', 'stem', 'debate'],
+    healthcare:     ['healthcare', 'biology', 'pre-med', 'sports', 'mental health'],
+    economy:        ['business', 'economics', 'entrepreneurship', 'finance'],
+    environment:    ['environment', 'science', 'agriculture', 'biology'],
+    technology:     ['technology', 'gaming', 'computer science', 'stem', 'engineering', 'social media'],
+    housing:        ['real estate', 'architecture', 'community service'],
+    'civil rights': ['politics', 'debate', 'history', 'social justice'],
+    immigration:    ['languages', 'culture', 'politics', 'debate'],
+    community:      ['community service', 'volunteering', 'politics'],
+    other:          [],
+  }
+  const related = affinityMap[tag] || []
+  const hasInterestMatch = interests.some(i =>
+    related.some(r => i.includes(r) || r.includes(i))
+  )
+  if (hasInterestMatch) return // LLM had a reason — trust it
+
+  // Bill-content keywords that touch a reader of this age no matter what they
+  // put in their profile. The school-shaped list only ever helped teenagers:
+  // an adult reading a Medicare or property-tax bill had no escape hatch here
+  // and got capped at 3 for want of the word "school". Unknown age gets both
+  // lists, since over-capping is the worse failure.
+  const summary = (parsed.summary || '').toLowerCase()
+  const youthKeywords = ['student', 'school', 'minor', 'under 17', 'under 18', 'youth', 'teen', 'college', 'university']
+  const adultKeywords = ['medicare', 'medicaid', 'social security', 'retirement', 'pension', 'mortgage', 'property tax', 'income tax', 'taxpayer', 'health insurance', 'premium', 'prescription', 'child care', 'veteran', 'employer']
+  const universalKeywords = (age && age < 19) ? youthKeywords : [...youthKeywords, ...adultKeywords]
+  if (universalKeywords.some(kw => summary.includes(kw))) return
+
+  // No direct connection found — cap the score
+  parsed.relevance = Math.min(raw, 3)
 }

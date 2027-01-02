@@ -282,7 +282,7 @@ export function billRowToSearchCard(row, searchTerm = '') {
     state: row.jurisdiction,
     session: row.session || null,
     ...(isState ? { isStateBill: true } : {}),
-    statusStage: deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber }),
+    statusStage: deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber, state: row.jurisdiction }),
     textVersion: row.text_version || null,
   }
 }

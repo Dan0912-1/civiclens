@@ -2,7 +2,7 @@
 // margin-number cleaner. Plain node + assert, no network.
 import assert from 'node:assert/strict'
 import { stripUrls, cleanShareDrafts } from '../api/sharePostGuards.js'
-import { isBillCacheStale } from '../api/billCacheFreshness.js'
+import { isBillCacheStale, billRefreshReason, createRefreshLimiter } from '../api/billCacheFreshness.js'
 import { formatBillText, stripMarginLineNumbers } from '../src/lib/billText.js'
 
 // ─── share-post drafts ──────────────────────────────────────────────────────
@@ -28,6 +28,27 @@ assert.equal(isBillCacheStale(cached, 'h2'), true)
 const refetched = { change_hash: 'h2', bill_data: { bill: { change_hash: 'h3' } } }
 assert.equal(isBillCacheStale(refetched, 'h2'), false)
 assert.equal(isBillCacheStale(refetched, 'h3'), false)
+
+// Federal bills have no catalog hash: refetched when the saved-bill job knows a
+// newer hash, or a day after the last fetch.
+const now = Date.parse('2027-03-01T12:00:00Z')
+const at = (hours, extra = {}) => ({ ...cached, updated_at: new Date(now - hours * 3600000).toISOString(), ...extra })
+assert.equal(billRefreshReason(at(23), { now }), null)
+assert.equal(billRefreshReason(at(25), { now }), 'age')
+assert.equal(billRefreshReason(at(25), { catalogHash: 'h1', now }), null, 'a matching catalog hash never expires')
+assert.equal(billRefreshReason(at(1), { catalogHash: 'h2', now }), 'catalog')
+assert.equal(billRefreshReason(at(1), { knownHash: 'h2', now }), 'known')
+assert.equal(billRefreshReason(at(99), { knownHash: 'h1', now }), null, 'proven current')
+assert.equal(billRefreshReason(at(1), { catalogHash: 'h1', knownHash: 'h2', now }), 'known', 'newer than the catalog')
+assert.equal(billRefreshReason(cached, { now }), null, 'unknown age')
+// The daily allowance holds however many bills are opened.
+let clock = now
+const allow = createRefreshLimiter({ max: 3, oncePerBill: true, now: () => clock })
+assert.deepEqual([1, '1', 2, 3, 4].map(allow), [true, false, true, true, false])
+clock += 24 * 3600000
+assert.deepEqual([1, 4].map(allow), [true, true])
+const saved = createRefreshLimiter({ max: 2, now: () => clock })
+assert.deepEqual([1, 1, 1].map(saved), [true, true, false])
 
 // ─── margin line numbers vs. figures in the law ─────────────────────────────
 const line = i => `the Secretary shall carry out this program ${i}`

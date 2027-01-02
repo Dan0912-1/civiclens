@@ -234,6 +234,28 @@
   transform: translateX(20px);
 }
 
+.notifStatus {
+  font-family: var(--font-body);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: right;
+}
+
+.retryBtn {
+  background: none;
+  border: none;
+  padding: 0;
+  /* A full-size touch target for a short text link. */
+  min-height: 44px;
+  min-width: 44px;
+  color: var(--navy);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .skeleton {
   height: 280px;
   border-radius: var(--radius-card);

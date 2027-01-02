@@ -16,6 +16,7 @@ import {
 } from './billSearch.js'
 import { US_STATE_NAMES, stateBillPath, sessionPhrase } from './stateBills.js'
 import { deriveStage } from './billStatus.js'
+import { dropTwinRows } from './billSync.js'
 import { ordinal } from '../src/lib/ordinal.js'
 import { stageDisplayLabel, endedCongressStatus } from '../src/lib/billStage.js'
 
@@ -52,7 +53,7 @@ const FEDERAL_TYPE_LABELS = {
   hres: 'H.Res.', sres: 'S.Res.',
 }
 
-const SELECT_COLS = 'congress_bill_id, jurisdiction, session, bill_type, bill_number, title, description, crs_summary, status_stage, latest_action, latest_action_date, origin_chamber, topics, feed_priority_score, text_version'
+const SELECT_COLS = 'congress_bill_id, jurisdiction, session, bill_type, bill_number, title, description, crs_summary, status_stage, latest_action, latest_action_date, origin_chamber, topics, feed_priority_score, text_version, source, legiscan_bill_id'
 
 export const FEDERAL_LEVEL_LABEL = 'U.S. Congress'
 
@@ -129,7 +130,7 @@ export function buildBillView(row, explainer) {
 
   const title = (row.title || '').trim() || billLabel
   const stage = row.status_stage || row.latest_action
-    ? deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.origin_chamber || row.bill_type })
+    ? deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.origin_chamber || row.bill_type, state: row.jurisdiction })
     : ''
   // A bill whose Congress ended without it becoming law.
   const ended = isFederal
@@ -280,7 +281,10 @@ export async function browseBills(supabase, params, topic = null) {
   const explainers = level === 'US'
     ? await fetchPublishedExplainers(supabase, pageRows.map((r) => r.congress_bill_id))
     : new Map()
+  // Paging counts the rows read, so a page that drops a copy is one card short.
+  const shown = new Set(dropTwinRows(rows))
   const bills = pageRows
+    .filter((r) => shown.has(r))
     .map((r) => buildBillView(r, explainers.get(r.congress_bill_id)))
     .filter(Boolean)
 
@@ -292,7 +296,7 @@ export async function browseBills(supabase, params, topic = null) {
   }
 }
 
-const LOCAL_SEARCH_COLS = 'legiscan_bill_id, congress_bill_id, jurisdiction, session, bill_type, bill_number, title, status_stage, latest_action, latest_action_date, origin_chamber, url, text_version'
+const LOCAL_SEARCH_COLS = 'legiscan_bill_id, congress_bill_id, jurisdiction, session, bill_type, bill_number, title, status_stage, latest_action, latest_action_date, origin_chamber, url, text_version, source'
 const LOCAL_SEARCH_LIMIT = 50
 
 /**
@@ -323,6 +327,6 @@ export async function searchLocalBills(supabase, { level, q, billNumber = null }
     .order('id', { ascending: true })
     .limit(LOCAL_SEARCH_LIMIT)
   if (error) throw new Error(`local bill search failed: ${error.message}`)
-  const cards = (data || []).map((row) => billRowToSearchCard(row, q)).filter(Boolean)
+  const cards = dropTwinRows(data || []).map((row) => billRowToSearchCard(row, q)).filter(Boolean)
   return billNumber ? cards : cards.sort(compareKeywordHits(q))
 }

@@ -3,6 +3,20 @@ import { createClient } from '@supabase/supabase-js'
 const url = import.meta.env.VITE_SUPABASE_URL
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 
+// Did this page load come from a "Reset password" link? With PKCE sign-in the
+// link looks like any other (?code=...), and supabase-js announces it as a
+// plain SIGNED_IN, not PASSWORD_RECOVERY. What tells it apart is the note
+// supabase-js stored when the reset was requested. Read it before createClient,
+// which uses the note up.
+function openedFromResetLink() {
+  try {
+    if (!new URLSearchParams(window.location.search).get('code')) return false
+    return Object.keys(localStorage).some((k) => k.startsWith('sb-')
+      && k.endsWith('-code-verifier') && localStorage.getItem(k).includes('/PASSWORD_RECOVERY'))
+  } catch { return false }
+}
+const fromResetLink = openedFromResetLink()
+
 export const supabase = url && anonKey ? createClient(url, anonKey, {
   auth: {
     detectSessionInUrl: true,
@@ -11,6 +25,12 @@ export const supabase = url && anonKey ? createClient(url, anonKey, {
     persistSession: true,
   },
 }) : null
+
+// Resolves true once a reset link has signed the user in, so they can choose a
+// new password. False for every other page load, and for a link that failed.
+export const passwordRecoveryReady = supabase && fromResetLink
+  ? supabase.auth.initialize().then(({ error }) => !error).catch(() => false)
+  : Promise.resolve(false)
 
 // Force-wipe all Supabase auth storage. Used as a fallback when the
 // navigator.locks-based cross-tab serialization wedges (orphaned lock from
@@ -28,12 +48,13 @@ export function wipeAuthStorage() {
 // { data, error } shape that mirrors supabase-js.
 //
 // Use for write-path auth ops (signIn*, signUp, setSession, resend,
-// resetPasswordForEmail). For reads, use getSessionSafe().
-export async function withAuthTimeout(op, { timeoutMs = 8000, label = 'auth' } = {}) {
+// resetPasswordForEmail). For reads, use getSessionSafe(). Pass
+// wipeOnTimeout: false for a call that needs the current session to survive.
+export async function withAuthTimeout(op, { timeoutMs = 8000, label = 'auth', wipeOnTimeout = true } = {}) {
   let timeoutId
   const timeoutPromise = new Promise((resolve) => {
     timeoutId = setTimeout(() => {
-      wipeAuthStorage()
+      if (wipeOnTimeout) wipeAuthStorage()
       resolve({
         data: null,
         error: {

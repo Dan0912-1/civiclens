@@ -11,7 +11,7 @@ import { endedCongressStatus, SIGNING_WINDOW_DAYS } from '../src/lib/billStage.j
 import { computeScore } from '../api/billRanker.js'
 import { buildBillView } from '../api/billBrowse.js'
 import { renderBillHtml, renderStateBillHtml } from '../api/billRenderer.js'
-import { syncCongressGov } from '../api/billSync.js'
+import { syncCongressGov, congressSyncSince, refreshHotBillTexts, runDailySync } from '../api/billSync.js'
 
 // Local-time dates, matching how the helpers read the clock.
 const at = (y, m, d, h = 12) => new Date(y, m - 1, d, h)
@@ -144,6 +144,148 @@ try {
     'https://www.congress.gov/bill/121st-congress/senate-joint-resolution/2',
     'https://www.congress.gov/bill/121st-congress/house-concurrent-resolution/3',
   ])
+}
+
+// The nightly list starts a day before the last good run, 14 days back at most.
+{
+  const DAY = 86400000
+  const now = Date.UTC(2027, 0, 20, 5)
+  const day = n => new Date(now - n * DAY).toISOString().slice(0, 10)
+  const asked = []
+  // job_runs answers with `lastOk`; the other tables are empty and take writes.
+  const db = (lastOk, error = null) => ({
+    from: table => {
+      const q = new Proxy({}, {
+        get: (_, name) => {
+          if (name === 'maybeSingle') return async () => ({ data: lastOk ? { started_at: lastOk } : null, error })
+          if (name === 'then') return ok => ok({ data: [], error: null })
+          return (...args) => { if (table === 'job_runs') asked.push([name, ...args]); return q }
+        },
+      })
+      return q
+    },
+  })
+  const at = n => new Date(now - n * DAY).toISOString()
+  assert.equal(await congressSyncSince(db(at(1)), now), day(2), 'a normal night')
+  assert.ok(asked.some(c => c.join() === 'eq,job_name,daily_sync') && asked.some(c => c.join() === 'eq,status,ok'))
+  assert.equal(await congressSyncSince(db(at(3)), now), day(4), 'two nights missed')
+  assert.equal(await congressSyncSince(db(at(40)), now), day(14))
+  assert.equal(await congressSyncSince(db(null), now), day(14))
+  assert.equal(await congressSyncSince(db(null, { message: 'no table' }), now), day(14))
+  assert.equal(await congressSyncSince({ from() { throw new Error('down') } }, now), day(14))
+
+  // A failed list page is an error, and the text and summary steps still run.
+  const realFetch = globalThis.fetch
+  const reads = []
+  const logged = db(new Date(Date.now() - 5 * DAY).toISOString())
+  const counting = { from: table => { reads.push(table); return logged.from(table) } }
+  const bill = updateDate => ({ type: 'HR', number: '1', title: 'One', updateDate })
+  const edge = new Date(Date.now() - 5.5 * DAY).toISOString().slice(0, 10)
+  let pages = 0
+  try {
+    globalThis.fetch = async () => new Response('', { status: 503 })
+    await assert.rejects(syncCongressGov(counting, 'test-key', { congress: 119, since: '2027-01-01' }), /HTTP 503 at offset 0/)
+    assert.ok(reads.length >= 4, 'text and summary lookups ran')
+    await assert.rejects(syncCongressGov(counting, 'test-key', { congress: 119, since: '2027-01-01', metadataOnly: true }), /HTTP 503/)
+    const failed = await runDailySync(logged, { congressApiKey: 'test-key', congress: 120, previousCongress: 119 })
+    assert.match(failed.congress.error, /congress 120/)
+    assert.match(failed.previousCongress.error, /congress 119/)
+
+    // runDailySync passes the start date on: a 5-day-old update is still synced.
+    globalThis.fetch = async () => { pages++; return Response.json({ bills: [bill(edge), bill('2020-01-01')] }) }
+    const ok = await runDailySync(logged, { congressApiKey: 'test-key', congress: 120 })
+    assert.deepEqual([ok.congress.synced, pages], [1, 1])
+  } finally {
+    globalThis.fetch = realFetch
+  }
+}
+
+// The nightly text check: bills with text and recent action, least recently
+// checked first, downloading only a version we don't have.
+{
+  const ago = days => new Date(Date.now() - days * 86400000).toISOString()
+  const row = (n, over = {}) => ({
+    id: n, jurisdiction: 'US', session: '119', bill_type: 'hr', bill_number: n, full_text: 'old', text_word_count: 1,
+    text_version: 'Introduced in House', latest_action_date: ago(10).slice(0, 10), text_refreshed_at: ago(3), pinned_classroom_count: 0, ...over,
+  })
+  const rows = [
+    row(1),
+    row(2, { text_refreshed_at: null, text_version: 'Engrossed in House' }),
+    row(3, { text_refreshed_at: ago(9) }),
+    row(4, { text_refreshed_at: ago(0.1) }),
+    row(5, { latest_action_date: ago(50).slice(0, 10) }),
+    row(6, { full_text: null }),
+    row(7, { latest_action_date: ago(60).slice(0, 10), pinned_classroom_count: 2 }),
+    row(8, { jurisdiction: 'CT' }),
+    row(9, { text_refreshed_at: ago(8) }),
+    row(10, { text_refreshed_at: ago(7) }),
+    row(11, { text_refreshed_at: ago(6), text_version: 'Engrossed in House', text_word_count: 0 }),
+    row(12, { text_refreshed_at: ago(5) }),
+    row(13, { text_refreshed_at: ago(4) }),
+  ]
+  const db = { from: () => {
+    const filters = [], orders = []
+    let patch = null, max = Infinity
+    const q = {
+      select() { return q }, update(p) { patch = p; return q }, limit(n) { max = n; return q },
+      eq(c, v) { filters.push(r => r[c] === v); return q },
+      gt(c, v) { filters.push(r => r[c] > v); return q },
+      gte(c, v) { filters.push(r => r[c] >= v); return q },
+      not(c) { filters.push(r => r[c] != null); return q },
+      order(c, o) { orders.push([c, o]); return q },
+      then(ok) {
+        const hit = rows.filter(r => filters.every(f => f(r)))
+        if (patch) for (const r of hit) Object.assign(r, patch)
+        hit.sort((a, b) => {
+          for (const [c, o] of orders) {
+            if (a[c] === b[c]) continue
+            if (a[c] == null || b[c] == null) return (a[c] == null) === !!o.nullsFirst ? -1 : 1
+            return (a[c] < b[c] ? -1 : 1) * (o.ascending ? 1 : -1)
+          }
+          return 0
+        })
+        return Promise.resolve({ data: hit.slice(0, max).map(r => ({ ...r })), error: null }).then(ok)
+      },
+    }
+    return q
+  } }
+  const text = `<pre>${'Be it enacted by the Senate and House. '.repeat(10)}</pre>`
+  const formats = [{ type: 'PDF', url: 'https://www.congress.gov/x.pdf' }, { type: 'Formatted Text', url: 'https://www.congress.gov/x.htm' }]
+  const special = { 9: [], 10: 503, 12: [{ type: 'Enrolled Bill', formats: formats.slice(0, 1) }], 13: [{ type: 'Enrolled Bill', formats: [{ type: 'Formatted Text', url: 'https://www.congress.gov/gone.htm' }] }] }
+  let asked = [], downloads = []
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async url => {
+    const n = url.match(/api\.congress\.gov\/v3\/bill\/119\/hr\/(\d+)\/text/)?.[1]
+    if (!n) { downloads.push(url); return url.includes('gone') ? new Response('', { status: 404 }) : new Response(text) }
+    asked.push(Number(n))
+    const versions = special[n] ?? [{ type: 'Engrossed in House', formats }, { type: 'Introduced in House', formats }]
+    return versions === 503 ? new Response('', { status: 503 }) : Response.json({ textVersions: versions })
+  }
+  const before = new Map(rows.map(r => [r.id, r.text_refreshed_at]))
+  try {
+    const r = await refreshHotBillTexts(db, 'test-key', { pauseMs: 0 })
+    assert.deepEqual(asked, [7, 2, 3, 9, 10, 11, 12, 13, 1], 'pinned first, then never checked, then oldest check')
+    assert.deepEqual(r, { checked: 7, refreshed: 4, stoppedForTime: false })
+    assert.equal(downloads.length, 5)
+    assert.deepEqual(rows.filter(b => b.full_text?.startsWith('Be it enacted')).map(b => b.id), [1, 3, 7, 11])
+    assert.equal(rows[0].text_version, 'Engrossed in House')
+    // 10 and 13 failed: same text, and still at the front of the line.
+    assert.deepEqual(rows.filter(b => b.text_refreshed_at === before.get(b.id)).map(b => b.id), [4, 5, 6, 8, 10, 13])
+    assert.deepEqual([rows[11].full_text, rows[11].text_version], ['old', 'Introduced in House'], 'PDF only: the old text stays')
+
+    asked = []; downloads = []
+    await refreshHotBillTexts(db, 'test-key', { pauseMs: 0 })
+    assert.deepEqual(asked, [10, 13], 'nothing is checked twice in a night')
+
+    for (const b of rows) b.text_refreshed_at = ago(1)
+    rows[2].text_refreshed_at = ago(2)
+    asked = []; downloads = []
+    await refreshHotBillTexts(db, 'test-key', { pauseMs: 0, maxFederal: 1 })
+    assert.deepEqual([asked, downloads], [[7, 3], []], 'a version we hold is not downloaded again')
+    assert.deepEqual(await refreshHotBillTexts(db, 'test-key', { pauseMs: 0, maxMs: 0 }), { checked: 0, refreshed: 0, stoppedForTime: true })
+  } finally {
+    globalThis.fetch = realFetch
+  }
 }
 
 console.log('✓ federal Congress turnover tests passed')

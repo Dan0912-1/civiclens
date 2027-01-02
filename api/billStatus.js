@@ -42,15 +42,35 @@ function originOf(originChamber) {
 // 05/06/2026" and "Becomes law without Governor's signature", Maryland's
 // "Approved by the Governor - Chapter 223", and West Virginia's "Chapter 294,
 // Acts, Regular Session, 2026" all short of "enacted" too.
-const ENACTED_ANYWHERE = /signed\s+by\s+(?:the\s+)?(?:president|governor)|approved\s+by\s+(?:the\s+)?governor|bec(?:ame|omes)\s+(?:public\s+)?law|\bpublic\s+law\s+no|\benacted\b|\bchaptered\b/i
+const ENACTED_ANYWHERE = /signed\s+by\s+(?:the\s+)?(?:president|governor)|\bapproved\s+by\s+(?:the\s+)?governor|bec(?:ame|omes)\s+(?:public\s+)?law|\bpublic\s+law\s+no|\benacted\b|\bchaptered\b/i
 // A chapter number counts only at the start of the action (or of a clause
 // after ";"), never inside a parenthesis: a Florida bill that died has the
 // latest action "Laid on Table, companion bill(s) passed, see CS/HB 1159
 // (Ch. 2026-20)", and that chapter is the companion's.
 const CHAPTER_ACTION = /(?:^|;)\s*(?:\([a-z]\)\s*)?(?:chapter\s*(?:no\.?|number|#)?|ch\.|chap\.)\s*\d/i
-export function isEnactedAction(text) {
+// Legislative steps that read like a signing but leave the bill waiting for the
+// governor. They are cut out of the text before the test above, so a real
+// signing in the same action ("Signed by the President of the Senate; signed by
+// the Governor") still counts.
+//
+// The Senate's president signing the enrolled copy: named as such, or next to
+// the speaker, a chamber prefix ("Senate/ signed by President/ returned to
+// House") or the bill's next stop.
+const SENATE_PRESIDENT_SIGNED = /(?:\bsenate\s*[/:-]\s*|\(s\)\s*)signed\s+by\s+(?:the\s+)?president\b|\bsigned\s+by\s+(?:the\s+)?president(?=\s+of\s+the\s+senate\b|\s+pro[\s-]?tem|\s*(?:,|&|and)\s*(?:the\s+)?speaker\b|\W+(?:(?:returned|sent|transmitted|delivered)\s+)?to\s+(?:the\s+)?(?:house|governor)\b)/gi
+// The U.S. President signs no state bills.
+const PRESIDENT_SIGNED = /\bsigned\s+by\s+(?:the\s+)?president\b/gi
+// One chamber's enactment vote (Maine, Massachusetts).
+const ENACTMENT_VOTE = /\bto\s+be\s+enacted\b|\benacted\s+in\s+(?:the\s+)?(?:house|senate)\b|\benacted\s+and\s+laid\s+before\b/gi
+function presidentSignedPattern(state) {
+  return state && String(state).toUpperCase() !== 'US' ? PRESIDENT_SIGNED : SENATE_PRESIDENT_SIGNED
+}
+
+// `state` (bills.jurisdiction, optional): a bare "Signed by President" is a
+// signing only for a federal bill. Without it, the action is taken at its word.
+export function isEnactedAction(text, state = null) {
   const t = String(text || '')
-  return ENACTED_ANYWHERE.test(t) || CHAPTER_ACTION.test(t)
+  return ENACTED_ANYWHERE.test(t.replace(presidentSignedPattern(state), ' ').replace(ENACTMENT_VOTE, ' '))
+    || CHAPTER_ACTION.test(t)
 }
 
 // A state bill's introduced date when nothing better is known (no LegiScan
@@ -64,7 +84,34 @@ export function introducedDateFallback(latestAction, latestActionDate) {
   return latestActionDate
 }
 
-export function normalizeStatus(rawStatus, latestAction, originChamber = null) {
+// Does this action end the bill? "Failed", "withdrawn", "tabled" and the like
+// also get said of an amendment, a procedural motion or a committee referral,
+// which leaves the bill alive. Read one clause at a time, so "Amendment
+// withdrawn; bill failed to pass" still ends it. Anything not clearly about
+// something else counts as the bill's own failure.
+const FAILURE_WORD = /\b(?:failed|defeated|withdrawn|tabled|died)\b/
+// The clause names the bill itself or its final vote.
+const ABOUT_THE_BILL = /\b(?:bill|measure|pass|passage|final|constitution\w*)\b|\b(?:2nd|3rd|second|third)\s+reading\b/
+const AMENDMENT_FAILED = /\b(?:amendments?|amdts?)\b(?:(?!\b(?:adopted|agreed|accepted|approved|but)\b).)*\b(?:failed|defeated|withdrawn|tabled)\b|\bfailed\s+to\s+(?:adopt|agree|concur)\b.*\bamendments?\b/
+// Only motions whose failure leaves the bill where it was. "Motion to pass",
+// "do pass motion" and "motion to override" are the bill's own vote.
+const MOTION_FAILED = /\bmotion\s+to\s+(?:lay|table|recommit|commit|reconsider|re-?refer|refer|postpone|adjourn|discharge|withdraw|amend|proceed)\b.*\b(?:failed|defeated|withdrawn|tabled|died)\b/
+// "Withdrawn from Appropriations Committee", or Florida's "Withdrawn from
+// Rules; Placed on Calendar". Not "Withdrawn from (further) consideration".
+const LEFT_COMMITTEE = /\bwithdrawn\s+from\s+(?:(?!further\b|consideration\b)[^\s;]+\s+){0,8}?(?:(?:sub)?committee|calendar)\b/g
+const MOVED_ON = /\bwithdrawn\s+from\s+(?!further\b|consideration\b)[^;]*;\s*-?\s*(?:placed\s+on|now\s+in|(?:re-?)?referred\s+to)\b/gi
+// Put off for a day, not killed: "Tabled, 3rd Reading", "Tabled for the Calendar".
+const TABLED_FOR_LATER = /\btabled(?=\W+(?:(?:on|for|to|until)\s+)?(?:the\s+)?(?:(?:2nd|3rd|second|third)\s+reading|calendar|later)\b)/g
+function isFailedAction(text) {
+  const t = String(text || '').replace(MOVED_ON, ' ')
+  return t.split(/;|\.\s+(?=[A-Z])/).some(part => {
+    const clause = part.toLowerCase().replace(TABLED_FOR_LATER, ' ').replace(LEFT_COMMITTEE, ' ')
+    if (!FAILURE_WORD.test(clause)) return false
+    return ABOUT_THE_BILL.test(clause) || !(AMENDMENT_FAILED.test(clause) || MOTION_FAILED.test(clause))
+  })
+}
+
+export function normalizeStatus(rawStatus, latestAction, originChamber = null, state = null) {
   // Both status descriptor and latest-action text carry stage signal; callers
   // often pass one empty (e.g. Congress.gov sync passes '' for rawStatus), so
   // we scan the combined string instead of treating them separately.
@@ -72,13 +119,17 @@ export function normalizeStatus(rawStatus, latestAction, originChamber = null) {
 
   // Before every other rule: "Chapter No. 2026-18; Companion bill(s) passed"
   // must not reach \bpassed\b.
-  if (isEnactedAction(rawStatus) || isEnactedAction(latestAction)) return 'enacted'
+  if (isEnactedAction(rawStatus, state) || isEnactedAction(latestAction, state)) return 'enacted'
   // "Effective Date", "Effective 10/6/26", "(H) EFFECTIVE DATE(S) OF LAW 1/1/27":
   // an effective-date action only exists for a bill that became law.
   if (/^\s*(\([a-z]\)\s*)?effective\b/i.test(latestAction || '')) return 'enacted'
   if (/\bvetoed\b/.test(combined)) return 'vetoed'
-  if (/\b(failed|defeated|withdrawn|tabled|died)\b/.test(combined)) return 'failed'
-  if (/passed\s+both|enrolled|presented\s+to\s+(the\s+)?(president|governor)/.test(combined)) return 'passed_both'
+  // Not "line items disapproved by Governor": the rest of that bill is law.
+  if (/\bdisapproved\s+by\s+(?:the\s+)?governor\b/.test(combined) && !/\b(?:items?|parts?|partial(?:ly)?)\b/.test(combined)) return 'vetoed'
+  if (isFailedAction(rawStatus) || isFailedAction(latestAction)) return 'failed'
+  if (/passed\s+both|enrolled|presented\s+to\s+(the\s+)?(president|governor)|laid\s+before\s+(the\s+)?governor/.test(combined)) return 'passed_both'
+  // The presiding officers sign a bill once both chambers have passed it.
+  if (combined.search(presidentSignedPattern(state)) !== -1) return 'passed_both'
   const origin = originOf(originChamber)
   // "S.Amdt.1234 ... agreed to in Senate" is one amendment passing, not the
   // bill. Keep it away from the chamber rules below.
@@ -108,7 +159,7 @@ export function normalizeStatus(rawStatus, latestAction, originChamber = null) {
   // A resolution adopted by its chamber ("Resolution agreed to in Senate
   // without amendment..."). For a simple resolution that is its final vote.
   if (!amendmentAction && /\bresolution\s+agreed\s+to\s+in\b/.test(combined)) return 'passed_one'
-  if (/passed\s+(the\s+)?(house|senate)|\bpassed\b|engrossed/.test(combined)) return 'passed_one'
+  if (/passed\s+(the\s+)?(house|senate)|\bpassed\b|engrossed|\benacted\s+in\s+(the\s+)?(house|senate)\b/.test(combined)) return 'passed_one'
   if (/floor\s+(vote|consideration|calendar)/.test(combined)) return 'floor_vote'
   if (/committee|reported|markup|subcommittee|referred/.test(combined)) return 'in_committee'
   return 'introduced'
@@ -158,6 +209,27 @@ export function stageFromProgress(progress) {
   return null
 }
 
+// bills.status_stage for a LegiScan masterlist entry: its numeric `status`
+// (1 introduced, 2 engrossed, 3 enrolled, 4 passed, 5 vetoed, 6 failed)
+// together with its last action. An outcome the action spells out beats the
+// number, except that 4 on a vetoed bill is an override or a line-item veto.
+// For a resolution 4 means adopted, which never makes it law.
+const LEGISCAN_STAGE = { 1: 'introduced', 2: 'passed_one', 3: 'passed_both', 5: 'vetoed', 6: 'failed' }
+const LAW_BILL_TYPE = /b$|^(?:[has]|[hs][fd]|ld)$/
+export function stageFromLegiScanStatus({ status, lastAction, billType, originChamber, state } = {}) {
+  const code = Number(status)
+  const text = lastAction ? normalizeStatus('', lastAction, originChamber, state) : null
+  if (text === 'enacted') return 'enacted'
+  if (code === 4) {
+    const type = String(billType || '').toLowerCase()
+    if (!LAW_BILL_TYPE.test(type)) return text === 'vetoed' ? 'vetoed' : /^(?:hj|sj|aj|hc|sc|ac|j|c)/.test(type) ? 'passed_both' : 'passed_one'
+    // The Senate president's signature is still the step before the governor's.
+    return String(lastAction || '').search(presidentSignedPattern(state)) !== -1 ? 'passed_both' : 'enacted'
+  }
+  if (text === 'vetoed' || text === 'failed') return text
+  return deriveStage({ storedStage: LEGISCAN_STAGE[code], lastAction, originChamber, state })
+}
+
 /**
  * The stage to show for a bill, from whatever is known about it:
  *   storedStage    bills.status_stage (the sync already applied these rules)
@@ -166,19 +238,23 @@ export function stageFromProgress(progress) {
  *   lastAction     the latest action text
  *   originChamber  "House"/"Senate" or a bill type ("hr", "s", "sb"), so an
  *                  action by the other chamber counts (see normalizeStatus)
+ *   state          bills.jurisdiction, when known (see isEnactedAction)
  *
  * Takes the furthest stage any source supports, since a latest action alone
  * often can't show progress ("Held at the desk"). Outcomes (signed, vetoed)
  * win outright. A text "failed" counts only when nothing else is known: it
  * matches loosely ("Motion to recommit failed").
  */
-export function deriveStage({ storedStage, progress, statusDesc, lastAction, originChamber } = {}) {
+export function deriveStage({ storedStage, progress, statusDesc, lastAction, originChamber, state } = {}) {
   const fromProgress = stageFromProgress(progress)
   if (fromProgress && TERMINAL.has(fromProgress)) return fromProgress
-  const fromText = (statusDesc || lastAction) ? normalizeStatus(statusDesc || '', lastAction || '', originChamber) : null
+  const fromText = (statusDesc || lastAction) ? normalizeStatus(statusDesc || '', lastAction || '', originChamber, state) : null
   if (fromText === 'enacted' || fromText === 'vetoed') return fromText
   const stored = storedStage && (storedStage in STAGE_RANK || TERMINAL.has(storedStage)) ? storedStage : null
-  if (stored && TERMINAL.has(stored)) return stored
+  // A stored "failed" came from the same loose text, so LegiScan progress past
+  // a chamber beats it, unless the latest action also says the bill failed.
+  const aliveInProgress = STAGE_RANK[fromProgress] >= STAGE_RANK.passed_one && fromText !== 'failed'
+  if (stored && TERMINAL.has(stored) && !(stored === 'failed' && aliveInProgress)) return stored
   let best = null
   for (const s of [stored, fromProgress, fromText === 'failed' ? null : fromText]) {
     if (!s || !(s in STAGE_RANK)) continue

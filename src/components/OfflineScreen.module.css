@@ -1,9 +1,9 @@
 .banner {
   position: fixed;
-  top: 60px; /* sits below the nav bar */
+  top: calc(64px + env(safe-area-inset-top)); /* sits below the nav bar */
   left: 0;
   right: 0;
-  z-index: 9999;
+  z-index: 99; /* under the nav (100), so its open menu stays on top */
   display: flex;
   align-items: center;
   justify-content: center;
