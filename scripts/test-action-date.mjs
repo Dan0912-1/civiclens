@@ -223,6 +223,43 @@ check('normalizeStatus: a real signing beside those steps is still enacted', () 
   ]) assert.equal(normalizeStatus('', text, null, text.includes('United') ? 'US' : 'MA'), 'enacted', text)
   assert.notEqual(normalizeStatus('', 'Line items disapproved by Governor'), 'vetoed')
 })
+// Review 2, #33: an amendment or a motion failing read "Failed".
+check('normalizeStatus: an amendment or motion failing is not the bill failing', () => {
+  for (const [text, stage] of [
+    ['Amendment withdrawn', 'introduced'],
+    ['House Amendment No. 3 failed', 'introduced'],
+    ['Withdrawn from committee; referred to Finance', 'in_committee'],
+    ['Withdrawn from Rules; Placed on Calendar, 2nd reading', 'introduced'],
+    ['Committee substitute adopted; amendment failed', 'in_committee'],
+    ['Amendment failed; passed House', 'passed_one'],
+    ['Motion to table failed', 'introduced'],
+    ['Motion to recommit failed', 'introduced'],
+    ['Tabled, 3rd Reading', 'introduced'],
+    ['Tabled for the Calendar, House', 'introduced'],
+    ['Senate failed to concur in House amendments', 'introduced'],
+  ]) assert.equal(normalizeStatus('', text), stage, text)
+})
+check('normalizeStatus: a bill failing is still failed', () => {
+  for (const text of [
+    'Failed to pass', 'Failed House', 'Bill failed', 'Defeated', 'Died in Committee', 'Tabled', 'Tabled in Committee',
+    'Withdrawn', 'Withdrawn by sponsor', 'Withdrawn from further consideration', 'Withdrawn from consideration by committee',
+    'Amendment withdrawn; bill failed to pass', 'Amendment adopted. Failed House', 'Amendment adopted, failed on third reading',
+    'Failed to pass with House amendments', 'Third reading failed', 'Constitutional amendment failed', 'Motion to pass failed',
+    'Do pass motion failed', 'Motion to override veto failed', 'Motion to table prevailed; bill tabled',
+    'On motion to suspend the rules and pass the bill Failed by the Yeas and Nays: (2/3 required): 200 - 220.',
+    'Withdrawn from Rules; Placed on Calendar; Died on Calendar', 'Withdrawn from Rules Committee, died in Senate',
+    'Died in conference committee; House amendment pending',
+  ]) assert.equal(normalizeStatus('', text), 'failed', text)
+  assert.equal(normalizeStatus('Failed', ''), 'failed')
+})
+check('deriveStage: a stored "failed" gives way to LegiScan progress only', () => {
+  const passed = [{ event: 1 }, { event: 2 }]
+  assert.equal(deriveStage({ storedStage: 'failed', progress: passed, lastAction: 'Amendment withdrawn' }), 'passed_one')
+  assert.equal(deriveStage({ storedStage: 'failed', progress: passed, lastAction: 'Died in Committee' }), 'failed')
+  assert.equal(deriveStage({ storedStage: 'failed', progress: [...passed, { event: 6 }] }), 'failed')
+  assert.equal(deriveStage({ storedStage: 'failed', lastAction: 'Indefinitely postponed' }), 'failed')
+  assert.equal(deriveStage({ storedStage: 'failed', progress: [{ event: 1 }], lastAction: 'Sine die' }), 'failed')
+})
 check('deriveStage + stageBadge: FL SB 1134 stored "introduced" reads "Signed into law"', () => {
   const stage = deriveStage({ storedStage: 'introduced', lastAction: 'Chapter No. 2026-43', originChamber: 'Senate' })
   assert.equal(stage, 'enacted')

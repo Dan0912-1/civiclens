@@ -84,6 +84,33 @@ export function introducedDateFallback(latestAction, latestActionDate) {
   return latestActionDate
 }
 
+// Does this action end the bill? "Failed", "withdrawn", "tabled" and the like
+// also get said of an amendment, a procedural motion or a committee referral,
+// which leaves the bill alive. Read one clause at a time, so "Amendment
+// withdrawn; bill failed to pass" still ends it. Anything not clearly about
+// something else counts as the bill's own failure.
+const FAILURE_WORD = /\b(?:failed|defeated|withdrawn|tabled|died)\b/
+// The clause names the bill itself or its final vote.
+const ABOUT_THE_BILL = /\b(?:bill|measure|pass|passage|final|constitution\w*)\b|\b(?:2nd|3rd|second|third)\s+reading\b/
+const AMENDMENT_FAILED = /\b(?:amendments?|amdts?)\b(?:(?!\b(?:adopted|agreed|accepted|approved|but)\b).)*\b(?:failed|defeated|withdrawn|tabled)\b|\bfailed\s+to\s+(?:adopt|agree|concur)\b.*\bamendments?\b/
+// Only motions whose failure leaves the bill where it was. "Motion to pass",
+// "do pass motion" and "motion to override" are the bill's own vote.
+const MOTION_FAILED = /\bmotion\s+to\s+(?:lay|table|recommit|commit|reconsider|re-?refer|refer|postpone|adjourn|discharge|withdraw|amend|proceed)\b.*\b(?:failed|defeated|withdrawn|tabled|died)\b/
+// "Withdrawn from Appropriations Committee", or Florida's "Withdrawn from
+// Rules; Placed on Calendar". Not "Withdrawn from (further) consideration".
+const LEFT_COMMITTEE = /\bwithdrawn\s+from\s+(?:(?!further\b|consideration\b)[^\s;]+\s+){0,8}?(?:(?:sub)?committee|calendar)\b/g
+const MOVED_ON = /\bwithdrawn\s+from\s+(?!further\b|consideration\b)[^;]*;\s*-?\s*(?:placed\s+on|now\s+in|(?:re-?)?referred\s+to)\b/gi
+// Put off for a day, not killed: "Tabled, 3rd Reading", "Tabled for the Calendar".
+const TABLED_FOR_LATER = /\btabled(?=\W+(?:(?:on|for|to|until)\s+)?(?:the\s+)?(?:(?:2nd|3rd|second|third)\s+reading|calendar|later)\b)/g
+function isFailedAction(text) {
+  const t = String(text || '').replace(MOVED_ON, ' ')
+  return t.split(/;|\.\s+(?=[A-Z])/).some(part => {
+    const clause = part.toLowerCase().replace(TABLED_FOR_LATER, ' ').replace(LEFT_COMMITTEE, ' ')
+    if (!FAILURE_WORD.test(clause)) return false
+    return ABOUT_THE_BILL.test(clause) || !(AMENDMENT_FAILED.test(clause) || MOTION_FAILED.test(clause))
+  })
+}
+
 export function normalizeStatus(rawStatus, latestAction, originChamber = null, state = null) {
   // Both status descriptor and latest-action text carry stage signal; callers
   // often pass one empty (e.g. Congress.gov sync passes '' for rawStatus), so
@@ -99,7 +126,7 @@ export function normalizeStatus(rawStatus, latestAction, originChamber = null, s
   if (/\bvetoed\b/.test(combined)) return 'vetoed'
   // Not "line items disapproved by Governor": the rest of that bill is law.
   if (/\bdisapproved\s+by\s+(?:the\s+)?governor\b/.test(combined) && !/\b(?:items?|parts?|partial(?:ly)?)\b/.test(combined)) return 'vetoed'
-  if (/\b(failed|defeated|withdrawn|tabled|died)\b/.test(combined)) return 'failed'
+  if (isFailedAction(rawStatus) || isFailedAction(latestAction)) return 'failed'
   if (/passed\s+both|enrolled|presented\s+to\s+(the\s+)?(president|governor)|laid\s+before\s+(the\s+)?governor/.test(combined)) return 'passed_both'
   // The presiding officers sign a bill once both chambers have passed it.
   if (combined.search(presidentSignedPattern(state)) !== -1) return 'passed_both'
@@ -203,7 +230,10 @@ export function deriveStage({ storedStage, progress, statusDesc, lastAction, ori
   const fromText = (statusDesc || lastAction) ? normalizeStatus(statusDesc || '', lastAction || '', originChamber, state) : null
   if (fromText === 'enacted' || fromText === 'vetoed') return fromText
   const stored = storedStage && (storedStage in STAGE_RANK || TERMINAL.has(storedStage)) ? storedStage : null
-  if (stored && TERMINAL.has(stored)) return stored
+  // A stored "failed" came from the same loose text, so LegiScan progress past
+  // a chamber beats it, unless the latest action also says the bill failed.
+  const aliveInProgress = STAGE_RANK[fromProgress] >= STAGE_RANK.passed_one && fromText !== 'failed'
+  if (stored && TERMINAL.has(stored) && !(stored === 'failed' && aliveInProgress)) return stored
   let best = null
   for (const s of [stored, fromProgress, fromText === 'failed' ? null : fromText]) {
     if (!s || !(s in STAGE_RANK)) continue
