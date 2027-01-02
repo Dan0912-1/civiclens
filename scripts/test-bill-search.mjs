@@ -6,7 +6,7 @@ import {
   narrowSearchHits, searchHasMore, storedBillTypes, billRowToSearchCard,
   keywordTerms, termFilter, compareKeywordHits, chamberFromBillType,
 } from '../api/billSearch.js'
-import { searchLocalBills, browseBills, parseBrowseParams } from '../api/billBrowse.js'
+import { searchLocalBills, browseBills, parseBrowseParams, topUpStateFeed } from '../api/billBrowse.js'
 import { billHref } from '../src/lib/billUrl.js'
 import { makeBillId } from '../src/lib/billId.js'
 import { shownUnderChamber } from '../src/lib/chamber.js'
@@ -228,7 +228,7 @@ for (const [type, want] of [['s', 'Senate'], ['sjres', 'Senate'], ['sconres', 'S
   assert.equal(chamberFromBillType(type, 'US'), want, type)
 }
 const browseCalls = async (raw) => {
-  const calls = fakeDb({ data: [], error: null, count: 0 })
+  const calls = fakeDb({ data: [], error: null, count: 24 }) // a state with enough ranked bills
   await browseBills(calls, parseBrowseParams(raw).params)
   return calls
 }
@@ -249,6 +249,106 @@ for (const level of ['NE', 'DC']) {
 }
 db = await browseCalls({ level: 'NY', q: 'S 1234' })
 assert.deepEqual(called(db, 'in'), [['bill_type', ['sb', 's']]])
+
+// A state with almost no ranked bills (its site refuses our server, so there is
+// no text) still has a list and a feed, from a stand-in `bills` table.
+{
+  const today = new Date().toISOString().slice(0, 10)
+  const ago = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10)
+  const value = (v) => (v === 'true' ? true : v)
+  const ops = {
+    eq: (a, b) => a === b,
+    is: (a, b) => (a ?? null) === (b === 'null' ? null : b),
+    gte: (a, b) => a != null && a >= b,
+    lte: (a, b) => a != null && a <= b,
+    in: (a, b) => b.includes(a),
+    overlaps: (a, b) => (a || []).some((t) => b.includes(t)),
+    imatch: (a, b) => new RegExp(b, 'i').test(a),
+  }
+  const table = (rows) => {
+    const reads = []
+    const from = () => {
+      let hit = [...rows]
+      const sorts = []
+      let head = false
+      const keep = (test) => { hit = hit.filter(test); return q }
+      const answer = (from = 0, to = Infinity) => {
+        const count = hit.length
+        hit.sort((a, b) => sorts.map((s) => s(a, b)).find(Boolean) || 0)
+        return { data: head ? null : hit.slice(from, to + 1).map((r) => ({ ...r })), count, error: null }
+      }
+      const q = {
+        select(_, opts) { head = !!opts?.head; reads.push(head ? 'count' : 'rows'); return q },
+        neq: (c, v) => keep((r) => (v === '{}' ? r[c]?.length > 0 : r[c] !== v)),
+        not: (c, op, v) => keep((r) => !ops[op](r[c], v)),
+        or: (text) => {
+          const tests = text.split(',').map((t) => /^(\w+)\.(\w+)\.(.*)$/.exec(t))
+          return keep((r) => tests.some(([, c, op, v]) => ops[op](r[c], value(v))))
+        },
+        order(c, { ascending }) {
+          sorts.push((a, b) => {
+            const [x, y] = [a[c] ?? null, b[c] ?? null]
+            if (x === y) return 0
+            if (x === null || y === null) return x === null ? 1 : -1
+            return (x < y ? -1 : 1) * (ascending ? 1 : -1)
+          })
+          return q
+        },
+        range: async (a, b) => answer(a, b),
+        limit: async (n) => answer(0, n - 1),
+        then: (ok) => Promise.resolve(answer()).then(ok),
+      }
+      for (const op of ['eq', 'is', 'gte', 'in', 'overlaps']) q[op] = (c, v) => keep((r) => ops[op](r[c], v))
+      return q
+    }
+    return { from, reads }
+  }
+  let n = 100
+  const mt = (over) => ({
+    id: ++n, jurisdiction: 'MT', session: '2025', bill_type: 'hb', bill_number: n, title: `Revise school law ${n}`,
+    topics: ['education'], status_stage: 'introduced', latest_action: 'Referred', latest_action_date: ago(n - 100), feed_eligible: false, full_text: null, ...over,
+  })
+  const plain = Array.from({ length: 30 }, () => mt())
+  const hidden = [
+    mt({ title: 'Honoring the Bobcats', latest_action_date: today }),
+    mt({ topics: [], latest_action_date: today }),
+    mt({ latest_action: 'Effective Date', latest_action_date: '2099-07-01' }),
+    mt({ jurisdiction: 'ND' }),
+  ]
+  const undated = mt({ latest_action_date: null })
+  const education = { tags: ['education'] }
+  const browse = (db, over = {}) => browseBills(db, parseBrowseParams({ level: 'MT', ...over }).params, education)
+  const numbers = (page) => page.bills.map((b) => Number(b.billLabel.split(' ')[1]))
+
+  const db = table([...hidden, undated, ...[...plain].reverse()])
+  const first = await browse(db)
+  assert.deepEqual(db.reads, ['count', 'rows'], 'one extra query')
+  const second = await browse(db, { offset: first.nextOffset })
+  assert.equal(first.total, 31)
+  assert.equal(first.hasMore, true)
+  assert.deepEqual([...numbers(first), ...numbers(second)], [...plain, undated].map((r) => r.bill_number), 'newest first, no repeats across pages')
+  assert.equal(second.hasMore, false)
+  assert.equal((await browse(db, { stage: 'law' })).total, 0, 'filters still apply')
+
+  // Ranked bills lead, except when the reader asks for the latest action.
+  const ranked = mt({ feed_eligible: true, full_text: 'text', text_word_count: 900, feed_priority_score: 20, latest_action_date: ago(400) })
+  const few = table([...plain, ranked])
+  assert.equal(numbers(await browse(few))[0], ranked.bill_number)
+  assert.equal(numbers(await browse(few, { sort: 'recent' }))[0], plain[0].bill_number)
+
+  // A state with a page of ranked bills lists only those.
+  const full = Array.from({ length: 24 }, (_, i) => mt({ feed_eligible: true, topics: i ? ['housing'] : ['education'] }))
+  assert.deepEqual(numbers(await browse(table([...full, ...plain]))), [full[0].bill_number])
+
+  const feed = (rows, have = []) => topUpStateFeed(table(rows), have, { state: 'MT', interests: ['education'], columns: '*' })
+  const filled = await feed([...hidden, ...plain])
+  assert.deepEqual(filled.map((b) => b.id), plain.slice(0, 20).map((b) => b.id))
+  assert.ok(filled.every((b) => b.textMissing), 'marked, so the feed does not go looking for the text')
+  const withText = Array.from({ length: 3 }, () => mt({ full_text: 'text', text_word_count: 900 }))
+  assert.deepEqual((await feed([...plain, ...withText])).map((b) => [b.id, b.textMissing]), withText.map((b) => [b.id, undefined]))
+  assert.deepEqual((await feed([...plain, ...withText.slice(1)])).slice(0, 3).map((b) => !!b.textMissing), [false, false, true])
+  assert.equal((await feed(plain, withText)).length, 3, 'enough already: no reads')
+}
 
 // Companion merge: same bill in two chambers, yes; a short title inside a longer one, no.
 {

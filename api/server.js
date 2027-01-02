@@ -88,7 +88,7 @@ import { assignedBillIds, isTeacherPreview, planCompletionMerge, MIN_STUDENTS_FO
 import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
 import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits, chamberFromBillType } from './billSearch.js'
-import { searchLocalBills } from './billBrowse.js'
+import { searchLocalBills, topUpStateFeed } from './billBrowse.js'
 import { groqIsUsable, llmCallBlocked } from './llmAvailability.js'
 import { buildTrustedBill, explanationDedupKey, explanationIsProvisional, explanationIsShareable, storedBillMeta, unsharedExplanationKey } from './trustedBill.js'
 import { validateFundingClaims } from './personalizationValidation.js'
@@ -1314,7 +1314,8 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
     // up with an empty State tab because the query required feed_eligible=true.
     //
     // Fallback: if the eligible pool returns <3 bills for this state, broaden
-    // to any state bill with full_text + interest overlap, ordered by recency.
+    // to any state bill with full_text + interest overlap, ordered by recency,
+    // and then to bills we hold no text for (topUpStateFeed in billBrowse.js).
     // Quality is slightly lower (no ranker stage/recency scoring) but the tab
     // is never empty when the DB has real state material for this user.
     const wantsState = Boolean(userState && userState !== 'US')
@@ -1340,23 +1341,7 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
 
     let stateBills = []
     if (wantsState) {
-      stateBills = primaryState || []
-
-      if (stateBills.length < 3) {
-        const { data: broadState } = await supabase
-          .from('bills')
-          .select(FEED_BILL_COLUMNS)
-          .eq('jurisdiction', userState)
-          .not('full_text', 'is', null)
-          .gte('text_word_count', 150)
-          .overlaps('topics', interests)
-          .order('latest_action_date', { ascending: false })
-          .limit(20)
-        const seen = new Set(stateBills.map(b => b.id))
-        for (const b of broadState || []) {
-          if (!seen.has(b.id)) { stateBills.push(b); seen.add(b.id) }
-        }
-      }
+      stateBills = await topUpStateFeed(supabase, primaryState || [], { state: userState, interests, columns: FEED_BILL_COLUMNS })
     }
 
     // Transform DB rows into the shape scoring logic expects
@@ -1380,6 +1365,9 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
         isStateBill: isState,
         statusStage: rowStage(row),
         textVersion: row.text_version || null, // "Passed both, versions differ" on the dots
+        // Kept in the response and the shared feed cache, so prefetchBillTexts
+        // skips the bill on every request that serves it.
+        ...(row.textMissing ? { textMissing: true } : {}),
         _isDiscovery: isDiscovery,
         // Normalized app topics, carried so scoring doesn't go looking for
         // them in a volatile per-bill detail cache that only gets populated
@@ -6443,7 +6431,11 @@ function baseContextNote(blocks) {
 // 12 bills × 2-3 LegiScan calls each in parallel and burn through quota.
 // concurrency=1 makes every LegiScan call strictly sequential (prewarm uses
 // this); the on-demand feed path keeps the default of 3.
-async function prefetchBillTexts(bills, { concurrency = 3 } = {}) {
+//
+// Bills marked textMissing are skipped: they're listed because no source gave
+// us their text, and looking again here could spend LegiScan calls.
+async function prefetchBillTexts(allBills, { concurrency = 3 } = {}) {
+  const bills = allBills.filter(b => !b.textMissing)
   const PREFETCH_CONCURRENCY = Math.max(1, concurrency)
   let cursor = 0
   async function worker() {

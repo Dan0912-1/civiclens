@@ -8,7 +8,8 @@
 //
 // Only feed_eligible rows are listed (the curated pool of substantive bills
 // with text), the same pool the personalized feed draws from, so a browse list
-// never fills up with post-office namings.
+// never fills up with post-office namings. A state with too few of those also
+// lists bills we hold no text for (see withoutText).
 
 import {
   parseBillNumberQuery, billRowToSearchCard, sanitizeKeyword,
@@ -17,6 +18,7 @@ import {
 import { US_STATE_NAMES, stateBillPath, sessionPhrase } from './stateBills.js'
 import { deriveStage } from './billStatus.js'
 import { dropTwinRows } from './billSync.js'
+import { CEREMONIAL_TITLE_PATTERNS } from './billRanker.js'
 import { ordinal } from '../src/lib/ordinal.js'
 import { cleanSummaryText } from '../src/lib/billSummary.js'
 import { stageDisplayLabel, endedCongressStatus } from '../src/lib/billStage.js'
@@ -207,6 +209,65 @@ export function parseBrowseParams(query = {}) {
   return { params: { level, sort, stage, chamber, q, offset } }
 }
 
+// Some legislatures' sites refuse our server, so we hold titles, statuses and
+// official links for thousands of their bills but no text, and the ranker only
+// picks bills with text. These are the filters that keep a list of such bills
+// worth reading: about a topic we know, not ceremonial, and not dated in the
+// future, because "Effective Date" 2028 would otherwise sort as the newest
+// action. `orEligible` lets ranked rows through whatever their date.
+const CEREMONIAL_RE = CEREMONIAL_TITLE_PATTERNS.map((p) => p.source).join('|')
+
+function withoutText(query, { orEligible = false } = {}) {
+  const today = new Date().toISOString().slice(0, 10)
+  return query
+    .neq('topics', '{}')
+    .not('title', 'imatch', CEREMONIAL_RE)
+    .or(`${orEligible ? 'feed_eligible.eq.true,' : ''}latest_action_date.is.null,latest_action_date.lte.${today}`)
+}
+
+// Whether a state has less than a page of ranked bills. Asked without the
+// reader's filters, so the answer is the same for every page and filter.
+async function isThinState(supabase, level) {
+  if (level === 'US') return false
+  const { count, error } = await supabase
+    .from('bills')
+    .select('id', { count: 'exact', head: true })
+    .eq('jurisdiction', level)
+    .eq('feed_eligible', true)
+    .not('session', 'is', null)
+  if (error) throw new Error(`browse count failed: ${error.message || 'no detail'}`)
+  return (count ?? 0) < BROWSE_PAGE_SIZE
+}
+
+const MIN_STATE_FEED = 3
+
+/**
+ * Top up a feed's ranked state bills when there are fewer than 3: first any
+ * bill with text, then bills without it, newest action first. Rows added by
+ * the second step carry `textMissing: true`.
+ *
+ * @param rows     the ranked rows already found
+ * @param columns  the select list `rows` was read with
+ */
+export async function topUpStateFeed(supabase, rows, { state, interests, columns }) {
+  const out = [...rows]
+  const add = async (narrow, extra) => {
+    if (out.length >= MIN_STATE_FEED) return
+    const { data } = await narrow(supabase
+      .from('bills')
+      .select(columns)
+      .eq('jurisdiction', state)
+      .overlaps('topics', interests))
+      .order('latest_action_date', { ascending: false, nullsFirst: false })
+      .limit(20)
+    const seen = new Set(out.map((b) => b.id))
+    for (const b of data || []) if (!seen.has(b.id)) out.push({ ...b, ...extra })
+  }
+  await add((q) => q.not('full_text', 'is', null).gte('text_word_count', 150))
+  await add((q) => withoutText(q.is('full_text', null)), { textMissing: true })
+  return out
+}
+
 /**
  * Run one browse page.
  *
@@ -221,12 +282,13 @@ export async function browseBills(supabase, params, topic = null) {
   const { level, sort, stage, chamber, q, offset } = params
   if (!supabase) return { bills: [], total: 0, hasMore: false, nextOffset: offset }
 
+  const thin = await isThinState(supabase, level)
   const wantCount = offset === 0
   let query = supabase
     .from('bills')
     .select(SELECT_COLS, wantCount ? { count: 'exact' } : undefined)
     .eq('jurisdiction', level)
-    .eq('feed_eligible', true)
+  query = thin ? withoutText(query, { orEligible: true }) : query.eq('feed_eligible', true)
 
   if (level === 'US') query = query.not('congress_bill_id', 'is', null)
   else query = query.not('session', 'is', null)
@@ -266,6 +328,7 @@ export async function browseBills(supabase, params, topic = null) {
       .order('latest_action_date', { ascending: false, nullsFirst: false })
       .order('feed_priority_score', { ascending: false, nullsFirst: false })
   } else {
+    if (thin) query = query.order('feed_eligible', { ascending: false, nullsFirst: false })
     query = query
       .order('feed_priority_score', { ascending: false, nullsFirst: false })
       .order('latest_action_date', { ascending: false, nullsFirst: false })
