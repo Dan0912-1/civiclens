@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react'
-import { supabase, getSessionSafe, withAuthTimeout, broadcastAuthChange, onAuthBroadcast } from '../lib/supabase'
+import { supabase, getSessionSafe, withAuthTimeout, wipeAuthStorage, broadcastAuthChange, onAuthBroadcast } from '../lib/supabase'
 import {
   saveProfile, readProfileRow, seedProfileIfAbsent, PROFILE_READ_FAILED,
 } from '../lib/userProfile'
@@ -527,15 +527,19 @@ export function AuthProvider({ children }) {
       }
 
       try {
-        await Promise.race([
+        // signOut() reports a network or server error by returning it, and
+        // keeps the stored session when it does.
+        const { error } = await Promise.race([
           supabase.auth.signOut({ scope: 'local' }),
           new Promise((_, reject) => setTimeout(() => reject(new Error('signOut timeout')), 2000)),
         ])
+        if (error) throw error
       } catch {
-        try {
-          const keys = Object.keys(localStorage).filter((k) => k.startsWith('sb-'))
-          keys.forEach((k) => localStorage.removeItem(k))
-        } catch {}
+        // Supabase sends no SIGNED_OUT event here, so finish the job by hand.
+        wipeAuthStorage()
+        cacheSession(null)
+        setUser(null)
+        phReset()
       }
     })()
   }
