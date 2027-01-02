@@ -90,10 +90,25 @@ const assertUnique = () => {
     assert.equal(new Set(keys).size, keys.length, 'unique constraint hit')
   }
 }
+let markFails = false
 const supabase = {
   from: () => ({
     select() { return this }, eq() { return this }, order() { return this },
     range: async (from, to) => ({ data: table.slice(from, to + 1).map(r => ({ ...r })), error: null }),
+    update(patch) {
+      const filters = []
+      const q = {
+        in(c, v) { filters.push(r => v.includes(r[c])); return q },
+        not(c) { filters.push(r => r[c] != null); return q },
+        or(f) { assert.equal(f, 'text_fetch_last_error.is.null,text_fetch_last_error.not.like."outdated since %"'); filters.push(r => !r.text_fetch_last_error?.startsWith('outdated since ')); return q },
+        then(ok) {
+          if (markFails) return Promise.resolve({ error: { message: 'down' } }).then(ok)
+          for (const r of table) if (filters.every(f => f(r))) Object.assign(r, patch)
+          return Promise.resolve({ error: null }).then(ok)
+        },
+      }
+      return q
+    },
     insert: async rows => { table.push(...rows.map((r, i) => ({ id: `n${table.length + i}`, ...r }))); assertUnique(); return { error: null } },
     upsert: async rows => {
       assert.equal(new Set(rows.map(r => r.id)).size, rows.length, 'one row updated twice in a batch')
@@ -153,6 +168,39 @@ assert.equal(table.find(r => r.id === 'b').status_stage, 'passed_one', 'never mo
   await sync(day(-20))
   assert.equal(stage(), 'enacted', 'signed after sine die')
   assert.equal(table.find(r => r.id === 'b').latest_action, 'Signed by the Governor')
+}
+
+// A changed bill keeps its text, marked with the date of the first change, where
+// the nightly text step can fetch it again. DC has no URL synthesizer, so a
+// LegiScan-only row there is cleared.
+{
+  const mark = `outdated since ${today}`
+  const changed = async (state, hash) => {
+    const list = { session: info, 0: { ...bill(91, 'HB1', 'One'), change_hash: hash }, 1: { ...bill(92, 'HB2', 'Two'), change_hash: hash }, 2: { ...bill(93, 'HB3', 'Three'), change_hash: hash } }
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ status: 'OK', masterlist: list }) })
+    try { await syncLegiScanCatalog(supabase, 'test', { states: [state] }) } finally { globalThis.fetch = realFetch }
+  }
+  const rows = (state, source) => [91, 92, 93].map((id, i) => ({
+    id: `t${id}`, jurisdiction: state, bill_type: 'hb', bill_number: i + 1, session: `${year}-${year + 1} Regular Session`, legiscan_bill_id: id,
+    source, change_hash: 'x', full_text: i === 1 ? null : 'old text', text_fetch_last_error: i === 1 ? 'HTTP 404' : null,
+  }))
+  const saved = table.splice(0)
+  table.push(...rows('NC', 'legiscan'))
+  table[2].text_fetch_last_error = 'outdated since 2026-01-05; HTTP 503'
+  markFails = true
+  await changed('NC', 'y')
+  assert.ok(table.every(r => r.change_hash === 'x'), 'a change that could not be marked is seen again next time')
+  markFails = false
+  await changed('NC', 'y')
+  assert.ok(table.every(r => r.change_hash === 'y'))
+  assert.deepEqual(table.map(r => [r.full_text, r.text_fetch_last_error]), [['old text', mark], [null, 'HTTP 404'], ['old text', 'outdated since 2026-01-05; HTTP 503']])
+
+  for (const [source, text] of [['openstates', 'old text'], ['legiscan', null]]) {
+    table.splice(0, table.length, ...rows('DC', source))
+    await changed('DC', 'y')
+    assert.equal(table[0].full_text, text, source)
+  }
+  table.splice(0, table.length, ...saved)
 }
 
 // Open States sync: a bill LegiScan stored first is updated, not stored twice.

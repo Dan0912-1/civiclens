@@ -943,6 +943,44 @@ function groupBySameColumns(rows) {
   return [...groups.values()]
 }
 
+// A row whose bill changed after its text was fetched keeps that text, and
+// text_fetch_last_error starts with this and the date of the first change. The
+// other syncs leave that column alone and storing new text clears it.
+const OUTDATED_TEXT = 'outdated since '
+const OUTDATED_TEXT_MAX_DAYS = 14
+const isTextOutdated = row => !!row.text_fetch_last_error?.startsWith(OUTDATED_TEXT)
+const outdatedMark = (time = Date.now()) => OUTDATED_TEXT + new Date(time).toISOString().slice(0, 10)
+
+// Rows without text need no mark, and one already marked keeps its first date.
+async function markTextOutdated(supabase, ids) {
+  for (let i = 0; i < ids.length; i += 100) {
+    const { error } = await supabase
+      .from('bills')
+      .update({ text_fetch_last_error: outdatedMark() })
+      .in('id', ids.slice(i, i + 100))
+      .not('full_text', 'is', null)
+      .or(`text_fetch_last_error.is.null,text_fetch_last_error.not.like."${OUTDATED_TEXT}%"`)
+    if (error) throw new Error(`marking outdated text failed: ${error.message}`)
+  }
+}
+
+// Old text isn't served for good: after `maxAttempts` failed fetches, or
+// OUTDATED_TEXT_MAX_DAYS after the change, it is cleared and the bill waits
+// with the other textless ones.
+async function clearExpiredText(supabase, maxAttempts) {
+  const expired = [
+    q => q.gte('text_fetch_attempts', maxAttempts),
+    q => q.lt('text_fetch_last_error', outdatedMark(Date.now() - OUTDATED_TEXT_MAX_DAYS * 86400000)),
+  ]
+  for (const where of expired) {
+    const { error } = await where(supabase
+      .from('bills')
+      .update({ full_text: null, text_fetch_last_error: 'outdated text cleared' })
+      .like('text_fetch_last_error', `${OUTDATED_TEXT}%`))
+    if (error) console.error('[backfill:text] Clearing expired text failed:', error.message)
+  }
+}
+
 async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
   const { states = [] } = options
   if (!apiKey) {
@@ -1042,6 +1080,8 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
 
       const toInsert = []
       const toUpdate = []
+      const outdatedIds = []
+      let textChanges = 0
       let skipped = 0
       const nowIso = new Date().toISOString()
 
@@ -1085,10 +1125,12 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
           // INSERT row, so NOT NULL columns (jurisdiction, bill_type,
           // bill_number) must be present even for a pure update.
           //
-          // Refetch policy: when change_hash differs AND we previously had
-          // full_text, null it out so the next text-fetch pass re-pulls the
-          // latest version (amendments, substitutes, enrollment). Hash match
-          // means text is unchanged — preserve the cached full_text. First
+          // Refetch policy: when change_hash differs, the stored text may be
+          // an old version (amendments, substitutes, enrollment). Where the
+          // nightly text step can fetch it again, the row keeps its text and
+          // is marked outdated (see OUTDATED_TEXT); elsewhere (a LegiScan-only
+          // row in a state with no URL synthesizer) nothing would ever replace
+          // it, so it is cleared. Hash match means text is unchanged. First
           // attach (no prior change_hash) also preserves text since the null
           // isn't a real version-change signal.
           const textChanged = prev.change_hash && ls.change_hash && prev.change_hash !== ls.change_hash
@@ -1116,8 +1158,13 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
             updated_at: nowIso,
           }
           if (textChanged) {
-            update.full_text = null
-            update.synced_at = null // let nightly text pass pick it up
+            textChanges++
+            if (prev.source === 'openstates' || URL_SYNTHESIZERS[state]) {
+              outdatedIds.push(prev.id)
+            } else {
+              update.full_text = null
+              update.synced_at = null
+            }
           }
           toUpdate.push(update)
         }
@@ -1129,6 +1176,11 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
         const { error } = await supabase.from('bills').insert(chunk)
         if (error) console.error(`[legiscan-catalog] ${state} insert err:`, error.message)
       }
+
+      // Before the new hashes are stored: a mark that failed after them would
+      // leave old text that nothing looks at again. A failure aborts the state,
+      // and the next poll sees the same changes.
+      await markTextOutdated(supabase, outdatedIds)
 
       // Batch updates — upsert by id preserves untouched columns, but only
       // columns NO row in the request carries: supabase-js sends the union of
@@ -1142,11 +1194,10 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
         }
       }
 
-      const textInvalidated = toUpdate.filter(u => u.full_text === null).length
-      console.log(`[legiscan-catalog] ${state}: +${toInsert.length} new, ${toUpdate.length} refreshed, ${textInvalidated} text-invalidated, ${skipped} skipped as number conflicts (session=${session}, ${lsBills.length} LS total)`)
+      console.log(`[legiscan-catalog] ${state}: +${toInsert.length} new, ${toUpdate.length} refreshed, ${textChanges} text-invalidated, ${skipped} skipped as number conflicts (session=${session}, ${lsBills.length} LS total)`)
       totalNew += toInsert.length
       totalUpdated += toUpdate.length
-      totalTextInvalidated += textInvalidated
+      totalTextInvalidated += textChanges
 
       // Polite pacing: 1 LegiScan call per state per second
       await new Promise(r => setTimeout(r, 1000))
@@ -1288,7 +1339,7 @@ async function runDailySync(supabase, config) {
   // LegiScan budget (10K/month) is split between:
   //   1. Daily catalog sync (one getMasterList call per state polled: nightly
   //      in session, weekly otherwise, see shouldPollStateTonight) to detect
-  //      change_hash diffs on state bills — invalidates full_text so
+  //      change_hash diffs on state bills — marks their text outdated so
   //      our scrapers re-run on the next backfillStateTexts pass.
   //   2. Runtime fetch when a student clicks Personalize on a search result.
   //   3. On-demand text backfill when a teacher pins a bill to a classroom.
@@ -1356,7 +1407,7 @@ async function runDailySync(supabase, config) {
   // Phase 3.5: LegiScan change-hash detection.
   // getMasterList per state polled tonight returns every bill's current
   // change_hash. When it differs from what we stored, syncLegiScanCatalog
-  // nulls the row's full_text so Phase 4 below re-runs our scrapers on it.
+  // marks the row's text outdated so Phase 4 below re-runs our scrapers on it.
   // Without this, state bills that already have text are never checked for
   // amendments/substitutes — our scrapers only run on first fetch.
   //
@@ -1384,9 +1435,9 @@ async function runDailySync(supabase, config) {
   if (openStatesApiKey) {
     // Phase 4: State text via Open States → legislature PDF/HTML.
     // Runs after Phase 3.5 so any bill whose change_hash just flipped (and
-    // therefore had full_text nulled) gets re-scraped on this same run.
-    // We ask for 3000 attempts but the backfill breaks early the moment
-    // Open States returns 429 (see OpenStatesRateLimitError handling) — so
+    // whose text is therefore outdated) gets re-scraped on this same run.
+    // We ask for 3000 attempts but the backfill drops Open States rows the
+    // moment it returns 429 (see OpenStatesRateLimitError handling) — so
     // on light-Phase-2 days we capture the extra headroom, and on heavy
     // days we stop cleanly without scoring false strikes against bills.
     // The 2-hour budget keeps slow legislature sites from holding up the
@@ -2294,7 +2345,7 @@ async function copyTextFromTwin(supabase, bill) {
 
     const { data, error } = await supabase
       .from('bills')
-      .select('id, source, session, title, text_version, full_text')
+      .select('id, source, session, title, text_version, full_text, text_fetch_last_error')
       .eq('jurisdiction', bill.jurisdiction)
       .eq('bill_type', bill.bill_type)
       .eq('bill_number', bill.bill_number)
@@ -2303,7 +2354,7 @@ async function copyTextFromTwin(supabase, bill) {
       .limit(5)
     if (error) throw new Error(error.message)
 
-    const twin = (data || []).find(row => isTwinRow(bill, row) && row.full_text?.length >= 100)
+    const twin = (data || []).find(row => isTwinRow(bill, row) && !isTextOutdated(row) && row.full_text?.length >= 100)
     if (!twin) return null
 
     const text = twin.full_text
@@ -2366,7 +2417,7 @@ async function copyTwinTexts(supabase, { maxMs = 20 * 60 * 1000 } = {}) {
       for (let from = 0; ; from += PAGE_SIZE) {
         const { data, error } = await supabase
           .from('bills')
-          .select('bill_type, bill_number, source, session, title')
+          .select('bill_type, bill_number, source, session, title, text_fetch_last_error')
           .eq('jurisdiction', state)
           .eq('source', 'legiscan')
           .not('full_text', 'is', null)
@@ -2374,6 +2425,7 @@ async function copyTwinTexts(supabase, { maxMs = 20 * 60 * 1000 } = {}) {
           .range(from, from + PAGE_SIZE - 1)
         if (error) throw new Error(error.message)
         for (const row of data || []) {
+          if (isTextOutdated(row)) continue
           const key = `${row.bill_type}:${row.bill_number}`
           if (!withText.has(key)) withText.set(key, [])
           withText.get(key).push(row)
@@ -2446,7 +2498,7 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
         const wordCount = text.split(/\s+/).length
         console.log(`[fetchBillText] Extracted ${wordCount} words (pdf, via synth) for ${label}`)
         if (supabase && bill.id) {
-          await supabase.from('bills').update({
+          const { error } = await supabase.from('bills').update({
             full_text: text,
             text_word_count: wordCount,
             text_version: 'scraped_pdf',
@@ -2455,6 +2507,10 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
             ...topicsOnTextLanded(bill, text),
             synced_at: new Date().toISOString(),
           }).eq('id', bill.id)
+          if (error) { // not stored: leave the attempt count and any outdated mark
+            console.error('[fetchBillText] Supabase update error:', error.message)
+            return text
+          }
           const { error: trackErr } = await supabase.from('bills').update({
             text_fetch_attempts: 0,
             text_fetch_last_at: new Date().toISOString(),
@@ -2631,7 +2687,10 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
           synced_at: new Date().toISOString(),
         })
         .eq('id', bill.id)
-      if (error) console.error(`[fetchBillText] Supabase update error:`, error.message)
+      if (error) { // not stored: leave the attempt count and any outdated mark
+        console.error(`[fetchBillText] Supabase update error:`, error.message)
+        return result.text
+      }
 
       const { error: trackErr } = await supabase
         .from('bills')
@@ -2829,18 +2888,20 @@ async function recordTextFetchFailure(supabase, billId, errorText) {
   try {
     const { data, error: readErr } = await supabase
       .from('bills')
-      .select('text_fetch_attempts')
+      .select('text_fetch_attempts, text_fetch_last_error')
       .eq('id', billId)
       .maybeSingle()
     // PGRST204 = column not in schema cache (migration pending). Skip silently.
     if (readErr?.code === 'PGRST204') return
     const prev = data?.text_fetch_attempts || 0
+    // Keep the mark and its date in front of the new error.
+    const mark = data && isTextOutdated(data) ? `${data.text_fetch_last_error.slice(0, outdatedMark().length)}; ` : ''
     const { error: writeErr } = await supabase
       .from('bills')
       .update({
         text_fetch_attempts: prev + 1,
         text_fetch_last_at: new Date().toISOString(),
-        text_fetch_last_error: (errorText || 'unknown').slice(0, 200),
+        text_fetch_last_error: (mark + (errorText || 'unknown')).slice(0, 200),
       })
       .eq('id', billId)
     if (writeErr && writeErr.code !== 'PGRST204') {
@@ -3052,8 +3113,10 @@ async function runStateBackfill(supabase, apiKey, dailyCallBudget = 800) {
 }
 
 // ─── Batch text fetch for state bills ────────────────────────────────────────
-// Fetches full_text for state bills that don't have it. Runs after daily sync.
-// Limited by Open States API quota.
+// Fetches full_text for state bills that don't have it, or whose text is marked
+// outdated. Runs after daily sync. Open States rows are limited by its API
+// quota; LegiScan-only rows are fetched from the legislature's own site, in
+// states with a URL synthesizer, and use neither API.
 //
 // limit counts bills actually tried. Bills skipped because their state's host
 // is unreachable, or needs the spent REST quota, cost nothing: no request, no
@@ -3065,6 +3128,8 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
   const { limit: maxBills = 50, maxMs = null, pauseMs = 500 } = options
   if (!supabase || !apiKey) return { synced: 0, calls: 0 }
   const startTime = Date.now()
+  const COOLDOWN_STRIKES = 5
+  await clearExpiredText(supabase, COOLDOWN_STRIKES)
   // First, the text we already hold on a bill's other row (see copyTwinTexts).
   const { copied: fromTwin } = await copyTwinTexts(supabase)
 
@@ -3073,31 +3138,41 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
   // quota on permanently-dead URLs (withdrawn drafts, scanned PDFs with no
   // extractable text, expired legislature links) while still giving the bill
   // a second chance if anything changes upstream.
-  const COOLDOWN_STRIKES = 5
   const cooldownCutoff = new Date(Date.now() - 14 * 86400000).toISOString()
 
-  // Find state bills without full_text that are NOT currently in cooldown.
-  // Two populations are eligible:
+  // Find state bills that need text and are NOT currently in cooldown:
   //   - attempts < COOLDOWN_STRIKES  (fresh or lightly tried)
   //   - attempts >= COOLDOWN_STRIKES AND last attempt was > 14d ago
   // Supabase silently caps .limit() at ~1000 rows per query, so paginate with
   // .range() and stop once we have enough post-filter candidates. At maxBills
   // = 3000 this is typically 3–4 round trips.
   const PAGE_SIZE = 1000
-  const candidates = []
-  for (let from = 0; candidates.length < maxBills * 3; from += PAGE_SIZE) {
-    const { data: page } = await supabase
-      .from('bills')
-      .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, title, subjects, topics, text_fetch_attempts, text_fetch_last_at')
-      .eq('source', 'openstates')
-      .is('full_text', null)
-      .not('openstates_id', 'is', null)
-      .order('text_fetch_attempts', { ascending: true })
-      .order('updated_at', { ascending: false })
-      .range(from, from + PAGE_SIZE - 1)
-    if (!page?.length) break
-    candidates.push(...page)
-    if (page.length < PAGE_SIZE) break
+  const readQueue = async where => {
+    const rows = []
+    for (let from = 0; rows.length < maxBills * 3; from += PAGE_SIZE) {
+      const { data: page } = await where(supabase
+        .from('bills')
+        .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, title, subjects, topics, text_fetch_attempts, text_fetch_last_at'))
+        .order('text_fetch_attempts', { ascending: true })
+        .order('updated_at', { ascending: false })
+        .range(from, from + PAGE_SIZE - 1)
+      if (!page?.length) break
+      rows.push(...page)
+      if (page.length < PAGE_SIZE) break
+    }
+    return rows
+  }
+  const synthStates = Object.keys(URL_SYNTHESIZERS).filter(s => s !== 'US')
+  // Bills readers can see with old text go first. Then the two sources take
+  // turns, so a flood of new LegiScan rows can't keep Open States rows waiting.
+  const outdated = (await readQueue(q => q.like('text_fetch_last_error', `${OUTDATED_TEXT}%`).not('full_text', 'is', null)))
+    .filter(b => (b.source === 'openstates' ? b.openstates_id : synthStates.includes(b.jurisdiction)))
+  const fromOpenStates = await readQueue(q => q.eq('source', 'openstates').is('full_text', null).not('openstates_id', 'is', null))
+  const fromLegiscan = await readQueue(q => q.eq('source', 'legiscan').is('full_text', null).in('jurisdiction', synthStates))
+  const candidates = [...outdated]
+  for (let i = 0; i < Math.max(fromOpenStates.length, fromLegiscan.length); i++) {
+    if (fromOpenStates[i]) candidates.push(fromOpenStates[i])
+    if (fromLegiscan[i]) candidates.push(fromLegiscan[i])
   }
 
   const needText = candidates.filter(b => {
@@ -3130,8 +3205,10 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
       stoppedForTime = true
       break
     }
+    const usesOpenStates = bill.source === 'openstates'
+    if (rateLimited && usesOpenStates) continue
     const deadHost = run.deadStates.has(bill.jurisdiction)
-    if (deadHost || run.restSpentStates.has(bill.jurisdiction)) {
+    if (deadHost || (usesOpenStates && run.restSpentStates.has(bill.jurisdiction))) {
       if (deadHost) skippedDeadHost++
       else skippedRestSpent++
       if (!loggedSkips.has(bill.jurisdiction)) {
@@ -3142,8 +3219,8 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
     }
     attempted++
     try {
-      const text = await fetchBillText(supabase, bill, { run, skipTwin: true })
-      calls++ // Each fetchBillText uses 1 Open States API call
+      const text = await fetchBillText(supabase, bill, { run, skipTwin: true, allowLegiscan: false })
+      if (usesOpenStates) calls++ // at most 1 GraphQL call, plus REST when that falls short
       if (text) {
         synced++
         // The text came from another host, so this state is still worth trying.
@@ -3153,11 +3230,11 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
       await sleep(pauseMs)
     } catch (err) {
       if (err instanceof OpenStatesRateLimitError) {
-        // Daily quota exhausted — stop now. Remaining bills keep their
-        // attempt counters untouched so tomorrow's run picks them up fresh.
-        console.log(`[backfill:text] Open States daily quota exhausted after ${calls} calls; stopping early with ${synced} fetched`)
+        // Daily quota exhausted — no more Open States rows tonight. They keep
+        // their attempt counters untouched so tomorrow's run picks them up fresh.
+        console.log(`[backfill:text] Open States daily quota exhausted after ${calls} calls with ${synced} fetched; only LegiScan-sourced rows from here`)
         rateLimited = true
-        break
+        continue
       }
       console.error(`[backfill:text] Error for ${bill.jurisdiction} ${bill.bill_type}${bill.bill_number}:`, err.message)
     }

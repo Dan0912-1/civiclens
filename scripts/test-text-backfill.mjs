@@ -22,9 +22,10 @@ function fakeDb(rows) {
   db.from = table => {
     assert.equal(table, 'bills')
     const filters = [], orders = []
-    let patch = null, range = null, max = null
+    let patch = null, range = null, max = null, cols = null
     const run = () => {
       let hit = rows.filter(r => filters.every(f => f(r)))
+      if (patch && db.failTextWrites && patch.full_text) return { data: null, error: { message: 'write failed' } }
       if (patch) for (const r of hit) Object.assign(r, patch)
       hit = [...hit].sort((a, b) => {
         for (const [c, asc] of orders) if (a[c] !== b[c]) return (a[c] < b[c] ? -1 : 1) * (asc ? 1 : -1)
@@ -32,13 +33,17 @@ function fakeDb(rows) {
       })
       if (range) hit = hit.slice(range[0], range[1] + 1)
       if (max != null) hit = hit.slice(0, max)
-      return { data: hit.map(r => ({ ...r })), error: null }
+      return { data: hit.map(r => (cols ? Object.fromEntries(cols.map(c => [c, r[c]])) : { ...r })), error: null }
     }
     const q = {
-      select() { return q },
+      select(c) { cols = c.split(', '); return q },
       update(p) { patch = p; return q },
       eq(c, v) { filters.push(r => r[c] === v); return q },
       neq(c, v) { db.twinQueries++; filters.push(r => r[c] !== v); return q },
+      in(c, v) { filters.push(r => v.includes(r[c])); return q },
+      gte(c, v) { filters.push(r => r[c] != null && r[c] >= v); return q },
+      lt(c, v) { filters.push(r => r[c] != null && r[c] < v); return q },
+      like(c, v) { assert.match(v, /^[^%]+%$/); filters.push(r => !!r[c]?.startsWith(v.slice(0, -1))); return q },
       limit(n) { max = n; return q },
       is(c, v) { filters.push(r => (r[c] ?? null) === v); return q },
       not(c, op, v) { assert.deepEqual([op, v], ['is', null]); filters.push(r => r[c] != null); return q },
@@ -341,6 +346,89 @@ for (const [own, other] of [
 
   // A database that fails the lookup or the write never breaks the caller.
   assert.equal(await copyTextFromTwin({ from() { throw new Error('db down') } }, pair()[0]), null)
+}
+
+// A bill that changed after its text was fetched ('outdated since <date>') keeps
+// the old text until the new text is stored. LegiScan-only rows come from the
+// legislature's own site: no Open States or LegiScan request.
+const daysAgo = n => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10)
+const NC_HOST = 'www.ncleg.gov'
+const ncBill = (over = {}) => bill('NC', { source: 'legiscan', openstates_id: null, legiscan_bill_id: 7, bill_type: 'h', session: '2027-2028 Session', ...over })
+const outdated = (over = {}) => ({ full_text: STORED, text_fetch_last_error: `outdated since ${daysAgo(2)}`, ...over })
+const notFound = () => new Response('no', { status: 404 })
+{
+  process.env.LEGISCAN_API_KEY = 'must-not-be-used' // any LegiScan request fails stubFetch
+  const rows = [
+    ncBill(outdated()), ncBill(), bill('ZB', outdated()),
+    ncBill({ full_text: STORED }), ncBill({ jurisdiction: 'ZB' }), // current text; no synthesizer
+  ]
+  const calls = stubFetch({ rows, links: byState, hosts: { ...HOSTS, [NC_HOST]: page } })
+  const r = await backfill(rows)
+  assert.deepEqual([r.synced, r.calls, calls.gql, calls.rest, calls.host[NC_HOST]], [3, 1, 1, 0, 2])
+  for (const b of rows.slice(0, 3)) {
+    assert.match(b.full_text, /by the legislature/)
+    assert.equal(b.text_fetch_last_error, null)
+  }
+  assert.equal(rows[3].full_text, STORED)
+  assert.ok(untouched(rows[4]))
+  delete process.env.LEGISCAN_API_KEY
+}
+
+// Failing: the old text stays for five tries, then goes. Same after 14 days
+// without a try (the host or the quota was down).
+{
+  const rows = [ncBill(outdated())]
+  const calls = stubFetch({ rows, hosts: { [NC_HOST]: notFound } })
+  for (let night = 1; night <= 5; night++) {
+    await backfill(rows)
+    assert.equal(rows[0].full_text, STORED, `night ${night}`)
+    assert.equal(rows[0].text_fetch_attempts, night)
+    assert.match(rows[0].text_fetch_last_error, new RegExp(`^outdated since ${daysAgo(2)}; synth-miss no-os-id \\(HTTP 404`))
+  }
+  await backfill(rows)
+  assert.equal(rows[0].full_text, null)
+  assert.equal(calls.host[NC_HOST], 5, 'then it waits like any shelved bill')
+
+  const late = [ncBill(outdated({ text_fetch_last_error: `outdated since ${daysAgo(15)}` })), ncBill(outdated({ text_fetch_last_error: `outdated since ${daysAgo(13)}; HTTP 503` }))]
+  stubFetch({ rows: late, hosts: { [NC_HOST]: notFound } })
+  await backfill(late)
+  assert.deepEqual(late.map(b => b.full_text), [null, STORED])
+}
+
+// New text that can't be written leaves the mark for the next night.
+{
+  const rows = [ncBill(outdated()), bill('ZB', outdated())]
+  stubFetch({ rows, links: byState, hosts: { ...HOSTS, [NC_HOST]: page } })
+  const db = Object.assign(fakeDb(rows), { failTextWrites: true })
+  await backfillStateTexts(db, 'test-key', { limit: 100, pauseMs: 0 })
+  assert.ok(rows.every(b => b.full_text === STORED && b.text_fetch_last_error.startsWith('outdated since ')))
+}
+
+// Outdated text is not copied onto a bill's other row.
+{
+  const rows = pair({}, { text_fetch_last_error: `outdated since ${daysAgo(1)}` })
+  stubFetch({ rows, links: byState, hosts: HOSTS })
+  assert.equal((await backfill(rows)).fromTwin, 0)
+  assert.match(rows[0].full_text, /by the legislature/)
+  assert.equal(await copyTextFromTwin(fakeDb(rows), { ...rows[0], full_text: null }), null)
+}
+
+// A spent Open States quota doesn't stop the rows that don't use it.
+{
+  const spent = () => new Response('', { status: 429 })
+  const rows = [...bills('ZB', 3), ncBill(), ncBill()]
+  const calls = stubFetch({ rows, gql: spent, rest: spent, hosts: { [NC_HOST]: page } })
+  const r = await backfill(rows)
+  assert.deepEqual([r.rateLimited, r.synced, calls.gql, calls.rest], [true, 2, 1, 1])
+  assert.ok(rows.slice(0, 3).every(untouched))
+}
+
+// Sharing a small limit, the two sources take turns.
+{
+  const rows = [...Array.from({ length: 5 }, () => ncBill()), ...bills('ZB', 5)]
+  stubFetch({ rows, links: byState, hosts: { ...HOSTS, [NC_HOST]: page } })
+  await backfill(rows, { limit: 4 })
+  assert.deepEqual([rows.slice(0, 5), rows.slice(5)].map(g => g.filter(b => b.full_text).length), [2, 2])
 }
 
 // The nightly sync reports how long each phase took, even one that fails.
