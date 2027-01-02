@@ -81,8 +81,8 @@ export default function Results() {
   //      we already have a cached profile, the tabs + skeletons are already
   //      painting by the time this resolves.
   //   2. For anyone without a cached profile: bounce to /profile.
-  //   3. For a logged-in user whose Supabase row is missing but session has
-  //      a profile: write it back so their future devices see it.
+  //   3. For a logged-in user whose Supabase row is missing or unfinished but
+  //      session has a profile: write it back so their future devices see it.
   useEffect(() => {
     let cancelled = false
     async function sync() {
@@ -109,7 +109,9 @@ export default function Results() {
           if (cached) setProfile(prev => prev || cached)
           return
         }
-        if (cloud) {
+        // A new account's row holds only a name and email; that is not a
+        // finished questionnaire.
+        if (isPersonalizable(cloud)) {
           cacheProfile(cloud)
           // Keep the existing state identity when the cloud copy matches —
           // swapping in an identical-but-new object retriggers the feed
@@ -120,9 +122,10 @@ export default function Results() {
           return
         }
         if (cached) {
-          // No cloud profile yet — persist the cached one so it syncs across
-          // devices. Fire-and-forget so we don't block.
-          saveProfile(user.id, cached)
+          // No finished cloud profile yet — persist the cached one so it syncs
+          // across devices. Fire-and-forget so we don't block.
+          setProfile(prev => prev || cached)
+          saveProfile(user.id, { ...cloud, ...cached })
           return
         }
         // No profile anywhere — send to profile setup
