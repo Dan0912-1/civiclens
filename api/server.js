@@ -5383,11 +5383,13 @@ if (supabase) {
             // scrapers re-run on amended/substituted bills.
             legiscanApiKey: LEGISCAN_KEY,
           })
+          const syncedAt = Date.now()
           // Refresh text for pinned + top-active federal bills (catches amendments)
           const hotText = await refreshHotBillTexts(supabase, CONGRESS_API_KEY)
+          const refreshedAt = Date.now()
           // Re-rank now that ingestion + refresh are done
           await runRanker(supabase)
-          return { sync, hotText }
+          return { sync, hotText, phaseMs: { hotText: refreshedAt - syncedAt, ranker: Date.now() - refreshedAt } }
         })
       } catch (err) {
         console.error('[bill-sync] Unhandled cron error:', err)
