@@ -2201,9 +2201,22 @@ const URL_SYNTHESIZERS = {
 }
 
 // The same state bill is often stored twice, once from Open States and once
-// from LegiScan, under differently worded sessions. When the other row already
-// has the text, copy it onto this one: no outside request. Returns the text, or
-// null when there is nothing safe to copy. Never throws.
+// from LegiScan, under differently worded sessions. Whether `row` is that other
+// copy of `bill`: bill numbers repeat across sessions, so the title has to
+// match too, and the sessions must not name different years.
+const normalizeTitle = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+const sessionYears = session => String(session || '').match(/\b(19|20)\d{2}\b/g) || []
+function isTwinRow(bill, row) {
+  const title = normalizeTitle(bill.title)
+  if (title.length < 12 || row.source === bill.source || normalizeTitle(row.title) !== title) return false
+  const own = sessionYears(bill.session)
+  const theirs = sessionYears(row.session)
+  return !own.length || !theirs.length || theirs.some(y => own.includes(y))
+}
+
+// When a bill's other row already has the text, copy it onto this one: no
+// outside request. Returns the text, or null when there is nothing safe to
+// copy. Never throws.
 async function copyTextFromTwin(supabase, bill) {
   try {
     if (!supabase || !bill?.id || !bill.jurisdiction || bill.jurisdiction === 'US' ||
@@ -2220,19 +2233,7 @@ async function copyTextFromTwin(supabase, bill) {
       .limit(5)
     if (error) throw new Error(error.message)
 
-    // Bill numbers repeat across sessions, so the title has to match too.
-    const normalize = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
-    const years = session => String(session || '').match(/\b(19|20)\d{2}\b/g) || []
-    const title = normalize(bill.title)
-    if (title.length < 12) return null
-    const ownYears = years(bill.session)
-    const twin = (data || []).find(row => {
-      const rowYears = years(row.session)
-      return row.source !== bill.source &&
-        normalize(row.title) === title &&
-        (!ownYears.length || !rowYears.length || rowYears.some(y => ownYears.includes(y))) &&
-        row.full_text?.length >= 100
-    })
+    const twin = (data || []).find(row => isTwinRow(bill, row) && row.full_text?.length >= 100)
     if (!twin) return null
 
     const text = twin.full_text
@@ -2261,6 +2262,67 @@ async function copyTextFromTwin(supabase, bill) {
     console.error('[fetchBillText] Copy from twin row failed:', err.message)
     return null
   }
+}
+
+// Once a night, give every textless Open States row the text its LegiScan row
+// already holds. It reads all of them, including bills in cooldown and bills
+// the fetch queue never reaches, and makes no outside request. Never throws.
+async function copyTwinTexts(supabase, { maxMs = 20 * 60 * 1000 } = {}) {
+  const started = Date.now()
+  const PAGE_SIZE = 1000
+  const result = { copied: 0, checked: 0 }
+  try {
+    const byState = new Map()
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from('bills')
+        .select('id, jurisdiction, bill_type, bill_number, session, source, title, subjects, topics')
+        .eq('source', 'openstates')
+        .is('full_text', null)
+        .order('id', { ascending: true })
+        .range(from, from + PAGE_SIZE - 1)
+      if (error) throw new Error(error.message)
+      for (const bill of data || []) {
+        if (!bill.title || bill.jurisdiction === 'US') continue
+        if (!byState.has(bill.jurisdiction)) byState.set(bill.jurisdiction, [])
+        byState.get(bill.jurisdiction).push(bill)
+      }
+      if (!data || data.length < PAGE_SIZE) break
+    }
+
+    for (const [state, bills] of byState) {
+      // This state's LegiScan rows that have text, without the text itself.
+      const withText = new Map()
+      for (let from = 0; ; from += PAGE_SIZE) {
+        const { data, error } = await supabase
+          .from('bills')
+          .select('bill_type, bill_number, source, session, title')
+          .eq('jurisdiction', state)
+          .eq('source', 'legiscan')
+          .not('full_text', 'is', null)
+          .order('id', { ascending: true })
+          .range(from, from + PAGE_SIZE - 1)
+        if (error) throw new Error(error.message)
+        for (const row of data || []) {
+          const key = `${row.bill_type}:${row.bill_number}`
+          if (!withText.has(key)) withText.set(key, [])
+          withText.get(key).push(row)
+        }
+        if (!data || data.length < PAGE_SIZE) break
+      }
+      for (const bill of bills) {
+        const rows = withText.get(`${bill.bill_type}:${bill.bill_number}`)
+        if (!rows?.some(row => isTwinRow(bill, row))) continue
+        if (Date.now() - started >= maxMs) return { ...result, stoppedForTime: true }
+        result.checked++
+        if (await copyTextFromTwin(supabase, bill)) result.copied++
+      }
+    }
+  } catch (err) {
+    console.error('[backfill:text] Copying text between rows failed:', err.message)
+  }
+  if (result.copied) console.log(`[backfill:text] Copied text onto ${result.copied} bills from their other row`)
+  return result
 }
 
 // allowLegiscan: false skips the LegiScan API fallback (two metered calls
@@ -2926,13 +2988,15 @@ async function runStateBackfill(supabase, apiKey, dailyCallBudget = 800) {
 // limit counts bills actually tried. Bills skipped because their state's host
 // is unreachable, or needs the spent REST quota, cost nothing: no request, no
 // strike, no timestamp. maxMs (default: none) stops the loop after that long.
-// Text copied from a bill's other row (fromTwin) costs nothing either, so even
-// bills in skipped states can get it.
+// Text copied from a bill's other row (fromTwin) costs nothing either, and is
+// done first, for every textless bill.
 
 async function backfillStateTexts(supabase, apiKey, options = {}) {
   const { limit: maxBills = 50, maxMs = null, pauseMs = 500 } = options
   if (!supabase || !apiKey) return { synced: 0, calls: 0 }
   const startTime = Date.now()
+  // First, the text we already hold on a bill's other row (see copyTwinTexts).
+  const { copied: fromTwin } = await copyTwinTexts(supabase)
 
   // Cooldown threshold: after 5 consecutive failed attempts, skip the bill
   // for 14 days before trying again. This stops us from burning Open States
@@ -2974,13 +3038,12 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
 
   if (!needText.length) {
     console.log('[backfill:text] No state bills eligible for text fetch (all in cooldown)')
-    return { synced: 0, calls: 0, skippedCooldown: candidates.length }
+    return { synced: fromTwin, fromTwin, calls: 0, skippedCooldown: candidates.length }
   }
 
   const shelved = candidates.length - needText.length
   console.log(`[backfill:text] Fetching text for up to ${Math.min(maxBills, needText.length)} of ${needText.length} eligible state bills (${shelved} shelved in cooldown)`)
-  let synced = 0
-  let fromTwin = 0
+  let synced = fromTwin
   let calls = 0
   let rateLimited = false
   let attempted = 0
@@ -2996,11 +3059,6 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
       console.log(`[backfill:text] Time budget of ${Math.round(maxMs / 60000)} min used; stopping with ${synced} fetched`)
       stoppedForTime = true
       break
-    }
-    if (await copyTextFromTwin(supabase, bill)) {
-      fromTwin++
-      synced++
-      continue
     }
     const deadHost = run.deadStates.has(bill.jurisdiction)
     if (deadHost || run.restSpentStates.has(bill.jurisdiction)) {
@@ -3151,6 +3209,7 @@ export {
   createCatalogMatcher,
   groupBySameColumns,
   copyTextFromTwin,
+  copyTwinTexts,
   fetchBillText,
   runStateBackfill,
   backfillStateTexts,

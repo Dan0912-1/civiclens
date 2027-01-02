@@ -291,8 +291,9 @@ for (const [own, other] of [
   assert.deepEqual([r.synced, r.fromTwin, r.calls], [1, 0, 1], JSON.stringify(other))
   assert.equal(calls.host['ok.test'], 1)
   assert.match(rows[0].full_text, /by the legislature/)
-  // The backfill looks for a twin once; fetchBillText doesn't look again.
-  assert.equal(db.twinQueries, 1)
+  // Only a row that passes the title and session checks is looked up, and
+  // fetchBillText doesn't look again.
+  assert.ok(db.twinQueries <= 1)
 }
 
 // A session without a year can't rule the twin out.
@@ -300,6 +301,17 @@ for (const [own, other] of [
   const rows = pair({ session: '136' }, { session: '2025-2026 Regular Session' })
   stubFetch({ rows })
   assert.equal((await backfill(rows)).fromTwin, 1)
+}
+
+// A bill shelved after repeated failures still gets the copy.
+{
+  const rows = pair({ text_fetch_attempts: 9, text_fetch_last_at: new Date().toISOString() })
+  const calls = stubFetch({ rows })
+  const r = await backfill(rows)
+  assert.deepEqual([r.synced, r.fromTwin, r.calls], [1, 1, 0])
+  assert.deepEqual([calls.gql, calls.rest], [0, 0])
+  assert.equal(rows[0].full_text, STORED)
+  assert.equal(rows[0].text_fetch_attempts, 0)
 }
 
 // A state whose host is down still gets the text its other rows hold.
