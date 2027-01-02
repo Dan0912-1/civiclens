@@ -17,6 +17,19 @@ function openedFromResetLink() {
 }
 const fromResetLink = openedFromResetLink()
 
+// The account this browser was signed in to when the page loaded. Read before
+// createClient, which can replace it with the account of a sign-in link.
+function storedSessionUserId() {
+  try {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('sb-') && k.endsWith('-auth-token'))
+    const stored = key ? JSON.parse(localStorage.getItem(key)) : null
+    if (stored?.user?.id) return stored.user.id
+    const payload = stored?.access_token?.split('.')[1]
+    return payload ? JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))).sub || null : null
+  } catch { return null }
+}
+export const signedInAtLoad = storedSessionUserId()
+
 export const supabase = url && anonKey ? createClient(url, anonKey, {
   auth: {
     detectSessionInUrl: true,

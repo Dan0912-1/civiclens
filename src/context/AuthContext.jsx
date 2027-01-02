@@ -1,10 +1,11 @@
-import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react'
+import { createContext, useContext, useState, useEffect, useRef, useCallback, Fragment } from 'react'
 import {
   supabase, getSessionSafe, withAuthTimeout, wipeAuthStorage, broadcastAuthChange, onAuthBroadcast,
-  passwordRecoveryReady, authLinkFailed,
+  passwordRecoveryReady, authLinkFailed, signedInAtLoad,
 } from '../lib/supabase'
 import {
   saveProfile, readProfileRow, seedProfileIfAbsent, PROFILE_READ_FAILED,
+  forgetUnsavedProfile,
 } from '../lib/userProfile'
 import { resetPushState, teardownPushNotifications } from '../lib/pushNotifications'
 import { phIdentify, phReset, phCapture } from '../lib/posthog'
@@ -38,12 +39,42 @@ async function sha256(message) {
 // is guarded because a storage-blocked browser throws on removeItem too.
 function clearLocalUserState() {
   const drop = (store, key) => { try { store.removeItem(key) } catch {} }
+  localOwner = null
+  drop(sessionStorage, LOCAL_OWNER_KEY)
+  forgetUnsavedProfile()
   drop(sessionStorage, 'civicProfile')
   drop(sessionStorage, 'civicInteractions')
   drop(sessionStorage, 'ck_joined_classrooms')
   drop(localStorage, 'ck_joined_classrooms')
   drop(localStorage, 'ck_anon_student_id')
   drop(localStorage, 'ck_offline_queue')
+}
+
+// Whose answers this tab holds: the account it was last signed in to, or
+// nobody (anonymous work, which a sign-in is allowed to take over). Sign-in
+// uploads the tab's answers to an account that has none, so when the account
+// changes without a sign-out (a sign-in link for someone else opened on the
+// same device, in this tab or another) the first student's answers were
+// copied into the second student's account.
+const LOCAL_OWNER_KEY = 'ck_local_owner'
+let localOwner = null
+try { localOwner = sessionStorage.getItem(LOCAL_OWNER_KEY) } catch {}
+if (!localOwner) localOwner = signedInAtLoad
+
+/**
+ * Call before anything acts on a newly signed-in user. Clears the tab's
+ * per-person data when it belonged to a different account; returns true then.
+ */
+function claimLocalStateFor(userId) {
+  if (!userId) return false
+  const switched = Boolean(localOwner && localOwner !== userId)
+  if (switched) {
+    clearLocalUserState()
+    resetPushState()
+  }
+  localOwner = userId
+  try { sessionStorage.setItem(LOCAL_OWNER_KEY, userId) } catch {}
+  return switched
 }
 
 const AuthContext = createContext({
@@ -69,6 +100,12 @@ export function AuthProvider({ children }) {
   // The "Choose a new password" dialog: null until a reset link opens it, then
   // true, then false (still mounted, so it can play its exit).
   const [recoveryOpen, setRecoveryOpen] = useState(null)
+  // Goes up when the tab changes from one account to another, which remounts
+  // the pages so nothing the first account loaded stays on screen.
+  const [accountSwitches, setAccountSwitches] = useState(0)
+  const adoptUser = useCallback((nextUser) => {
+    if (claimLocalStateFor(nextUser?.id)) setAccountSwitches((n) => n + 1)
+  }, [])
   // Open after a sign-in or reset link failed; null until that happens.
   const [linkFailedOpen, setLinkFailedOpen] = useState(null)
   const [linkFailed, setLinkFailed] = useState(null) // 'reset' | 'other'
@@ -144,6 +181,7 @@ export function AuthProvider({ children }) {
       // If onAuthStateChange already resolved the session, don't overwrite it.
       // Otherwise the 3s-timeout arm can null a valid user mid-hydration.
       if (!authResolvedRef.current) {
+        adoptUser(session?.user)
         setUser(session?.user ?? null)
       }
       if (session?.access_token) cacheSession(session)
@@ -263,6 +301,7 @@ export function AuthProvider({ children }) {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       authResolvedRef.current = true
+      adoptUser(session?.user)
       setUser(session?.user ?? null)
       cacheSession(session)
       // Once supabase has fired any event we trust its view — flip loading off
@@ -293,6 +332,11 @@ export function AuthProvider({ children }) {
       if (event === 'PASSWORD_RECOVERY') setRecoveryOpen(true)
       if (event === 'SIGNED_OUT') {
         syncedUserRef.current = null
+        // A sign-out this tab didn't start (the session ran out or was ended
+        // elsewhere): the answers here still belong to that account, and the
+        // next person to use the tab must not inherit them. handleSignOut has
+        // already cleared everything for a sign-out from this tab.
+        if (localOwner) clearLocalUserState()
         setRecoveryOpen((open) => (open === null ? null : false))
       }
 
@@ -330,6 +374,7 @@ export function AuthProvider({ children }) {
         // writing localStorage before we read it.
         await new Promise((r) => setTimeout(r, 150))
         const session = await getSessionSafe()
+        adoptUser(session?.user)
         setUser(session?.user ?? null)
       }
     })
@@ -603,7 +648,7 @@ export function AuthProvider({ children }) {
       signOut: handleSignOut,
       getToken,
     }}>
-      {children}
+      <Fragment key={accountSwitches}>{children}</Fragment>
       {linkFailedOpen !== null && !user && (
         <AuthModal
           isOpen={linkFailedOpen}
