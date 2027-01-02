@@ -328,6 +328,17 @@ for (const [own, other] of [
   assert.equal((await backfill(rows)).fromTwin, 1)
 }
 
+// But when both can be read, last session's budget bill is not this session's.
+{
+  for (const [session, copied] of [['70', 0], ['69', 1]]) {
+    const rows = pair({ session }, { session: '2025-2026 Regular Session' }, 'ND')
+    stubFetch({ rows, links: () => [html('ok.test')], hosts: HOSTS })
+    assert.equal((await backfill(rows)).fromTwin, copied, session)
+    const again = { ...rows[0], full_text: null }
+    assert.equal(await copyTextFromTwin(fakeDb(rows), again), copied ? STORED : null)
+  }
+}
+
 // A bill shelved after repeated failures still gets the copy.
 {
   const rows = pair({ text_fetch_attempts: 9, text_fetch_last_at: new Date().toISOString() })

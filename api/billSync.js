@@ -2370,6 +2370,16 @@ function isSameStateBill(a, b) {
   return isTwinRow(a, b) && sessionsMatch(parseSessionString(a.session, state), parseSessionString(b.session, state))
 }
 
+// For copying text. isTwinRow lets a session that names no year ("70") through,
+// so also refuse when both can be read and disagree. An unreadable session
+// still passes on the title alone.
+function mayShareText(bill, row) {
+  if (!isTwinRow(bill, row)) return false
+  const own = parseSessionString(bill.session, bill.jurisdiction)
+  const theirs = parseSessionString(row.session, bill.jurisdiction)
+  return !own || !theirs || sessionsMatch(own, theirs)
+}
+
 /**
  * `rows` without the second copy of any state bill: a row with no LegiScan id
  * goes when the row that has one is also in the list. Status alerts need the id.
@@ -2399,7 +2409,7 @@ async function copyTextFromTwin(supabase, bill) {
       .limit(5)
     if (error) throw new Error(error.message)
 
-    const twin = (data || []).find(row => isTwinRow(bill, row) && !isTextOutdated(row) &&
+    const twin = (data || []).find(row => mayShareText(bill, row) && !isTextOutdated(row) &&
       row.full_text?.length >= 100 && !looksLikeErrorPage(row.full_text))
     if (!twin) return null
 
@@ -2480,7 +2490,7 @@ async function copyTwinTexts(supabase, { maxMs = 20 * 60 * 1000 } = {}) {
       }
       for (const bill of bills) {
         const rows = withText.get(`${bill.bill_type}:${bill.bill_number}`)
-        if (!rows?.some(row => isTwinRow(bill, row))) continue
+        if (!rows?.some(row => mayShareText(bill, row))) continue
         if (Date.now() - started >= maxMs) return { ...result, stoppedForTime: true }
         result.checked++
         if (await copyTextFromTwin(supabase, bill)) result.copied++
