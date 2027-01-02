@@ -207,6 +207,14 @@
   flex-shrink: 0;
 }
 
+/* The switch looks 22px tall but takes taps over 44px. Insets count from
+   inside the 1px border, so the box starts 20px tall. */
+.toggle::before {
+  content: '';
+  position: absolute;
+  inset: -12px 0;
+}
+
 .toggle[data-on="true"] {
   background: var(--status-active);
   border-color: var(--status-active);
