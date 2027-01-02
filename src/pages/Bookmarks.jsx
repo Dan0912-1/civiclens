@@ -6,6 +6,7 @@ import { useToast } from '../context/ToastContext'
 import { supabase, getSessionSafe } from '../lib/supabase'
 import { initPushNotifications, pushPermissionState } from '../lib/pushNotifications'
 import usePullToRefresh from '../hooks/usePullToRefresh'
+import { haptic } from '../lib/haptics'
 import BillCard from '../components/BillCard.jsx'
 import AuthModal from '../components/AuthModal.jsx'
 import Icon from '../components/ui/Icon.jsx'
@@ -137,6 +138,7 @@ export default function Bookmarks() {
 
   async function toggleEmailNotif() {
     const next = !emailNotif
+    haptic.selection()
     setEmailNotif(next)
     if (supabase) {
       const session = await getSessionSafe()
@@ -153,6 +155,7 @@ export default function Bookmarks() {
   async function togglePushNotif() {
     if (pushBusyRef.current) return
     pushBusyRef.current = true
+    haptic.selection()
     setPushBusy(true)
     try {
       await changePushNotif(!pushNotif)
