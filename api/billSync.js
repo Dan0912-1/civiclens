@@ -2970,7 +2970,7 @@ async function recordTextFetchFailure(supabase, billId, errorText) {
 // Some sites answer a missing bill with HTTP 200 and a page long enough to pass
 // for text. Only a short page that says so near the top counts: a real bill may
 // contain "not found" further down.
-const ERROR_PAGE = /page not found|404 (error|not found)|(page|document|file)( you (requested|are looking for))? (was|could) not (be )?found|access denied|(necessary|need|please|must)( to)? enable javascript/i
+const ERROR_PAGE = /page not found|404 (error|not found)|(page|document|file)( you (requested|are looking for))? (was|could) not (be )?found|access denied|incorrect link or an application error|(necessary|need|please|must)( to)? enable javascript/i
 
 function looksLikeErrorPage(text) {
   const flat = (text || '').replace(/\s+/g, ' ').trim()

@@ -487,6 +487,10 @@ const TN_NOT_FOUND = "Page Not Found \r\n \r\n \r\n Sorry! We can't seem to find
   assert.ok(looksLikeErrorPage(TN_NOT_FOUND))
   assert.ok(looksLikeErrorPage('For full functionality of this site it is necessary to enable JavaScript.\n Here are the instructions.'))
   for (const s of ['404 Not Found', 'The page you requested was not found', 'Access Denied']) assert.ok(looksLikeErrorPage(s), s)
+  // Missouri's House site, as stored for 1,594 bills.
+  assert.ok(looksLikeErrorPage('Missouri House of Representatives - Error Missouri House of Representatives You have reached this page as the result of either an incorrect link or an application error. If the problem persists, please send an email to the Webmaster.'))
+  // New York's Assembly pages open with a script notice and then carry the bill.
+  assert.equal(looksLikeErrorPage('Javascript must be enabled to properly view this page. Bill No.: Summary Actions Memo Text A00025 Summary: BILL NO A00025 SPONSOR Magnarelli Repeals provisions relating to imposition of a highway use tax.'), false)
   const short = 'AN ACT to amend Tennessee Code Annotated, Title 49, relative to education. ' +
     'BE IT ENACTED BY THE GENERAL ASSEMBLY OF THE STATE OF TENNESSEE: SECTION 1. Each local board of education ' +
     'shall offer tutoring. SECTION 2. A student who is not found eligible for the program, or whose access ' +
