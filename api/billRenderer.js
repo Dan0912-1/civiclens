@@ -112,6 +112,9 @@ function congressOrdinal(congress) {
 export function renderBillHtml({ congress, type, number, bill }) {
   const lcType = String(type).toLowerCase()
   const canonical = `${SITE_URL}/bill/${congress}/${lcType}/${number}`
+  // A bill that isn't in our table: the app can't open it the way it opens
+  // ours, so search engines are asked to leave the page out.
+  const robots = bill?.outsideTable ? '<meta name="robots" content="noindex" />\n' : ''
   const label = billLabel(type, number)
   const ordinal = congressOrdinal(congress)
   const rawTitle = (bill?.title || '').trim()
@@ -125,7 +128,10 @@ export function renderBillHtml({ congress, type, number, bill }) {
   // text (api/crsFreshness.js). Rows built without it fall back to the check.
   const summary = String(bill?.summary ?? resolveSummary({ crsSummary: bill?.crs_summary, description: bill?.description, text: bill?.full_text, billType: type }).summary).trim()
   // Same stage as the app shows (api/billStatus.js), not the raw stored one.
-  const { label: stageLabel, note: stageNote } = bill
+  // Outside our table there is no stored stage, so with no latest action
+  // either, nothing is known: defaulting to "introduced" would call an old law
+  // dead.
+  const { label: stageLabel, note: stageNote } = bill && (!bill.outsideTable || bill.latest_action)
     ? statusLines(deriveStage({ storedStage: bill.status_stage, lastAction: bill.latest_action, originChamber: bill.origin_chamber || type }), bill, { congress, type })
     : { label: '', note: null }
   const metaDesc = summary
@@ -178,7 +184,7 @@ export function renderBillHtml({ congress, type, number, bill }) {
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>${htmlEscape(pageTitle)}</title>
 <meta name="description" content="${htmlEscape(metaDesc)}" />
-<link rel="canonical" href="${canonical}" />
+${robots}<link rel="canonical" href="${canonical}" />
 <meta property="og:type" content="article" />
 <meta property="og:site_name" content="CapitolKey" />
 <meta property="og:title" content="${htmlEscape(titleText)}" />
@@ -233,7 +239,8 @@ const CONFIRM_MAX_PER_HOUR = 300   // Congress.gov allows 5,000/h, shared with t
 
 /**
  * Asks Congress.gov whether a federal bill our database lacks exists.
- * Resolves to { exists: true, title } | { exists: false } | { exists: null },
+ * Resolves to { exists: true, title, latestAction, actionDate } |
+ * { exists: false } | { exists: null },
  * null being "couldn't tell" (no key, a timeout, rate limiting, any answer
  * that isn't Congress.gov's own "no such bill").
  */
@@ -256,7 +263,10 @@ export function createFederalBillCheck({ apiKey, getCache, setCache, fetchImpl =
       let answer = { exists: null }
       if (resp.ok) {
         const bill = (await resp.json())?.bill
-        if (bill) answer = { exists: true, title: bill.title || '' }
+        if (bill) {
+          const { text = '', actionDate = '' } = bill.latestAction || {}
+          answer = { exists: true, title: bill.title || '', latestAction: text, actionDate }
+        }
       } else if (resp.status === 404) {
         // Only Congress.gov's own wording counts, not any proxy's 404.
         const { error } = await resp.json().catch(() => ({}))
@@ -433,10 +443,10 @@ export function registerBillRenderRoutes(app, {
       if (!html) {
         let bill = await lookupFederalBill(supabase, congress, type, number, resolveFederalSummary)
         if (!bill && !legacyId) {
-          const { exists, title } = await confirmFederalBill(congress, type, number)
+          const { exists, title, latestAction, actionDate } = await confirmFederalBill(congress, type, number)
           if (exists === false) return sendMissing(res)
           if (exists !== true) return sendTryLater(res, renderBillHtml({ congress, type, number, bill: null }))
-          bill = { title }
+          bill = { title, latest_action: latestAction, latest_action_date: actionDate, outsideTable: true }
         }
         html = renderBillHtml({ congress, type, number, bill })
         setCache(cacheKey, html, RENDER_TTL)

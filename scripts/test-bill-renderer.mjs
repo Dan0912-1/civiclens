@@ -66,6 +66,21 @@ await test('federal: new bill we have not stored yet is 200 with its title', asy
   const r = await get('/render/bill/119/hr/9999', { supabase: none, congress: () => json(200, { bill: { title: 'Brand New Act' } }) })
   assert.equal(r.status, 200); assert.match(r.html, /Brand New Act/)
 })
+await test('federal: a law outside our table is not called dead, and is noindex', async () => {
+  const law = () => json(200, { bill: { title: 'Postal Service Reform Act', latestAction: { text: 'Became Public Law No: 117-108.', actionDate: '2022-04-06' } } })
+  const r = await get('/render/bill/117/hr/3076', { supabase: none, congress: law })
+  assert.match(r.html, /Status: Signed into law/); assert.match(r.html, /Became Public Law/)
+  assert.match(r.html, /noindex/); assert.doesNotMatch(r.html, /Did not pass/)
+})
+await test('federal: no latest action means no status line', async () => {
+  const r = await get('/render/bill/117/hr/3076', { supabase: none, congress: () => json(200, { bill: { title: 'Old Act' } }) })
+  assert.equal(r.status, 200); assert.match(r.html, /noindex/)
+  assert.doesNotMatch(r.html, /Status:|Did not pass/)
+})
+await test('federal: a stored bill stays indexable', async () => {
+  const r = await get('/render/bill/119/hr/1', { supabase: db({ data: row, error: null }), congress: missing })
+  assert.doesNotMatch(r.html, /noindex/); assert.match(r.html, /Status: /)
+})
 for (const [what, congress] of [
   ['a 500', () => json(500, {})],
   ['rate limiting', () => json(429, { error: { code: 'OVER_RATE_LIMIT' } })],
