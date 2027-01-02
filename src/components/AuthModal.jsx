@@ -17,12 +17,13 @@ const isIOS = Capacitor.getPlatform() === 'ios'
 // onSignUp runs once an account is created and waiting on its confirmation
 // email. initialMode="newpassword" is for someone back from a reset link
 // (AuthContext opens it).
-export default function AuthModal({ isOpen, onClose, onSignUp, initialMode = 'signin' }) {
+// `notice` is shown in the error line when the dialog opens (a failed link).
+export default function AuthModal({ isOpen, onClose, onSignUp, initialMode = 'signin', notice = '' }) {
   const { signInWithGoogle, signInWithApple, signInWithEmail, signUpWithEmail, resetPassword, updatePassword } = useAuth()
   const [mode, setMode] = useState(initialMode) // 'signin' | 'signup' | 'forgot' | 'newpassword'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState(notice)
   const [loading, setLoading] = useState(false)
   const [signupSuccess, setSignupSuccess] = useState(false)
   const [resetSent, setResetSent] = useState(false)
@@ -36,7 +37,7 @@ export default function AuthModal({ isOpen, onClose, onSignUp, initialMode = 'si
     if (isOpen) {
       setEmail('')
       setPassword('')
-      setError('')
+      setError(notice)
       setLoading(false)
       setSignupSuccess(false)
       setResetSent(false)

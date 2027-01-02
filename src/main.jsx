@@ -161,8 +161,15 @@ const root = document.getElementById('root')
 markPrerendered(root)
 
 // Last in the tree, so its effect runs after every page's own first effects.
+// Once per page load: the pages remount when the tab changes accounts, and
+// what was typed before the first render is not for the new account.
+let ranAfterFirstRender = false
 function AfterFirstRender({ run }) {
-  useEffect(run, [run])
+  useEffect(() => {
+    if (ranAfterFirstRender) return
+    ranAfterFirstRender = true
+    run()
+  }, [run])
   return null
 }
 

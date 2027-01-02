@@ -114,7 +114,10 @@ export default function Results() {
         // so keep this tab's answers and try the save again.
         const newer = unsavedProfile(user.id)
         if (newer) {
-          setProfile(prev => prev || newer)
+          cacheProfile(newer)
+          setProfile(prev =>
+            prev && JSON.stringify(prev) === JSON.stringify(newer) ? prev : newer
+          )
           retryUnsavedProfile(user.id)
           return
         }

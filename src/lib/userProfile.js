@@ -108,14 +108,14 @@ export function commitProfile(profile, userId) {
     haptic.success()
     return Promise.resolve({ cloud: null })
   }
-  const mine = { userId, profile }
-  unsaved = mine
+  const mine = { userId, profile, at: Date.now() }
+  setUnsaved(mine)
   const save = saveProfile(userId, profile)
     .then(ok => ok || saveProfile(userId, profile))
     .then(ok => {
       if (ok) haptic.success()
       else console.warn('[profile] could not persist to Supabase; kept in session only')
-      if (ok && unsaved === mine) unsaved = null
+      if (ok && unsaved === mine) setUnsaved(null)
       if (pendingSave === save) pendingSave = null
       return { cloud: ok }
     })
@@ -126,19 +126,52 @@ export function commitProfile(profile, userId) {
 // The questionnaire save in flight, and the answers this tab holds that the
 // account doesn't have yet (the save is still running, or it failed).
 let pendingSave = null
-let unsaved = null
+
+// Kept in the tab's storage too, so a reload after a failed save still knows
+// the account copy is the older one. That only holds for a while: the account
+// can be changed from another device, so the note is dropped after an hour
+// and when the student signs out (forgetUnsavedProfile).
+const UNSAVED_KEY = 'civicProfileUnsaved'
+const UNSAVED_MAX_AGE_MS = 60 * 60 * 1000
+function stillCurrent(v) {
+  return Boolean(v?.userId && v.profile && Date.now() - (v.at || 0) < UNSAVED_MAX_AGE_MS)
+}
+function readUnsaved() {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(UNSAVED_KEY) || 'null')
+    return stillCurrent(v) ? v : null
+  } catch { return null }
+}
+let unsaved = readUnsaved()
+function setUnsaved(value) {
+  unsaved = value
+  try {
+    if (value) sessionStorage.setItem(UNSAVED_KEY, JSON.stringify(value))
+    else sessionStorage.removeItem(UNSAVED_KEY)
+  } catch { /* storage unavailable: the in-memory copy still works */ }
+}
 
 /** This tab's finished questionnaire when the account copy is older, else null. */
 export function unsavedProfile(userId) {
+  if (unsaved && !stillCurrent(unsaved)) setUnsaved(null)
   return unsaved && unsaved.userId === userId ? unsaved.profile : null
+}
+
+/**
+ * Forget the unsaved answers. Called when the student signs out or the tab
+ * changes accounts: after that the account may get newer answers, and these
+ * must not be written over them at the next sign-in.
+ */
+export function forgetUnsavedProfile() {
+  setUnsaved(null)
 }
 
 /** Try the account save again for unsavedProfile. Resolves true when it landed. */
 export async function retryUnsavedProfile(userId) {
   const mine = unsaved
-  if (!mine || mine.userId !== userId) return false
+  if (!mine || mine.userId !== userId || !stillCurrent(mine)) return false
   const ok = await saveProfile(userId, mine.profile)
-  if (ok && unsaved === mine) unsaved = null
+  if (ok && unsaved === mine) setUnsaved(null)
   return ok
 }
 
