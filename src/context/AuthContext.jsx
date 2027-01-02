@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react'
 import {
   supabase, getSessionSafe, withAuthTimeout, wipeAuthStorage, broadcastAuthChange, onAuthBroadcast,
-  passwordRecoveryReady,
+  passwordRecoveryReady, authLinkFailed,
 } from '../lib/supabase'
 import {
   saveProfile, readProfileRow, seedProfileIfAbsent, PROFILE_READ_FAILED,
@@ -69,6 +69,9 @@ export function AuthProvider({ children }) {
   // The "Choose a new password" dialog: null until a reset link opens it, then
   // true, then false (still mounted, so it can play its exit).
   const [recoveryOpen, setRecoveryOpen] = useState(null)
+  // Open after a sign-in or reset link failed; null until that happens.
+  const [linkFailedOpen, setLinkFailedOpen] = useState(null)
+  const [linkFailed, setLinkFailed] = useState(null) // 'reset' | 'other'
   // Tracks whether onAuthStateChange has already delivered a session so the
   // mount-time getSession race doesn't clobber a valid user with null when
   // its 3s timeout arm fires.
@@ -158,6 +161,14 @@ export function AuthProvider({ children }) {
     }
 
     passwordRecoveryReady.then((ready) => { if (ready) setRecoveryOpen(true) })
+    // A link that expired, was already used, or was opened in another browser
+    // used to land on the home page signed out, with nothing said.
+    authLinkFailed.then((failed) => {
+      if (!failed) return
+      setLinkFailed(failed)
+      setLinkFailedOpen(true)
+      window.history.replaceState(null, '', window.location.pathname)
+    })
 
     // Auto-create profile row for new OAuth sign-ups so they don't appear "profileless"
     async function syncSignedInUser(session) {
@@ -593,6 +604,16 @@ export function AuthProvider({ children }) {
       getToken,
     }}>
       {children}
+      {linkFailedOpen !== null && !user && (
+        <AuthModal
+          isOpen={linkFailedOpen}
+          onClose={() => setLinkFailedOpen(false)}
+          initialMode={linkFailed === 'reset' ? 'forgot' : 'signin'}
+          notice={linkFailed === 'reset'
+            ? 'That reset link has expired or was already used. Enter your email and we\'ll send a new one.'
+            : 'That link didn\'t work. If it was a password reset link, it may have expired or been opened in a different browser: use "Forgot password?" for a new one.'}
+        />
+      )}
       {recoveryOpen !== null && (
         <AuthModal isOpen={recoveryOpen} onClose={() => setRecoveryOpen(false)} initialMode="newpassword" />
       )}

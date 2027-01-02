@@ -109,13 +109,13 @@ export function commitProfile(profile, userId) {
     return Promise.resolve({ cloud: null })
   }
   const mine = { userId, profile }
-  unsaved = mine
+  setUnsaved(mine)
   const save = saveProfile(userId, profile)
     .then(ok => ok || saveProfile(userId, profile))
     .then(ok => {
       if (ok) haptic.success()
       else console.warn('[profile] could not persist to Supabase; kept in session only')
-      if (ok && unsaved === mine) unsaved = null
+      if (ok && unsaved === mine) setUnsaved(null)
       if (pendingSave === save) pendingSave = null
       return { cloud: ok }
     })
@@ -126,7 +126,24 @@ export function commitProfile(profile, userId) {
 // The questionnaire save in flight, and the answers this tab holds that the
 // account doesn't have yet (the save is still running, or it failed).
 let pendingSave = null
-let unsaved = null
+let unsaved = readUnsaved()
+
+// Kept in the tab's storage too, so a reload after a failed save still knows
+// the account copy is the older one.
+const UNSAVED_KEY = 'civicProfileUnsaved'
+function readUnsaved() {
+  try {
+    const v = JSON.parse(sessionStorage.getItem('civicProfileUnsaved') || 'null')
+    return v?.userId && v.profile ? v : null
+  } catch { return null }
+}
+function setUnsaved(value) {
+  unsaved = value
+  try {
+    if (value) sessionStorage.setItem(UNSAVED_KEY, JSON.stringify(value))
+    else sessionStorage.removeItem(UNSAVED_KEY)
+  } catch { /* storage unavailable: the in-memory copy still works */ }
+}
 
 /** This tab's finished questionnaire when the account copy is older, else null. */
 export function unsavedProfile(userId) {
@@ -138,7 +155,7 @@ export async function retryUnsavedProfile(userId) {
   const mine = unsaved
   if (!mine || mine.userId !== userId) return false
   const ok = await saveProfile(userId, mine.profile)
-  if (ok && unsaved === mine) unsaved = null
+  if (ok && unsaved === mine) setUnsaved(null)
   return ok
 }
 

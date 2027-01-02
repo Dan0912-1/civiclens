@@ -32,6 +32,36 @@ export const passwordRecoveryReady = supabase && fromResetLink
   ? supabase.auth.initialize().then(({ error }) => !error).catch(() => false)
   : Promise.resolve(false)
 
+// Did this page load come from a sign-in or reset link that did not work? An
+// expired or used link comes back with error_description in the address; a
+// link opened in another browser than the one that asked for it comes back
+// with a code that can't be exchanged. Resolves 'reset' when it was clearly a
+// reset link, 'other' when it may have been a sign-in, and false when the
+// page load was not a link or the link worked.
+function authLinkKind() {
+  try {
+    const params = `${window.location.search}&${window.location.hash}`
+    if (!/[?&#]code=/.test(params) && !params.includes('error_description=')) return null
+    return fromResetLink || params.includes('otp_expired') ? 'reset' : 'other'
+  } catch { return null }
+}
+const linkKind = authLinkKind()
+// A code can only be exchanged by the browser that asked for the link, which
+// holds the matching verifier. Without one supabase-js ignores the code and
+// reports no error, so that case is decided here. Read before createClient.
+function codeWithoutVerifier() {
+  try {
+    if (!new URLSearchParams(window.location.search).get('code')) return false
+    return !Object.keys(localStorage).some((k) => k.startsWith('sb-') && k.endsWith('-code-verifier'))
+  } catch { return false }
+}
+const unusableCode = codeWithoutVerifier()
+export const authLinkFailed = !supabase || !linkKind
+  ? Promise.resolve(false)
+  : unusableCode
+    ? Promise.resolve(linkKind)
+    : supabase.auth.initialize().then(({ error }) => (error ? linkKind : false)).catch(() => linkKind)
+
 // Force-wipe all Supabase auth storage. Used as a fallback when the
 // navigator.locks-based cross-tab serialization wedges (orphaned lock from
 // a hot-reload, Safari bug, or a concurrent tab holding the lock).
