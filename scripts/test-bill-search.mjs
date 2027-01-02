@@ -202,6 +202,10 @@ for (const [type, want] of [['s', 'Senate'], ['sf', 'Senate'], ['jrs', 'Senate']
   assert.equal(chamberFromBillType(type, 'VT'), want, type)
 }
 assert.equal(chamberFromBillType('lb', 'NE'), null)
+// The feed uses the same rule for federal rows with no stored chamber.
+for (const [type, want] of [['s', 'Senate'], ['sjres', 'Senate'], ['sconres', 'Senate'], ['hr', 'House'], ['hjres', 'House'], ['hconres', 'House']]) {
+  assert.equal(chamberFromBillType(type, 'US'), want, type)
+}
 const browseCalls = async (raw) => {
   const calls = fakeDb({ data: [], error: null, count: 0 })
   await browseBills(calls, parseBrowseParams(raw).params)
