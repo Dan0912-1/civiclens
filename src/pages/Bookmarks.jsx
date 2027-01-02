@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import { getBookmarks, removeBookmark, getNotificationPrefs, setNotificationPrefs } from '../lib/userProfile'
 import { useToast } from '../context/ToastContext'
 import { supabase, getSessionSafe } from '../lib/supabase'
-import { initPushNotifications, pushPermissionState } from '../lib/pushNotifications'
+import { initPushNotifications, lastRegistrationOutcome, pushPermissionState } from '../lib/pushNotifications'
 import usePullToRefresh from '../hooks/usePullToRefresh'
 import { haptic } from '../lib/haptics'
 import BillCard from '../components/BillCard.jsx'
@@ -22,6 +22,8 @@ function deviceName() {
 }
 const pushBlockedNote = () =>
   `Notifications are turned off for CapitolKey on this ${deviceName()}. Open Settings, then Notifications, then CapitolKey, allow them, and switch this on again.`
+const PUSH_FAILED_NOTE =
+  'This device could not be registered for notifications. Check your connection and try again.'
 
 function isNativePlatform() {
   try {
@@ -116,11 +118,14 @@ export default function Bookmarks() {
     setPrefsFailed(!prefs)
     if (!prefs) return setPushNotif(null)
     // The push switch is about this device: it reads On only when the
-    // account has push on and this device allows notifications.
+    // account has push on, this device allows notifications and its last
+    // registration did not fail. The saved preference is left alone.
     const wantsPush = prefs.push_notifications === true
     const permission = wantsPush ? await pushPermissionState() : 'unavailable'
-    setPushNotif(wantsPush && (permission === 'granted' || permission === 'unavailable'))
-    setPushNote(wantsPush && permission === 'denied' ? pushBlockedNote() : '')
+    const blocked = wantsPush && permission === 'denied'
+    const failed = wantsPush && !blocked && lastRegistrationOutcome() === 'failed'
+    setPushNotif(wantsPush && !failed && (permission === 'granted' || permission === 'unavailable'))
+    setPushNote(blocked ? pushBlockedNote() : failed ? PUSH_FAILED_NOTE : '')
   }, [])
 
   useEffect(() => {
@@ -180,7 +185,7 @@ export default function Bookmarks() {
           setPushNotif(false)
           setPushNote(result === 'blocked'
             ? pushBlockedNote()
-            : 'This device could not be registered for notifications. Check your connection and try again.')
+            : PUSH_FAILED_NOTE)
           return
         }
       }
