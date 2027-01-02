@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { createCatalogMatcher, isSameSession, normalizeLegiScanSession, syncLegiScanCatalog } from '../api/billSync.js'
-import { overwriteVerdict } from './repair-session-overwrites.mjs'
+import { overwriteVerdict } from '../api/sessionRepair.js'
 
 const ls = (title, year_start, year_end, extra = {}) => ({ session_title: title, session_name: title, year_start, year_end, special: 0, sine_die: 0, ...extra })
 let nextId = 0
