@@ -183,7 +183,7 @@ export default function AuthModal({ isOpen, onClose, onSignUp, initialMode = 'si
               required
               minLength={6}
             />
-            {error && <p className={styles.error}>{error}</p>}
+            {error && <p className={styles.error} role="alert">{error}</p>}
             <button className={styles.submitBtn} type="submit" disabled={loading}>
               {loading ? '…' : 'Save password'}
             </button>
@@ -224,7 +224,7 @@ export default function AuthModal({ isOpen, onClose, onSignUp, initialMode = 'si
                 onChange={e => setEmail(e.target.value)}
                 required
               />
-              {error && <p className={styles.error}>{error}</p>}
+              {error && <p className={styles.error} role="alert">{error}</p>}
               <button className={styles.submitBtn} type="submit" disabled={loading}>
                 {loading ? '…' : 'Send reset link'}
               </button>
@@ -289,7 +289,7 @@ export default function AuthModal({ isOpen, onClose, onSignUp, initialMode = 'si
                   Forgot password?
                 </button>
               )}
-              {error && <p className={styles.error}>{error}</p>}
+              {error && <p className={styles.error} role="alert">{error}</p>}
               <button className={styles.submitBtn} type="submit" disabled={loading}>
                 {loading ? '…' : mode === 'signin' ? 'Sign in' : 'Create account'}
               </button>
