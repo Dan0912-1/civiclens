@@ -2,6 +2,9 @@ import { supabase, getSessionSafe } from './supabase'
 
 const STORAGE_KEY = 'ck_offline_queue'
 const MAX_QUEUE_SIZE = 50
+// Items are kept through rate limits, sign-in lapses and server errors, so
+// something has to end the ones that will never succeed.
+const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
 function readQueue() {
   try {
@@ -13,6 +16,24 @@ function readQueue() {
 
 function writeQueue(queue) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(queue))
+}
+
+// Worth another try later; any other 4xx will get the same answer again.
+// Status 0 is how supabase-js reports a request that never reached the server.
+function isRetryable(status) {
+  return !status || status === 401 || status === 408 || status === 429 || status >= 500
+}
+
+// Which account was signed in when an item was queued (the id only, never the
+// token), so a kept item is not sent under anyone else's.
+function signedInUserId() {
+  try {
+    const key = Object.keys(localStorage).find(k => k.startsWith('sb-') && k.endsWith('-auth-token'))
+    const stored = JSON.parse(localStorage.getItem(key))
+    return (stored?.user || stored?.currentSession?.user)?.id || null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -27,7 +48,11 @@ export function enqueue(url, method, body, headers = {}) {
   // Strip Authorization header — tokens expire and should not be persisted.
   // Fresh tokens are obtained at replay time via getSessionSafe().
   const { Authorization, authorization, ...safeHeaders } = headers
+  const userId = signedInUserId()
   queue.push({
+    // Tells apart two otherwise identical items when a flush removes one.
+    id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    ...(userId && { userId }),
     url,
     method,
     body: typeof body === 'string' ? body : JSON.stringify(body),
@@ -43,10 +68,11 @@ export function enqueue(url, method, body, headers = {}) {
 
 /**
  * Replay a single Supabase bookmark operation.
- * Returns true on success, false on network error, null on client error (discard).
+ * Returns true when the item is finished with (sent, or refused for good),
+ * false to keep it for later.
  */
 async function replaySupabaseBookmark(item) {
-  if (!supabase) return null // can't replay without client — discard
+  if (!supabase) return true // can't replay without client — discard
   const body = JSON.parse(item.body)
 
   if (item.method === 'POST') {
@@ -60,53 +86,62 @@ async function replaySupabaseBookmark(item) {
       bill_data: body.bill_data,
     }
     if (body.saved_status_stage != null) row.saved_status_stage = body.saved_status_stage
-    const { error } = await supabase
+    const { error, status } = await supabase
       .from('bookmarks')
       .upsert(row, { onConflict: 'user_id,bill_id' })
-    if (error) return null // treat Supabase errors as non-retryable
-    return true
+    return !error || !isRetryable(status)
   }
 
   if (item.method === 'DELETE') {
-    const { error } = await supabase
+    const { error, status } = await supabase
       .from('bookmarks')
       .delete()
       .eq('user_id', body.user_id)
       .eq('bill_id', body.bill_id)
-    if (error) return null
-    return true
+    return !error || !isRetryable(status)
   }
 
-  return null // unknown method — discard
+  return true // unknown method — discard
 }
 
-/**
- * Replay all queued requests. Removes successful ones and discards 4xx failures.
- * Stops flushing on network errors (still offline).
- */
-export async function flush() {
-  const queue = readQueue()
-  if (!queue.length) return
+const itemKey = (item) => JSON.stringify(item)
 
-  const remaining = []
+// Signing out or switching accounts empties the queue, which can happen while
+// a flush is still working through the copy it read at the start.
+function stillQueued(item) {
+  const key = itemKey(item)
+  return readQueue().some(queued => itemKey(queued) === key)
+}
 
-  for (let i = 0; i < queue.length; i++) {
-    const item = queue[i]
+async function replayQueue() {
+  const handled = new Set()
+
+  for (const item of readQueue()) {
+    if (Date.now() - item.timestamp > MAX_AGE_MS) {
+      handled.add(itemKey(item))
+      continue
+    }
 
     try {
       // Supabase bookmark operations stored with a descriptor URL
       if (item.url === 'supabase:bookmarks') {
-        const result = await replaySupabaseBookmark(item)
-        if (result === true) continue // success
-        if (result === null) continue // non-retryable — discard
-        // false = network error — keep remaining
-        remaining.push(item)
-        for (let j = i + 1; j < queue.length; j++) remaining.push(queue[j])
-        break
+        if (!stillQueued(item)) continue
+        if (await replaySupabaseBookmark(item)) handled.add(itemKey(item))
+        continue
       }
 
       // Standard fetch replay — obtain fresh auth token
       const session = await getSessionSafe()
+      if (!stillQueued(item)) continue
+      if (item.userId) {
+        // Without that account's token this would only be refused, or be
+        // recorded as someone else's. Wait for it, until the item ages out.
+        if (!session?.access_token) continue
+        if (session.user?.id !== item.userId) {
+          handled.add(itemKey(item))
+          continue
+        }
+      }
       const authHeader = session?.access_token
         ? { Authorization: `Bearer ${session.access_token}` }
         : {}
@@ -119,19 +154,27 @@ export async function flush() {
         },
         body: item.body,
       })
-      if (resp.ok) continue
-      if (resp.status >= 400 && resp.status < 500) continue // discard
-      // Server error (5xx) — keep for retry
-      remaining.push(item)
+      if (resp.ok || !isRetryable(resp.status)) handled.add(itemKey(item))
     } catch {
       // Network error — still offline, keep this and all remaining items
-      remaining.push(item)
-      for (let j = i + 1; j < queue.length; j++) remaining.push(queue[j])
       break
     }
   }
 
-  writeQueue(remaining)
+  // Read again so that anything queued while this was running survives.
+  if (handled.size) writeQueue(readQueue().filter(item => !handled.has(itemKey(item))))
+}
+
+let flushing = null
+
+/**
+ * Replay all queued requests. Removes the ones that were sent or refused for
+ * good, and stops on network errors (still offline). A call made while a flush
+ * is running joins it, so nothing is sent twice.
+ */
+export function flush() {
+  if (!flushing) flushing = replayQueue().finally(() => { flushing = null })
+  return flushing
 }
 
 /**

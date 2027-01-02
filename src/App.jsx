@@ -256,6 +256,12 @@ export default function App() {
     return () => cleanup?.()
   }, [navigate])
 
+  // Anything still queued from an earlier visit: the other flushes need the
+  // connection to drop and return, or the app to resume, while the page is open.
+  useEffect(() => {
+    if (navigator.onLine !== false) flushOfflineQueue()
+  }, [])
+
   // App foreground/background state — flush offline queue on resume and
   // dispatch a custom event so pages with in-flight API calls can recover
   // from zombie loading states (e.g. LLM personalization that finished while
