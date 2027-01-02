@@ -9252,10 +9252,12 @@ app.get('/api/admin/stats', requireAdmin, async (req, res) => {
     if (supabase) {
       const [authUsers, profiles, bookmarks, pushTokens] = await Promise.all([
         supabase.auth.admin.listUsers({ perPage: 1000 }),
-        supabase.from('user_profiles').select('id, state, grade, interests, created_at, push_notifications, email_notifications', { count: 'exact' }),
+        supabase.from('user_profiles').select('id, profile, push_notifications, email_notifications', { count: 'exact' }),
         supabase.from('bookmarks').select('id', { count: 'exact' }),
         supabase.from('push_tokens').select('id, platform', { count: 'exact' }),
       ])
+      // The questionnaire answers live inside the `profile` JSON column.
+      if (profiles.error) throw new Error(`user_profiles query failed: ${profiles.error.message}`)
       const allAuthUsers = authUsers?.data?.users || []
       stats.users.totalAccounts = allAuthUsers.length
       stats.users.totalProfiles = profiles.count || 0
@@ -9276,9 +9278,12 @@ app.get('/api/admin/stats', requireAdmin, async (req, res) => {
         if (age < 2592000000) last30d++
       }
       for (const p of (profiles.data || [])) {
-        if (p.state) stateMap[p.state] = (stateMap[p.state] || 0) + 1
-        if (p.grade) gradeMap[p.grade] = (gradeMap[p.grade] || 0) + 1
-        for (const i of (p.interests || [])) interestMap[i] = (interestMap[i] || 0) + 1
+        const state = p.profile?.state
+        const age = p.profile?.age ?? p.profile?.grade // older rows use `grade`
+        const interests = p.profile?.interests
+        if (state) stateMap[state] = (stateMap[state] || 0) + 1
+        if (age) gradeMap[age] = (gradeMap[age] || 0) + 1
+        for (const i of (Array.isArray(interests) ? interests : [])) interestMap[i] = (interestMap[i] || 0) + 1
       }
       stats.users.signups = { last24h, last7d, last30d }
       stats.users.byState = Object.entries(stateMap).sort((a, b) => b[1] - a[1]).slice(0, 10)
@@ -9299,14 +9304,17 @@ app.get('/api/admin/stats', requireAdmin, async (req, res) => {
 
     // Bill/cache stats
     if (supabase) {
-      const [personCache, searchCache, billCache, textCache, curatedBills, billTopics, interactions] = await Promise.all([
+      const [personCache, searchCache, billCache, textCache, curatedBills, billTopics, interactions, interactionCount] = await Promise.all([
         supabase.from('personalization_cache').select('id', { count: 'exact' }),
         supabase.from('search_cache').select('id', { count: 'exact' }),
         supabase.from('bill_cache').select('id', { count: 'exact' }),
         supabase.from('bill_text_cache').select('id', { count: 'exact' }),
         supabase.from('curated_bills').select('id, interest_category', { count: 'exact' }),
         supabase.from('bill_topics').select('id', { count: 'exact' }),
-        supabase.from('bill_interactions').select('action_type, topic_tag, created_at').limit(50000),
+        // Newest first: Supabase returns at most about 1,000 rows, so the
+        // total is counted separately.
+        supabase.from('bill_interactions').select('action_type, topic_tag, created_at').order('created_at', { ascending: false }).limit(50000),
+        supabase.from('bill_interactions').select('*', { count: 'exact', head: true }),
       ])
       stats.bills.curated = curatedBills.count || 0
       stats.bills.topics = billTopics.count || 0
@@ -9335,7 +9343,9 @@ app.get('/api/admin/stats', requireAdmin, async (req, res) => {
         if (age < 86400000) int24h++
         if (age < 604800000) int7d++
       }
-      stats.interactions.total = (interactions.data || []).length
+      const interactionError = interactions.error || interactionCount.error
+      if (interactionError) throw new Error(`bill_interactions query failed: ${interactionError.message}`)
+      stats.interactions.total = interactionCount.count || 0
       stats.interactions.last24h = int24h
       stats.interactions.last7d = int7d
       stats.interactions.byAction = actionMap

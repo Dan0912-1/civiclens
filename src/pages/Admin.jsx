@@ -67,6 +67,8 @@ export default function Admin() {
         setLoading(false)
         return
       }
+      // An error body would otherwise be drawn as a dashboard of zeros.
+      if (!statsRes.ok) throw new Error('Failed to fetch stats')
       const statsData = await statsRes.json()
       const fbData = await fbRes.json()
       setStats(statsData)
@@ -350,7 +352,7 @@ export default function Admin() {
         {/* User breakdown + Notifications */}
         <div className={styles.grid}>
           <div className={styles.panel}>
-            <div className={styles.panelTitle}>Users by Grade</div>
+            <div className={styles.panelTitle}>Users by Age</div>
             {(u.byGrade || []).length > 0 ? (
               <div className={styles.barList}>
                 {u.byGrade.map(([grade, count]) => (
@@ -358,7 +360,7 @@ export default function Admin() {
                     max={u.byGrade[0][1]} />
                 ))}
               </div>
-            ) : <p className={styles.emptyState}>No grade data yet</p>}
+            ) : <p className={styles.emptyState}>No age data yet</p>}
           </div>
 
           <div className={styles.panel}>
