@@ -5070,7 +5070,7 @@ async function recordJobRun(jobName, fn) {
     await finish('ok', result, null)
     return result
   } catch (err) {
-    await finish('error', null, String(err?.message || err).slice(0, 2000))
+    await finish('error', err?.jobStats || null, String(err?.message || err).slice(0, 2000))
     throw err
   }
 }
@@ -5486,12 +5486,18 @@ if (supabase) {
           const hotText = await refreshHotBillTexts(supabase, CONGRESS_API_KEY)
           const refreshedAt = Date.now()
           // Re-rank now that ingestion + refresh are done
-          await runRanker(supabase)
+          const ranker = await runRanker(supabase)
+          const stats = { sync, hotText, ranker, phaseMs: { hotText: refreshedAt - syncedAt, ranker: Date.now() - refreshedAt } }
+          const problems = []
           // Everything else ran, but the next night has to list these days again
           // (congressSyncSince reads the last run recorded as ok).
           const federalError = sync.congress?.error || sync.previousCongress?.error
-          if (federalError) throw new Error(`Federal bill list incomplete: ${federalError}`)
-          return { sync, hotText, phaseMs: { hotText: refreshedAt - syncedAt, ranker: Date.now() - refreshedAt } }
+          if (federalError) problems.push(`Federal bill list incomplete: ${federalError}`)
+          // The feed keeps its old bills when ranking fails, so nothing else shows it.
+          if (ranker?.error) problems.push(`Ranking failed: ${ranker.error}`)
+          else if (ranker?.promote_incomplete) problems.push(`Ranking incomplete: ${ranker.promoted} of ${ranker.total} bills written`)
+          if (problems.length) throw Object.assign(new Error(problems.join('; ')), { jobStats: stats })
+          return stats
         })
       } catch (err) {
         console.error('[bill-sync] Unhandled cron error:', err)

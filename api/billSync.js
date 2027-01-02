@@ -640,6 +640,8 @@ async function syncOpenStates(supabase, apiKey, options = {}) {
   const statesToSync = states || Object.keys(STATE_NAMES)
   let totalSynced = 0
   let totalCalls = 0
+  // State → why its list stopped early (spent quota, API error, timeout).
+  const failedStates = {}
 
   console.log(`[sync:openstates] Starting state sync for ${statesToSync.length} states since ${sinceDate}`)
 
@@ -673,6 +675,7 @@ async function syncOpenStates(supabase, apiKey, options = {}) {
         if (!resp.ok) {
           const errText = await resp.text()
           console.error(`[sync:openstates] API error for ${stateCode}: ${resp.status} ${errText.slice(0, 200)}`)
+          failedStates[stateCode] = `HTTP ${resp.status}`
           break
         }
 
@@ -779,11 +782,13 @@ async function syncOpenStates(supabase, apiKey, options = {}) {
 
     } catch (err) {
       console.error(`[sync:openstates] Error syncing ${stateCode}:`, err.message)
+      failedStates[stateCode] = String(err.message).slice(0, 200)
     }
   }
 
-  console.log(`[sync:openstates] Done: ${totalSynced} bills synced across ${statesToSync.length} states, ${totalCalls} API calls`)
-  return { synced: totalSynced, calls: totalCalls }
+  const failed = Object.keys(failedStates)
+  console.log(`[sync:openstates] Done: ${totalSynced} bills synced across ${statesToSync.length} states, ${totalCalls} API calls${failed.length ? `, incomplete: ${failed.join(', ')}` : ''}`)
+  return { synced: totalSynced, calls: totalCalls, failedStates }
 }
 
 // ─── LegiScan bulk catalog sync ─────────────────────────────────────────────
