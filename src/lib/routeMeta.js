@@ -39,7 +39,7 @@ export const PUBLIC_PAGES = {
   },
   '/topics': {
     title: 'Browse Bills by Topic | CapitolKey',
-    description: 'Current bills in Congress by topic, explained in plain language: education, healthcare, the economy, climate, and more.',
+    description: 'Bills in Congress by topic, explained in plain language: education, healthcare, the economy, climate, and more.',
   },
   '/contact': {
     title: 'Contact CapitolKey',
