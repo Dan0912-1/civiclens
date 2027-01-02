@@ -751,4 +751,22 @@ for (const [body, reason] of [
   assert.match(row.text_fetch_last_error, /web page too large big\.test/)
 }
 
+// Georgia's JSON list of pages is stored as the bill's text, without the
+// brackets, quotes and escapes; a list of blank pages isn't stored.
+{
+  const fetchGa = async body => {
+    const row = bill('GA')
+    stubFetch({ rows: [row], links: () => [html('ga.test')], hosts: { 'ga.test': () => new Response(body) } })
+    const text = await fetchBillText(fakeDb([row]), row, { allowLegiscan: false })
+    return { text, error: row.text_fetch_last_error }
+  }
+  const pages = ['\r \t\r A BILL TO BE ENTITLED AN ACT to amend the "Quality Basic Education Act". BE IT ENACTED', '\tSECTION 1. Every public school shall offer a course in civics.\r\n\t SECTION 2. This Act is effective on July 1.']
+  const { text } = await fetchGa(JSON.stringify(pages))
+  assert.match(text, /^A BILL TO BE ENTITLED AN ACT to amend the "Quality Basic Education Act"\. BE IT ENACTED\s+SECTION 1\./)
+  assert.doesNotMatch(text, /[[\]\\\r\t]/)
+  const blank = await fetchGa('[" "," "]')
+  assert.equal(blank.text, null)
+  assert.match(blank.error, /0 chars/)
+}
+
 process.stdout.write('text backfill: all checks passed\n')

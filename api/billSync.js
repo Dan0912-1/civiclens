@@ -2977,7 +2977,7 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
       if (diag) diag.last = `web page too large ${host}`
       return null
     }
-    const html = body.toString('utf-8')
+    const html = joinJsonPages(body.toString('utf-8'))
     const text = extractTextFromHtml(html)
     if (looksLikeErrorPage(text)) {
       if (diag) diag.last = `error page ${host}`
@@ -3065,6 +3065,18 @@ const BILL_WORDING = new RegExp([
 ].map(r => r.source).join('|'), 'i')
 
 const hasBillWording = text => BILL_WORDING.test(text.replace(/\s+/g, ' '))
+
+// Georgia serves a bill as a JSON list with one string per page. Anything else
+// comes back unchanged.
+function joinJsonPages(body) {
+  if (!/^\s*\[\s*"/.test(body)) return body
+  try {
+    const pages = JSON.parse(body)
+    return pages.every(p => typeof p === 'string') ? pages.join('\n').replace(/[\r\t]+/g, ' ') : body
+  } catch {
+    return body
+  }
+}
 
 // Where the last match of `closing` ends, or 0.
 function endOfLast(html, closing) {
