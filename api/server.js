@@ -1275,7 +1275,9 @@ async function pinBillForAssignment(billId, billData) {
     // 30 students don't each trigger a LegiScan fallback on their next load.
     if (!row.full_text && row.legiscan_bill_id && LEGISCAN_KEY) {
       fetchBillTextFromLegiScan(row.legiscan_bill_id).then(async (result) => {
-        if (result?.text) {
+        // A degraded result is only the one-line description, and a stored text
+        // would keep the nightly job from ever fetching the real one.
+        if (result?.text && !result.degraded) {
           await supabase.from('bills').update({
             full_text: result.text,
             text_word_count: result.wordCount || 0,
