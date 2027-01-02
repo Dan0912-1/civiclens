@@ -20,6 +20,7 @@ import { GoogleAuth } from 'google-auth-library'
 import { billUpdateEmail } from './emailTemplates.js'
 import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts, classifyTopics } from './billSync.js'
 import { runRanker } from './billRanker.js'
+import { firstBeat, scheduleJobRecovery, startHeartbeat } from './jobRecovery.js'
 import { runSessionRepair, shouldRunRepair } from './sessionRepair.js'
 import {
   legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, legiscanBackgroundAllowed,
@@ -5028,7 +5029,7 @@ async function recordJobRun(jobName, fn) {
     try {
       const { data, error } = await supabase
         .from('job_runs')
-        .insert({ job_name: jobName, started_at: startedAt.toISOString(), status: 'started' })
+        .insert({ job_name: jobName, started_at: startedAt.toISOString(), status: 'started', stats: firstBeat() })
         .select('id')
         .single()
       if (error) console.log(`[job-runs] ${jobName}: could not record start (${error.message})`)
@@ -5038,7 +5039,11 @@ async function recordJobRun(jobName, fn) {
     }
   }
 
+  // Shows other servers this job is still running (jobRecovery.js).
+  const stopHeartbeat = runId == null ? () => {} : startHeartbeat(supabase, runId)
+
   const finish = async (status, stats, errorText) => {
+    stopHeartbeat()
     const finishedAt = new Date()
     const row = {
       finished_at: finishedAt.toISOString(),
@@ -5459,11 +5464,13 @@ if (supabase) {
   })
   console.log('   Bill-update cron: ✓ scheduled (daily 8:00 AM UTC)')
 
+  let rerunNightly = null // set below when the nightly sync has a key to run with
+
   // ── Bill sync cron: populate local bills DB from Congress.gov + Open States ──
   // Runs at 5:00 AM UTC (before bill-update and before school hours)
   const OPENSTATES_KEY = process.env.OPENSTATES_API_KEY
   if (CONGRESS_API_KEY || OPENSTATES_KEY || LEGISCAN_KEY) {
-    cron.schedule('0 5 * * *', async () => {
+    const runNightlySync = async () => {
       try {
         // First, and awaited: the sync's own LegiScan step must not overlap it.
         const repair = await repairSessionOverwritesOnce()
@@ -5502,7 +5509,9 @@ if (supabase) {
       } catch (err) {
         console.error('[bill-sync] Unhandled cron error:', err)
       }
-    })
+    }
+    cron.schedule('0 5 * * *', runNightlySync)
+    rerunNightly = runNightlySync
     console.log('   Bill sync cron: ✓ scheduled (daily 5:00 AM UTC)')
     console.log('   Feed ranker:    ✓ runs after each sync')
 
@@ -5518,6 +5527,9 @@ if (supabase) {
   } else {
     console.log('   Bill sync cron: ✗ disabled (no CONGRESS_API_KEY, OPENSTATES_API_KEY or LEGISCAN_API_KEY)')
   }
+
+  // Close runs the last restart cut off, and redo tonight's sync if it was one.
+  scheduleJobRecovery(supabase, { rerunNightly })
 } else {
   console.log('   Bill-update cron: ✗ disabled (no Supabase)')
 }

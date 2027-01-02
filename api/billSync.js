@@ -292,13 +292,9 @@ function classifyTopics(subjects, title, fullText = null) {
 // ─── Congress.gov sync ─────────────────────────────────────────────────────
 // Free API, rate limit ~80/min. We pace at 1 req/sec to be safe.
 
-// The date the nightly federal list starts from: a day before the last
-// daily_sync that finished, so a failed or interrupted night is made up by the
-// next good one. 14 days at most, and when job_runs can't say.
-const CONGRESS_CATCH_UP_DAYS = 14
-async function congressSyncSince(supabase, now = Date.now()) {
-  const earliest = now - CONGRESS_CATCH_UP_DAYS * 86400000
-  let lastOk = NaN
+// When the last daily_sync that finished began, in ms. NaN when there is none
+// or job_runs can't say.
+async function lastGoodSync(supabase) {
   try {
     const { data, error } = await supabase
       .from('job_runs')
@@ -309,10 +305,20 @@ async function congressSyncSince(supabase, now = Date.now()) {
       .limit(1)
       .maybeSingle()
     if (error) throw new Error(error.message)
-    lastOk = Date.parse(data?.started_at)
+    return Date.parse(data?.started_at)
   } catch (err) {
-    console.warn(`[sync:congress] Can't read the last good run, listing ${CONGRESS_CATCH_UP_DAYS} days:`, err.message)
+    console.warn("[sync] Can't read the last good run, listing as far back as allowed:", err.message)
+    return NaN
   }
+}
+
+// The date the nightly federal list starts from: a day before the last
+// daily_sync that finished, so a failed or interrupted night is made up by the
+// next good one. 14 days at most, and when job_runs can't say.
+const CONGRESS_CATCH_UP_DAYS = 14
+async function congressSyncSince(supabase, now = Date.now()) {
+  const earliest = now - CONGRESS_CATCH_UP_DAYS * 86400000
+  const lastOk = await lastGoodSync(supabase)
   return new Date(Math.max(earliest, (lastOk || 0) - 86400000)).toISOString().slice(0, 10)
 }
 
@@ -330,6 +336,17 @@ function congressTopicColumns(bill, stored) {
     subjects,
     topics: classifyTopics([bill.policyArea?.name, ...subjects].filter(Boolean), bill.title),
   }
+}
+
+// The same for Open States, from the day of the last good run itself: on a
+// normal night that is yesterday. 3 days at most, because every extra day
+// costs pages of its daily quota.
+const OPENSTATES_CATCH_UP_DAYS = 3
+async function openStatesSyncSince(supabase, now = Date.now()) {
+  const earliest = now - OPENSTATES_CATCH_UP_DAYS * 86400000
+  const lastOk = await lastGoodSync(supabase)
+  // Yesterday at the latest, however recent the last good run is.
+  return new Date(Math.min(now - 86400000, Math.max(earliest, lastOk || 0))).toISOString().slice(0, 10)
 }
 
 // Throws when a list page fails, after the text and summary phases have run.
@@ -1458,7 +1475,7 @@ async function runDailySync(supabase, config) {
   // Phase 2: State metadata (Open States)
   if (openStatesApiKey) {
     try {
-      results.openstates = await timed('openstates', syncOpenStates(supabase, openStatesApiKey, { states }))
+      results.openstates = await timed('openstates', syncOpenStates(supabase, openStatesApiKey, { states, since: await openStatesSyncSince(supabase) }))
     } catch (err) {
       console.error('[sync] Open States sync failed:', err.message)
       results.openstates = { error: err.message }
@@ -3472,6 +3489,7 @@ export {
   syncCongressGov,
   congressSyncSince,
   congressTopicColumns,
+  openStatesSyncSince,
   syncOpenStates,
   syncLegiScanTexts,
   syncLegiScanCatalog,

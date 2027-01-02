@@ -11,7 +11,7 @@ import { endedCongressStatus, SIGNING_WINDOW_DAYS } from '../src/lib/billStage.j
 import { computeScore } from '../api/billRanker.js'
 import { buildBillView } from '../api/billBrowse.js'
 import { renderBillHtml, renderStateBillHtml } from '../api/billRenderer.js'
-import { syncCongressGov, congressSyncSince, refreshHotBillTexts, runDailySync } from '../api/billSync.js'
+import { syncCongressGov, congressSyncSince, openStatesSyncSince, refreshHotBillTexts, runDailySync } from '../api/billSync.js'
 
 // Local-time dates, matching how the helpers read the clock.
 const at = (y, m, d, h = 12) => new Date(y, m - 1, d, h)
@@ -174,6 +174,13 @@ try {
   assert.equal(await congressSyncSince(db(null, { message: 'no table' }), now), day(14))
   assert.equal(await congressSyncSince({ from() { throw new Error('down') } }, now), day(14))
 
+  // Open States: from the last good run's own day, 3 days back at most.
+  assert.equal(await openStatesSyncSince(db(at(1)), now), day(1), 'a normal night asks for no more than before')
+  assert.equal(await openStatesSyncSince(db(at(2)), now), day(2), 'one night missed')
+  assert.equal(await openStatesSyncSince(db(at(9)), now), day(3))
+  assert.equal(await openStatesSyncSince(db(at(0)), now), day(1))
+  assert.equal(await openStatesSyncSince(db(null, { message: 'no table' }), now), day(3))
+
   // A failed list page is an error, and the text and summary steps still run.
   const realFetch = globalThis.fetch
   const reads = []
@@ -195,6 +202,19 @@ try {
     globalThis.fetch = async () => { pages++; return Response.json({ bills: [bill(edge), bill('2020-01-01')] }) }
     const ok = await runDailySync(logged, { congressApiKey: 'test-key', congress: 120 })
     assert.deepEqual([ok.congress.synced, pages], [1, 1])
+
+    // And to Open States, whose failed states end up in the stats.
+    const asked = []
+    globalThis.fetch = async url => {
+      const q = new URL(url).searchParams
+      asked.push([q.get('jurisdiction'), q.get('updated_since')])
+      if (q.get('jurisdiction') === 'Utah') throw new Error('timed out')
+      return q.get('jurisdiction') === 'Texas' ? new Response('quota', { status: 429 }) : Response.json({ results: [], pagination: { max_page: 1 } })
+    }
+    const states = await runDailySync(logged, { openStatesApiKey: 'test-key', states: ['CT', 'TX', 'UT'] })
+    const since = new Date(Date.now() - 3 * DAY).toISOString().slice(0, 10)
+    assert.deepEqual(asked, [['Connecticut', since], ['Texas', since], ['Utah', since]])
+    assert.deepEqual(states.openstates, { synced: 0, calls: 2, failedStates: { TX: 'HTTP 429', UT: 'timed out' } })
   } finally {
     globalThis.fetch = realFetch
   }
