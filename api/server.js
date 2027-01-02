@@ -89,7 +89,7 @@ import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
 import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits, chamberFromBillType } from './billSearch.js'
 import { searchLocalBills } from './billBrowse.js'
-import { buildTrustedBill, explanationDedupKey, explanationIsShareable, storedBillMeta, unsharedExplanationKey } from './trustedBill.js'
+import { buildTrustedBill, explanationDedupKey, explanationIsProvisional, explanationIsShareable, storedBillMeta, unsharedExplanationKey } from './trustedBill.js'
 import { validateFundingClaims } from './personalizationValidation.js'
 import { cleanShareDrafts } from './sharePostGuards.js'
 import { billRefreshReason, createRefreshLimiter, DAILY_OPEN_REFRESHES, DAILY_SAVED_REFRESHES } from './billCacheFreshness.js'
@@ -3225,7 +3225,8 @@ function stateBillUrlKey(bill) {
 // store it or can't tell which session's bill it is. Numbers repeat across
 // sessions, so this never guesses (stateBills.js pickRequestedStateBillRow).
 // A failed read counts as "not stored": the analysis goes on without text.
-async function findRequestedStateBill(bill, extraColumns = '') {
+// `trace`, when given, gets trace.failed set, so that analysis isn't kept.
+async function findRequestedStateBill(bill, extraColumns = '', trace = null) {
   try {
     return await resolveStateBillRow(supabase, {
       state: bill.state,
@@ -3238,6 +3239,7 @@ async function findRequestedStateBill(bill, extraColumns = '') {
     })
   } catch (err) {
     console.error('[personalize] state bill lookup failed:', err.message)
+    if (trace) trace.failed = true
     return null
   }
 }
@@ -3331,6 +3333,10 @@ ${outcomePromptLine(bill)}
 ${contextNote ? `\n${contextNote}` : ''}${cappedContent ? `\n\n${cappedContent}` : '\nNote: Full bill text was not available. Base your analysis only on the bill title and latest action above, say plainly that the full text wasn\'t available, and don\'t describe provisions the title doesn\'t name.'}
 Analyze how this bill could affect this specific reader. Follow the JSON schema exactly.`
 }
+
+// How long an explanation written without the bill's text is kept when the
+// text couldn't be read (explanationIsProvisional).
+const PROVISIONAL_CACHE_TTL = 5 * 60 * 1000
 
 // explanationIsShareable, plus: with no stage in the request, the cache key's
 // stage was read from the request's latest action, which has to agree with
@@ -3454,8 +3460,9 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
         let stateBillUrl = null
         // Title and latest action from the same row, never the client's.
         let stateMeta = null
+        const trace = { failed: false }
         if (supabase) {
-          const dbBill = await findRequestedStateBill(bill, STATE_TEXT_COLUMNS)
+          const dbBill = await findRequestedStateBill(bill, STATE_TEXT_COLUMNS, trace)
           stateBillUrl = dbBill?.url || null
           stateMeta = storedBillMeta(dbBill)
           if (dbBill?.full_text) {
@@ -3470,7 +3477,7 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
         canonicalStateBillUrl = stateBillUrl
         billData = stateText
           ? { text: stateText, wordCount: stateText.split(/\s+/).length, version: 'openstates_html', crsSummary: null, crsVersion: '', sectionTopicScores: stateScores, structuredExcerpt: stateExcerpt, meta: stateMeta }
-          : { text: null, wordCount: 0, version: '', crsSummary: null, crsVersion: '', meta: stateMeta }
+          : { text: null, wordCount: 0, version: '', crsSummary: null, crsVersion: '', meta: stateMeta, lookupFailed: trace.failed }
       } else {
         billData = await fetchBillContent(bill.congress, billType, bill.number, bill.legiscan_bill_id)
       }
@@ -3537,7 +3544,9 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
           // you" detail UI. Fallback paths (CRS-only) set this false so the
           // UI falls back to a generic-overview treatment.
           const personalizeResult = { analysis: parsed, personalized: true }
-          if (canShareExplanation(bill, trustedBill, billData?.meta)) {
+          if (explanationIsProvisional(billData, blocks)) {
+            setCache(unsharedKey, personalizeResult, PROVISIONAL_CACHE_TTL)
+          } else if (canShareExplanation(bill, trustedBill, billData?.meta)) {
             setCache(cacheKey, personalizeResult)
             setSupabaseCache(cacheKey, billLabel, norm.age, sortedInterests, personalizeResult)
               .catch(err => console.error('[cache] bg Supabase write failed:', err.message))
@@ -3688,14 +3697,16 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
   // 2. Fetch bill texts for uncached bills. fetchBillContent reads the text
   // cache itself for federal bills; for state bills it's read here in one go.
   const stateTextKey = b => (b.isStateBill && b.legiscan_bill_id ? `bt-ls-${b.legiscan_bill_id}` : null)
-  const textCache = await getBillTextsFromSupabase(billsToPersonalize.map(b => stateTextKey(b.bill)).filter(Boolean))
+  const textCacheTrace = { failed: false }
+  const textCache = await getBillTextsFromSupabase(billsToPersonalize.map(b => stateTextKey(b.bill)).filter(Boolean), textCacheTrace)
 
   const textFetches = billsToPersonalize.map(async (b) => {
     // State bills: load text from our own DB (or Open States on demand).
     // Client-supplied _localText is deliberately ignored — see the same
     // decision in /api/personalize.
     if (b.bill.isStateBill && supabase) {
-      const dbBill = await findRequestedStateBill(b.bill, STATE_TEXT_COLUMNS)
+      const trace = { failed: false }
+      const dbBill = await findRequestedStateBill(b.bill, STATE_TEXT_COLUMNS, trace)
       const fromRow = {
         // DB-sourced bill URL, carried so civic-action links can point at the
         // actual state bill instead of a federal page for a like-numbered bill.
@@ -3723,7 +3734,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         const text = await fetchBillText(supabase, dbBill, { allowLegiscan: false })
         if (text) return withText(text, 'openstates_html')
       }
-      return { ...b, billData: { ...fromRow, text: null, wordCount: 0, version: '' } }
+      return { ...b, billData: { ...fromRow, text: null, wordCount: 0, version: '', lookupFailed: trace.failed || (textCacheTrace.failed && !!stateTextKey(b.bill)) } }
     }
 
     // Federal bills: our row, then the text cache, then LegiScan. Comes with
@@ -3741,7 +3752,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
     console.warn('[personalize-batch] bill text lookup failed, continuing without text:', err?.message)
     return {
       ...billsToPersonalize[i],
-      billData: { text: null, wordCount: 0, version: '', crsSummary: null, crsVersion: '' },
+      billData: { text: null, wordCount: 0, version: '', crsSummary: null, crsVersion: '', lookupFailed: true },
     }
   })))
 
@@ -3816,7 +3827,9 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         parsed.sources = sources
         const result = { analysis: parsed, personalized: true }
 
-        if (canShareExplanation(bill, trustedBill, billData?.meta)) {
+        if (explanationIsProvisional(billData, blocks)) {
+          setCache(unsharedKey, result, PROVISIONAL_CACHE_TTL)
+        } else if (canShareExplanation(bill, trustedBill, billData?.meta)) {
           setCache(cacheKey, result)
           setSupabaseCache(cacheKey, billId, feedProfile.ageBand, feedProfile.interests, result)
             .catch(err => console.error('[cache] bg batch Supabase write failed:', err.message))
@@ -5844,7 +5857,9 @@ function stripHtml(html) {
 }
 
 // ── Supabase bill text cache (persistent) ──
-async function getBillTextFromSupabase(cacheKey) {
+// `trace`, when given, gets trace.failed set when the read failed, as opposed
+// to finding no row (PGRST116).
+async function getBillTextFromSupabase(cacheKey, trace = null) {
   if (!supabase) return null
   try {
     const { data, error } = await supabase
@@ -5852,9 +5867,13 @@ async function getBillTextFromSupabase(cacheKey) {
       .select('bill_text, word_count, version, crs_summary, crs_version')
       .eq('cache_key', cacheKey)
       .single()
+    if (error && error.code !== 'PGRST116' && trace) trace.failed = true
     if (error || !data) return null
     return data
-  } catch { return null }
+  } catch {
+    if (trace) trace.failed = true
+    return null
+  }
 }
 
 async function setBillTextToSupabase(cacheKey, billText, wordCount, version, crsSummary, crsVersion) {
@@ -5876,16 +5895,20 @@ async function setBillTextToSupabase(cacheKey, billText, wordCount, version, crs
 }
 
 // Batch-fetch multiple bill texts from Supabase in one query
-async function getBillTextsFromSupabase(cacheKeys) {
+async function getBillTextsFromSupabase(cacheKeys, trace = null) {
   if (!supabase || !cacheKeys.length) return new Map()
   try {
     const { data, error } = await supabase
       .from('bill_text_cache')
       .select('cache_key, bill_text, word_count, version, crs_summary, crs_version')
       .in('cache_key', cacheKeys)
+    if (error && trace) trace.failed = true
     if (error || !data) return new Map()
     return new Map(data.map(d => [d.cache_key, d]))
-  } catch { return new Map() }
+  } catch {
+    if (trace) trace.failed = true
+    return new Map()
+  }
 }
 
 // Strip RTF control codes to plain text. Handles the subset of RTF that state
@@ -5982,6 +6005,7 @@ async function fetchBillTextFromLegiScan(legiscanBillId, existingBillData = null
     const htmlish = ordered.filter(t => /html?/i.test(t.mime_type || t.mime || ''))
     const rest = ordered.filter(t => !htmlish.includes(t))
     const tryOrder = [...htmlish, ...rest]
+    let fetchFailed = false
 
     for (const candidate of tryOrder) {
       try {
@@ -5998,6 +6022,7 @@ async function fetchBillTextFromLegiScan(legiscanBillId, existingBillData = null
         }
       } catch (err) {
         console.error(`[billtext] getBillText failed for doc ${candidate.doc_id}:`, err.message)
+        fetchFailed = true
       }
     }
 
@@ -6010,10 +6035,11 @@ async function fetchBillTextFromLegiScan(legiscanBillId, existingBillData = null
         wordCount: desc.split(/\s+/).length,
         version: 'description only',
         degraded: true,
+        fetchFailed,
         meta: canonicalMeta,
       }
     }
-    return { text: null, wordCount: 0, version: '', meta: canonicalMeta }
+    return { text: null, wordCount: 0, version: '', fetchFailed, meta: canonicalMeta }
   } catch (err) {
     console.error(`[billtext] LegiScan failed for bill ${legiscanBillId}:`, err.message)
     return null
@@ -6066,7 +6092,8 @@ async function fetchBillPrecomputes(legiscanBillId, congress, type, number, juri
     } else {
       return EMPTY_PRECOMPUTES
     }
-    const { data } = await query.maybeSingle()
+    const { data, error } = await query.maybeSingle()
+    if (error) throw error
     return {
       sectionTopicScores: data?.section_topic_scores || null,
       structuredExcerpt: data?.structured_excerpt || null,
@@ -6076,8 +6103,9 @@ async function fetchBillPrecomputes(legiscanBillId, congress, type, number, juri
       crsSummary: data?.crs_summary || null,
       meta: exact ? storedBillMeta(data) : null,
     }
-  } catch {
-    return EMPTY_PRECOMPUTES
+  } catch (err) {
+    console.error('[billtext] bills row read failed:', err?.message)
+    return { ...EMPTY_PRECOMPUTES, failed: true }
   }
 }
 
@@ -6116,9 +6144,10 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
   // These were three sequential awaits — each a single-row indexed read —
   // adding ~100-150ms per cold bill on the personalize path. Both branches
   // below need the precomputes, so fetching them eagerly wastes nothing.
+  const cacheRead = { failed: false }
   const [dbCanonical, dbAlternate, precomputes] = await Promise.all([
-    getBillTextFromSupabase(canonicalKey),
-    alternateKey ? getBillTextFromSupabase(alternateKey) : Promise.resolve(null),
+    getBillTextFromSupabase(canonicalKey, cacheRead),
+    alternateKey ? getBillTextFromSupabase(alternateKey, cacheRead) : Promise.resolve(null),
     fetchBillPrecomputes(legiscanBillId, congress, type, number, 'US'),
   ])
   // L2a: our own bills table wins over bill_text_cache. The precomputes read
@@ -6158,17 +6187,20 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
       structuredExcerpt: precomputes.structuredExcerpt,
     }
     reconcileCrsWithText(result, type, canonicalKey)
-    setCache(canonicalKey, result)
+    // Without our row (a failed read) there's no stored title: retry soon.
+    setCache(canonicalKey, result, precomputes.failed ? 5 * 60 * 1000 : undefined)
     return traced('text_cache', result)
   }
 
   // L3: LegiScan API
   // Try to reuse bill data from bill_cache to avoid a redundant getBill call
   let textResult = null
+  let fetchFailed = false
   if (legiscanBillId) {
     // Reads the bill through cachedGetBill, so a changed bill doesn't get the
     // document list of its old version.
     textResult = await fetchBillTextFromLegiScan(legiscanBillId)
+    fetchFailed = !textResult // it returns null only when the lookup failed
   } else {
     // Try to find the bill on LegiScan by searching
     try {
@@ -6178,9 +6210,11 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
       const match = hits.find(r => r.bill_number === billNumber)
       if (match) {
         textResult = await fetchBillTextFromLegiScan(match.bill_id)
+        fetchFailed = !textResult
       }
     } catch (err) {
       console.error(`[billtext] LegiScan search fallback failed:`, err.message)
+      fetchFailed = true
     }
   }
 
@@ -6198,6 +6232,8 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
     meta: textResult?.meta?.title ? { ...precomputes.meta, ...textResult.meta } : precomputes.meta || null,
     sectionTopicScores: precomputes.sectionTopicScores,
     structuredExcerpt: precomputes.structuredExcerpt,
+    // Some source couldn't be read, so missing text may only be missing now.
+    lookupFailed: !!(fetchFailed || textResult?.fetchFailed || precomputes.failed || cacheRead.failed),
   }
 
   // Only cache GOOD results. A transient LegiScan failure or a degraded

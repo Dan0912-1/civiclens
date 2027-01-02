@@ -75,6 +75,17 @@ export function explanationIsShareable(reqBill, meta) {
 }
 
 /**
+ * Whether an explanation was written without the bill's text only because a
+ * read failed. It's kept a few minutes, not 30 days: the cache key may not
+ * change when the source answers again. A bill that simply has no text is
+ * cached as usual, so it doesn't cost an AI call every few minutes.
+ */
+export function explanationIsProvisional(billData, blocks) {
+  if (!billData?.lookupFailed || blocks.crs) return false
+  return !blocks.text || billData.version === 'description only'
+}
+
+/**
  * The key for an explanation written from the request's own copy of the bill:
  * it carries a hash of that copy, so only a request saying exactly the same
  * things can be answered from it.

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { feedAgeBand, feedBillTopics, buildFeedProfile, feedReaderBlock, feedReaderHash, feedCacheKey } from '../api/feedExplanations.js'
 import { classifyTopics } from '../api/billSync.js'
-import { buildTrustedBill, explanationDedupKey, explanationIsShareable, storedBillMeta, unsharedExplanationKey } from '../api/trustedBill.js'
+import { buildTrustedBill, explanationDedupKey, explanationIsProvisional, explanationIsShareable, storedBillMeta, unsharedExplanationKey } from '../api/trustedBill.js'
 import { findOverreach, overreachCorrection, repairOverreach } from '../api/personalizeGuards.js'
 
 const reader = (over = {}) => ({
@@ -135,5 +135,15 @@ assert.notEqual(unsharedExplanationKey('k', honest), 'k')
 assert.notEqual(explanationDedupKey('k', '0', honest), explanationDedupKey('k', '0', hostile))
 assert.equal(explanationDedupKey('k', 'abc', honest), explanationDedupKey('k', 'abc', hostile), 'stored: one AI call')
 assert.notEqual(explanationDedupKey('k', 'abc', honest), explanationDedupKey('k', 'abc', { ...honest, number: 9 }))
+
+// ─── a failed text read isn't kept for 30 days ──────────────────────────────
+const none = { text: false, crs: false }
+assert.equal(explanationIsProvisional({ lookupFailed: true }, none), true)
+assert.equal(explanationIsProvisional({ lookupFailed: false }, none), false, 'no text exists: cached as usual')
+assert.equal(explanationIsProvisional({ lookupFailed: true }, { ...none, structured: true }), true, 'an outline is not the text')
+assert.equal(explanationIsProvisional({ lookupFailed: true, version: 'Introduced' }, { ...none, text: true }), false)
+assert.equal(explanationIsProvisional({ lookupFailed: true, version: 'description only' }, { ...none, text: true }), true)
+assert.equal(explanationIsProvisional({ lookupFailed: true }, { ...none, crs: true }), false)
+assert.equal(explanationIsProvisional(null, none), false)
 
 console.log('[test-feed-sharing] passed')
