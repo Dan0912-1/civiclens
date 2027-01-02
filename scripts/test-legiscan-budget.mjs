@@ -5,10 +5,11 @@
 
 import assert from 'node:assert/strict'
 import {
-  monthKey, parseMonthlyBudget, budgetState, shouldPollStateTonight, createUsageCounter, supabaseUsageStore,
+  monthKey, parseMonthlyBudget, parseVisitorDailyCap, budgetState, shouldPollStateTonight, createUsageCounter, supabaseUsageStore,
 } from '../api/legiscanBudget.js'
 
 delete process.env.LEGISCAN_MONTHLY_BUDGET
+process.env.LEGISCAN_VISITOR_DAILY_CAP = '2'
 const client = await import('../api/legiscanClient.js')
 
 let passed = 0
@@ -42,6 +43,11 @@ await check('the month is the UTC calendar month', () => {
 await check('the budget comes from the env var, or 10000', () => {
   assert.equal(parseMonthlyBudget('30000'), 30000)
   for (const bad of [undefined, '', '0', '-5', 'lots', '1.5']) assert.equal(parseMonthlyBudget(bad), 10000)
+})
+
+await check('the visitors\' daily allowance comes from the env var, or 250', () => {
+  assert.equal(parseVisitorDailyCap('400'), 400)
+  for (const bad of [undefined, '', '0', '-5', 'lots', '1.5']) assert.equal(parseVisitorDailyCap(bad), 250)
 })
 
 await check('background work stops at 85%, everything at 100%', () => {
@@ -189,6 +195,26 @@ try {
     assert.equal(sent.length, 2)
     assert.equal(client.legiscanCallCount() - before, 2)
     await client.legiscanFetch(URL_) // refused requests leave no one waiting
+  })
+
+  await check('visitors\' calls stop at their daily allowance; scheduled jobs go on', async () => {
+    sent.length = 0
+    assert.deepEqual(client.legiscanVisitorUsage(), { last24Hours: 0, limit: 2, exhausted: false })
+    // Two allowed: the third is stopped after its wait, not sent. The call is
+    // the visitor's however many steps later it is made.
+    const visit = () => client.runForVisitor(async () => {
+      await new Promise(r => setTimeout(r, 5))
+      return client.legiscanFetch(URL_)
+    })
+    const results = await Promise.allSettled([visit(), visit(), visit()])
+    assert.deepEqual(results.map(r => r.status), ['fulfilled', 'fulfilled', 'rejected'])
+    const t = Date.now()
+    await assert.rejects(visit(), /allowance for visitors spent \(2\)/)
+    assert.ok(Date.now() - t < 100)
+    assert.equal(sent.length, 2)
+    await client.legiscanFetch(URL_)
+    assert.equal(sent.length, 3)
+    assert.deepEqual(client.legiscanVisitorUsage(), { last24Hours: 2, limit: 2, exhausted: true })
   })
 
   await check('at 100% a request fails at once; between 85% and 100% it is sent', async () => {

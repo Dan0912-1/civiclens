@@ -13,7 +13,9 @@
 // configure a second key for prewarm, backfills or scripts: LegiScan's one-key
 // rule treats that as quota evasion and bans every key involved.
 
-import { monthKey, parseMonthlyBudget, budgetState, createUsageCounter } from './legiscanBudget.js'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { monthKey, parseMonthlyBudget, parseVisitorDailyCap, budgetState, createUsageCounter } from './legiscanBudget.js'
+import { createRefreshLimiter } from './billCacheFreshness.js'
 
 // Minimum gap between the START of two consecutive LegiScan requests. 600ms
 // keeps us at ≤1.67 req/s, under the ~2 req/s window with headroom.
@@ -22,6 +24,11 @@ export const LEGISCAN_MIN_INTERVAL_MS = 600
 // Monthly allowance from 2026-10-01. Background work stops at 85% of it, all
 // calls at 100% (see legiscanBudget.js). Override: LEGISCAN_MONTHLY_BUDGET.
 export const LEGISCAN_MONTHLY_LIMIT = parseMonthlyBudget(process.env.LEGISCAN_MONTHLY_BUDGET)
+
+// Most calls that visitors' requests may cause in any 24 hours, so one visitor
+// can't spend the month and stop the nightly sync. Scheduled jobs and scripts
+// don't count toward it. Override: LEGISCAN_VISITOR_DAILY_CAP.
+export const LEGISCAN_VISITOR_DAILY_LIMIT = parseVisitorDailyCap(process.env.LEGISCAN_VISITOR_DAILY_CAP)
 
 // Longest a request may wait for its start slot. Past this it is refused at
 // once, unsent and uncounted, so nobody waits forever at the back of a queue.
@@ -95,6 +102,27 @@ function assertBudgetLeft() {
   }
 }
 
+// Set while a visitor's request is being handled, including work it leaves
+// running after the answer. Callers many functions down need not say who
+// they work for.
+const _visitorRequest = new AsyncLocalStorage()
+const _allowVisitorCall = createRefreshLimiter({ max: LEGISCAN_VISITOR_DAILY_LIMIT })
+
+/** Run `fn`, counting every LegiScan call it leads to as caused by a visitor. */
+export function runForVisitor(fn) {
+  return _visitorRequest.run(true, fn)
+}
+
+function visitorCapError() {
+  return new Error(`LegiScan daily allowance for visitors spent (${LEGISCAN_VISITOR_DAILY_LIMIT})`)
+}
+
+/** Calls caused by visitors in the last 24 hours, by this process since it started. */
+export function legiscanVisitorUsage() {
+  const count = _allowVisitorCall.count()
+  return { last24Hours: count, limit: LEGISCAN_VISITOR_DAILY_LIMIT, exhausted: count >= LEGISCAN_VISITOR_DAILY_LIMIT }
+}
+
 /**
  * Keep the month count in `store` (see createUsageCounter): load it now, then
  * save new calls every minute. An idle minute costs no write.
@@ -131,12 +159,16 @@ export async function legiscanBackgroundAllowed() {
  *             of AbortSignal.timeout(), whose clock runs during the queue wait.
  * maxQueueMs  see LEGISCAN_MAX_QUEUE_MS.
  *
- * Throws without sending anything once the month's budget is spent.
+ * Throws without sending anything once the month's budget is spent, or, in a
+ * visitor's request (runForVisitor), the day's allowance for visitors.
  */
 export async function legiscanFetch(url, { timeoutMs, maxQueueMs = LEGISCAN_MAX_QUEUE_MS, ...options } = {}) {
+  const forVisitor = _visitorRequest.getStore() === true
   assertBudgetLeft()
+  if (forVisitor && legiscanVisitorUsage().exhausted) throw visitorCapError()
   await reserveSlot(maxQueueMs)
   assertBudgetLeft() // the calls ahead of us may have spent the rest
+  if (forVisitor && !_allowVisitorCall('call')) throw visitorCapError()
   if (timeoutMs) options.signal = AbortSignal.timeout(timeoutMs)
   rollMonth(new Date())
   _counter.record()

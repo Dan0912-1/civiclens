@@ -17,6 +17,7 @@ A paid tier ($1,000/yr for 30,000/month) exists. Buying it is out of scope here.
 - **Prewarm is strictly sequential.** `prewarmFeedCache` awaits one search at a time in a plain loop; there is no `Promise.all`. Its text prefetch runs with `concurrency: 1`.
 - **Prewarm warms 1 age bucket by default** (`15-16`). Set `PREWARM_AGE_BUCKETS=13-14,15-16,17-18` to warm more.
 - **The monthly budget is enforced.** `LEGISCAN_MONTHLY_BUDGET` (default 10000). The month count is saved in `legiscan_usage` (run `supabase/create_legiscan_usage.sql` once; until then the count is in memory and resets on every deploy). At 85% prewarm and the polling of adjourned states stop. At 100% every call fails at once without being sent, and search answers from the local `bills` table.
+- **Visitors have a daily allowance.** `LEGISCAN_VISITOR_DAILY_CAP` (default 250 in any 24 hours). It covers every call a visitor's request leads to, not scheduled jobs or scripts. Past it, those calls fail at once, as at 100% of the month. The count is in memory and starts again on a deploy; see `legiscan.visitors` in `/api/admin/quota`.
 - **`LEGISCAN_PREWARM_ENABLED`** (default off since 2027-01-01). Only `true` runs prewarm. The skipped run still logs `{"searches":0,"durationMs":0,"skippedBecauseDisabled":true}` and writes a `job_runs` row.
 - **The catalog runs whenever `LEGISCAN_API_KEY` is set.** It used to be skipped silently when `OPENSTATES_API_KEY` was missing.
 - **One key only.** There is one `LEGISCAN_API_KEY` for everything. **Never add a second key for prewarm or scripts.**

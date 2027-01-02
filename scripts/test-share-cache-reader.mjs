@@ -49,6 +49,7 @@ clock += 24 * 3600000
 assert.deepEqual([1, 4].map(allow), [true, true])
 const saved = createRefreshLimiter({ max: 2, now: () => clock })
 assert.deepEqual([1, 1, 1].map(saved), [true, true, false])
+assert.equal(saved.count(), 2)
 
 // ─── margin line numbers vs. figures in the law ─────────────────────────────
 const line = i => `the Secretary shall carry out this program ${i}`

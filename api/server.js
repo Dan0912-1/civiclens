@@ -24,7 +24,7 @@ import { firstBeat, scheduleJobRecovery, startHeartbeat } from './jobRecovery.js
 import { runSessionRepair, shouldRunRepair } from './sessionRepair.js'
 import {
   legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, legiscanBackgroundAllowed,
-  startLegiscanUsage, flushLegiscanUsage, LEGISCAN_MIN_INTERVAL_MS,
+  startLegiscanUsage, flushLegiscanUsage, runForVisitor, legiscanVisitorUsage, LEGISCAN_MIN_INTERVAL_MS,
 } from './legiscanClient.js'
 import { supabaseUsageStore } from './legiscanBudget.js'
 import { pickBillContent, extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale, textIsWholeSubstitute } from './billExcerpt.js'
@@ -310,6 +310,10 @@ app.use(compression())
 // _localText before posting to /personalize-batch (see stripBillForPersonalize),
 // but the higher ceiling absorbs any caller that hasn't been updated.
 app.use(express.json({ limit: '8mb' }))
+
+// LegiScan calls made from here on belong to a visitor's request, and count
+// toward the visitors' daily allowance (legiscanClient.js).
+app.use((req, res, next) => runForVisitor(next))
 
 // ─── Rate limiting ───────────────────────────────────────────────────────────
 // Protects expensive endpoints from abuse (AI personalization, LegiScan proxy)
@@ -9652,6 +9656,8 @@ app.get('/api/admin/quota', requireAdmin, async (req, res) => {
       // `count` against `limit` is what the budget guard uses. See
       // legiscanMonthlyUsage() for what it covers when persisted=false.
       monthToDate: legiscanMonthlyUsage(),
+      // Calls caused by visitors, against LEGISCAN_VISITOR_DAILY_CAP.
+      visitors: legiscanVisitorUsage(),
       minIntervalMs: LEGISCAN_MIN_INTERVAL_MS,
       // Legacy per-op counters since process start (server.js calls only).
       lsMetrics: { ...lsMetrics, _lastLog: undefined },
