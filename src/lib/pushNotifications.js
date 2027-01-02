@@ -26,6 +26,19 @@ export async function canRequestPush() {
   }
 }
 
+// This device's notification permission for the app: 'granted', 'denied',
+// 'prompt' (never asked), or 'unavailable' outside the native app.
+export async function pushPermissionState() {
+  try {
+    const { Capacitor } = await import('@capacitor/core')
+    if (!Capacitor.isNativePlatform()) return 'unavailable'
+    const { PushNotifications } = await import('@capacitor/push-notifications')
+    return (await PushNotifications.checkPermissions()).receive
+  } catch {
+    return 'unavailable'
+  }
+}
+
 // Launch-time init that NEVER triggers the iOS permission dialog: only
 // (re-)registers the device when permission was already granted. First-time
 // permission goes through the PushPrompt soft primer (components/PushPrompt),
@@ -44,25 +57,37 @@ export async function initPushIfGranted(userId, token) {
   }
 }
 
+// How long to wait for the device and our server to confirm a registration.
+const REGISTER_TIMEOUT_MS = 15000
+
+// Asks for permission if needed and registers this device. Resolves to:
+//   'registered'  - the device is registered with our server
+//   'blocked'     - notifications are not allowed for the app on this device
+//   'failed'      - allowed, but the device or our server didn't register it
+//   'unavailable' - not the native app
 export async function initPushNotifications(userId, token) {
-  if (registered) return
+  if (registered) return 'registered'
 
   let Capacitor, PushNotifications
   try {
     ;({ Capacitor } = await import('@capacitor/core'))
     ;({ PushNotifications } = await import('@capacitor/push-notifications'))
   } catch {
-    return // plugin not installed or not in native context
+    return 'unavailable' // plugin not installed or not in native context
   }
 
-  if (!Capacitor.isNativePlatform()) return
+  if (!Capacitor.isNativePlatform()) return 'unavailable'
 
   // Check if already granted (user accepted soft prompt previously)
   const check = await PushNotifications.checkPermissions()
-  if (check.receive === 'denied') return
+  if (check.receive === 'denied') return 'blocked'
 
   const permResult = await PushNotifications.requestPermissions()
-  if (permResult.receive !== 'granted') return
+  if (permResult.receive !== 'granted') return 'blocked'
+
+  let settle
+  const outcome = new Promise(resolve => { settle = resolve })
+  const timer = setTimeout(() => settle('failed'), REGISTER_TIMEOUT_MS)
 
   // Add listeners BEFORE register() to avoid race condition where
   // the native platform fires the registration event synchronously
@@ -70,7 +95,7 @@ export async function initPushNotifications(userId, token) {
     currentDeviceToken = deviceToken
     const platform = Capacitor.getPlatform() // 'ios' or 'android'
     try {
-      await fetch(`${getApiBase()}/api/push/register`, {
+      const resp = await fetch(`${getApiBase()}/api/push/register`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -78,10 +103,13 @@ export async function initPushNotifications(userId, token) {
         },
         body: JSON.stringify({ token: deviceToken, platform }),
       })
+      settle(resp.ok ? 'registered' : 'failed')
     } catch {
-      // non-fatal
+      settle('failed')
     }
   })
+
+  PushNotifications.addListener('registrationError', () => settle('failed'))
 
   PushNotifications.addListener('pushNotificationActionPerformed', (notification) => {
     // Navigate using React Router to preserve SPA state
@@ -104,9 +132,21 @@ export async function initPushNotifications(userId, token) {
     }
   })
 
-  await PushNotifications.register()
+  try {
+    await PushNotifications.register()
+  } catch {
+    settle('failed')
+  }
 
-  registered = true
+  const result = await outcome
+  clearTimeout(timer)
+  if (result === 'registered') {
+    registered = true
+  } else {
+    // Leave nothing behind, so a later try starts clean.
+    await PushNotifications.removeAllListeners().catch(() => {})
+  }
+  return result
 }
 
 export async function teardownPushNotifications(token, deviceToken) {
