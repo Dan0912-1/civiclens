@@ -276,7 +276,8 @@ for (const [jurisdiction, session, urlYear, expected] of [
   ['NH', '2025', 2026, 'possible'],
   ['VA', '2026', 2027, 'possible'],
   ['VA', '2025', 2026, 'overwritten'],
-  ['FL', '2026C', 2027, 'unreadable'],
+  ['FL', '2026C', 2027, 'overwritten'],
+  ['FL', '2026 C-1', 2027, 'unreadable'],
 ]) assert.equal(overwriteVerdict({ jurisdiction, session, legiscan_bill_id: 1, url: `https://legiscan.com/${jurisdiction}/bill/AB1/${urlYear}` }), expected, `${jurisdiction} ${session} /${urlYear}`)
 assert.equal(overwriteVerdict({ jurisdiction: 'CA', session: '20252026', legiscan_bill_id: 1, url: 'https://legiscan.com/CA/bill/AB1/2027/X1' }), 'overwritten')
 assert.equal(overwriteVerdict({ jurisdiction: 'CA', session: '20252026', legiscan_bill_id: 1, url: 'https://openstates.org/ca/bills/20252026/AB1/', latest_action_date: '2027-01-01' }), 'ok')

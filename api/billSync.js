@@ -921,13 +921,16 @@ function parseSessionString(session, state) {
   // Compact codes: "2025S1", "20261E", "2026SS", "114S1".
   const code = rest.match(/^(\d?)(?:ss|es|s|e|x)(\d?)$/)
   if (code) return { start, end, special: true, specialNumber: Number(code[1] || code[2]) || null }
+  // Florida letters its special sessions: "2026A" to "2026F".
+  if (state === 'FL' && /^[a-l]$/.test(rest)) return { start, end, special: true, specialNumber: null }
   if (new RegExp(`\\b${SPECIAL_WORDS}\\b`).test(rest)) {
     return { start, end, special: true, specialNumber: specialSessionNumber(rest) }
   }
   const regular = rest.split(' ').every(w =>
     /^(?:|r|rs|r1|regular|session|legislature|legislative|general|assembly|court|council|period|\d(?:st|nd))$/.test(w)
     || (state === 'CO' && w === 'a')
-    || (state === 'AR' && /^(?:f|fiscal)$/.test(w)))
+    || (state === 'AR' && /^(?:f|fiscal)$/.test(w))
+    || (state === 'WY' && w === 'budget')) // its regular session in even years
   return regular ? { start, end, special: false, specialNumber: null } : null
 }
 
@@ -2325,6 +2328,25 @@ const URL_SYNTHESIZERS = {
   },
 }
 
+// Bill numbers restart in a special session, and most builders above name only
+// the year, so they would link to the regular session's bill with that number.
+// These carry the whole session into the link, or keep counting through a
+// legislature's special sessions.
+const SPECIAL_SESSION_LINKS = new Set(['AK', 'AL', 'AR', 'IL', 'MA', 'NE', 'TN'])
+
+/**
+ * The legislature links we can build for a bill, or [] when none can be trusted
+ * to be this bill. A session we can't read may be a special one, so it gets none.
+ */
+function builtTextLinks(bill) {
+  const build = URL_SYNTHESIZERS[bill.jurisdiction]
+  if (!build) return []
+  const safe = bill.jurisdiction === 'US' || SPECIAL_SESSION_LINKS.has(bill.jurisdiction) ||
+    (bill.jurisdiction === 'TX' && /^\d{3}$/.test(bill.session || '')) || // "892", the 89th's 2nd
+    parseSessionString(bill.session, bill.jurisdiction)?.special === false
+  return safe ? build(bill) : []
+}
+
 // The same state bill is often stored twice, once from Open States and once
 // from LegiScan, under differently worded sessions. Whether `row` is that other
 // copy of `bill`: bill numbers repeat across sessions, so the title has to
@@ -2515,7 +2537,7 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
   // the OS hybrid below if synthesis misses (amended bill, non-R00-only
   // version, or a pattern variant we don't handle).
   if (synthesizer) {
-    const synthUrls = synthesizer(bill)
+    const synthUrls = builtTextLinks(bill)
     for (const url of synthUrls) {
       const text = await fetchAndExtract(url, 'pdf', diag, run)
       if (text && text.length >= 100) {
@@ -3463,4 +3485,5 @@ export {
   laterStage,
   STATE_NAMES,
   URL_SYNTHESIZERS,
+  builtTextLinks,
 }

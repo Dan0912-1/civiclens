@@ -5,7 +5,7 @@
 // (one case talks to a server on 127.0.0.1).
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { backfillStateTexts, copyTextFromTwin, fetchBillText, hasBillWording, looksLikeErrorPage, runDailySync, URL_SYNTHESIZERS } from '../api/billSync.js'
+import { backfillStateTexts, builtTextLinks, copyTextFromTwin, fetchBillText, hasBillWording, looksLikeErrorPage, parseSessionString, runDailySync, URL_SYNTHESIZERS } from '../api/billSync.js'
 
 process.env.OPENSTATES_API_KEY = 'test-key'
 delete process.env.LEGISCAN_API_KEY
@@ -547,6 +547,34 @@ const MO_PAGE = 'HB 2000 -- EDUCATION SPONSOR: This bill allows for the creation
   assert.deepEqual(at('UT', 'hb', 100, '2027 General Session'), ['https://le.utah.gov/Session/2027/bills/introduced/HB0100.pdf'])
   assert.deepEqual(at('MO', 'hb', 2000, '2027 Regular Session'), [])
   assert.deepEqual(at('MO', 'sb', 1, '2027 Regular Session'), ['https://www.senate.mo.gov/27info/pdf-bill/intro/SB1.pdf'])
+}
+
+// Numbers restart in a special session: no link to the regular session's bill.
+const links = (jurisdiction, session, bill_type = 'hb', bill_number = 1) => builtTextLinks({ jurisdiction, session, bill_type, bill_number })
+{
+  for (const [state, regular, special] of [
+    ['FL', '2026', '2026F'], ['FL', '2026 Regular Session', '2026 4th Special Session'],
+    ['CA', '20272028', '20272028 Special Session 1'], ['CA', '2027-2028 Regular Session', '2027-2028 1st Extraordinary Session'],
+    ['TX', '2025 Regular Session', '2025 1st Special Session'], ['NC', '2027-2028 Session', '2027E1'],
+    ['OR', '2027R1', '2027S1'], ['WY', '2026 Budget Session', '2026 Special Session'], ['AZ', '58th-1st-regular', '57th-3rd-special'],
+    ['MD', '2027', '2027 Veto Session'], // unreadable, so not taken for the regular one
+  ]) {
+    assert.ok(links(state, regular).length, `${state} ${regular}`)
+    assert.deepEqual(links(state, special), [], `${state} ${special}`)
+  }
+  assert.deepEqual(parseSessionString('2026F', 'FL'), { start: 2026, end: 2026, special: true, specialNumber: null })
+  assert.equal(parseSessionString('2026F', 'GA'), null)
+
+  assert.match(links('TX', '892')[0], /tlodocs\/892\/billtext/)
+  assert.match(links('TX', '89R')[0], /tlodocs\/89R\/billtext/)
+  for (const [state, session] of [['TN', '115'], ['MA', '195th'], ['IL', '105th'], ['NE', '110'], ['AK', '35'], ['AR', '2026S1'], ['AL', '2026s1'], ['US', '120']]) {
+    assert.ok(links(state, session).length, state)
+  }
+
+  const row = bill('FL', { session: '2026F', bill_number: 1 })
+  const calls = stubFetch({ rows: [row], links: () => [html('ok.test')], hosts: HOSTS })
+  assert.ok(await fetchBillText(fakeDb([row]), row, { allowLegiscan: false }))
+  assert.deepEqual(calls.host, { 'ok.test': 1 })
 }
 
 process.stdout.write('text backfill: all checks passed\n')
