@@ -4971,12 +4971,16 @@ app.get('/api/notifications/preferences', authLimiter, async (req, res) => {
       .from('user_profiles')
       .select('email_notifications, push_notifications')
       .eq('id', user.id)
-      .single()
+      .maybeSingle()
 
-    if (error || !data) return res.json({ email_notifications: false, push_notifications: false })
+    // A failed read is an error, not "off". Only a missing row means off.
+    if (error) {
+      console.error('[notification-prefs] read failed:', error.message)
+      return res.status(500).json({ error: 'Failed to fetch preferences' })
+    }
     res.json({
-      email_notifications: data.email_notifications ?? false,
-      push_notifications: data.push_notifications ?? false,
+      email_notifications: data?.email_notifications ?? false,
+      push_notifications: data?.push_notifications ?? false,
     })
   } catch (err) {
     if (err.message === 'Unauthorized' || err.message === 'Invalid token') {
@@ -5002,9 +5006,14 @@ app.post('/api/notifications/preferences', authLimiter, async (req, res) => {
       update.push_notifications = req.body.push_notifications
     }
 
-    await supabase
+    const { error } = await supabase
       .from('user_profiles')
       .upsert(update, { onConflict: 'id' })
+
+    if (error) {
+      console.error('[notification-prefs] save failed:', error.message)
+      return res.status(500).json({ error: 'Failed to update preferences' })
+    }
 
     res.json({
       email_notifications: update.email_notifications,

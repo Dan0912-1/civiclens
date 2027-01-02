@@ -81,8 +81,10 @@ export default function Bookmarks() {
   const [bookmarks, setBookmarks] = useState([])
   const [loading, setLoading] = useState(true)
   const [showAuth, setShowAuth] = useState(false)
-  const [emailNotif, setEmailNotif] = useState(false)
-  const [pushNotif, setPushNotif] = useState(false)
+  // null = not known (still loading, or the read failed)
+  const [emailNotif, setEmailNotif] = useState(null)
+  const [pushNotif, setPushNotif] = useState(null)
+  const [prefsFailed, setPrefsFailed] = useState(false)
   // Why the push switch went back to off (blocked on the device, or the
   // device could not be registered).
   const [pushNote, setPushNote] = useState('')
@@ -96,6 +98,21 @@ export default function Bookmarks() {
 
   const { refreshing, pullProgress } = usePullToRefresh(refreshBookmarks)
 
+  const loadPrefs = useCallback(async () => {
+    setPrefsFailed(false)
+    const session = supabase ? await getSessionSafe() : null
+    const prefs = session?.access_token ? await getNotificationPrefs(session.access_token) : null
+    setEmailNotif(prefs ? prefs.email_notifications === true : null)
+    setPrefsFailed(!prefs)
+    if (!prefs) return setPushNotif(null)
+    // The push switch is about this device: it reads On only when the
+    // account has push on and this device allows notifications.
+    const wantsPush = prefs.push_notifications === true
+    const permission = wantsPush ? await pushPermissionState() : 'unavailable'
+    setPushNotif(wantsPush && (permission === 'granted' || permission === 'unavailable'))
+    setPushNote(wantsPush && permission === 'denied' ? pushBlockedNote() : '')
+  }, [])
+
   useEffect(() => {
     if (authLoading) return
     if (!user) {
@@ -106,23 +123,8 @@ export default function Bookmarks() {
       setBookmarks(bm)
       setLoading(false)
     }).catch(() => setLoading(false))
-    // Load notification preferences
-    if (supabase) {
-      getSessionSafe().then((session) => {
-        if (session?.access_token) {
-          getNotificationPrefs(session.access_token).then(async prefs => {
-            setEmailNotif(prefs.email_notifications ?? false)
-            // The switch is about this device: it reads On only when the
-            // account has push on and this device allows notifications.
-            const wantsPush = prefs.push_notifications ?? false
-            const permission = wantsPush ? await pushPermissionState() : 'unavailable'
-            setPushNotif(wantsPush && (permission === 'granted' || permission === 'unavailable'))
-            if (wantsPush && permission === 'denied') setPushNote(pushBlockedNote())
-          })
-        }
-      })
-    }
-  }, [user, authLoading])
+    loadPrefs()
+  }, [user, authLoading, loadPrefs])
 
   async function toggleEmailNotif() {
     const next = !emailNotif
@@ -184,6 +186,31 @@ export default function Bookmarks() {
     return ok ? 'removed' : 'failed'
   }
 
+  function renderSwitch(value, onClick, name) {
+    if (value === null) {
+      return prefsFailed ? (
+        <div className={styles.notifStatus} role="status">
+          Couldn't load this setting.{' '}
+          <button className={styles.retryBtn} onClick={loadPrefs}>Try again</button>
+        </div>
+      ) : (
+        <div className={styles.notifStatus}>Loading…</div>
+      )
+    }
+    return (
+      <button
+        className={styles.toggle}
+        data-on={value}
+        onClick={onClick}
+        role="switch"
+        aria-checked={value}
+        aria-label={`${name === 'push' ? 'Push' : 'Email'} notifications`}
+      >
+        <div className={styles.toggleKnob} />
+      </button>
+    )
+  }
+
   if (authLoading || loading) {
     return (
       <main className={styles.page}>
@@ -240,16 +267,7 @@ export default function Bookmarks() {
               <div className={styles.notifDesc}>Get push alerts on your phone when a saved bill changes status</div>
               {pushNote && <div className={styles.notifNote} role="alert">{pushNote}</div>}
             </div>
-            <button
-              className={styles.toggle}
-              data-on={pushNotif}
-              onClick={togglePushNotif}
-              role="switch"
-              aria-checked={pushNotif}
-              aria-label="Push notifications"
-            >
-              <div className={styles.toggleKnob} />
-            </button>
+            {renderSwitch(pushNotif, togglePushNotif, 'push')}
           </div>
         )}
         {bookmarks.length > 0 && (
@@ -258,14 +276,7 @@ export default function Bookmarks() {
               <div className={styles.notifLabel}>Email notifications</div>
               <div className={styles.notifDesc}>Get emailed when a saved bill changes status in Congress or your state legislature</div>
             </div>
-            <button
-              className={styles.toggle}
-              data-on={emailNotif}
-              onClick={toggleEmailNotif}
-              aria-label={emailNotif ? 'Disable email notifications' : 'Enable email notifications'}
-            >
-              <div className={styles.toggleKnob} />
-            </button>
+            {renderSwitch(emailNotif, toggleEmailNotif, 'email')}
           </div>
         )}
 

@@ -368,17 +368,19 @@ export async function removeBookmarks(userId, billIds) {
   return removed.every(Boolean)
 }
 
+// Returns the stored choices, or null when they couldn't be read: a failed read
+// must not look like "off".
 export async function getNotificationPrefs(token) {
   try {
     const resp = await fetch(`${getApiBase()}/api/notifications/preferences`, {
       headers: { Authorization: `Bearer ${token}` },
     })
-    if (!resp.ok) return { email_notifications: false, push_notifications: false }
+    if (!resp.ok) return null
     // await so a malformed body lands in the catch below instead of escaping
     // as an unhandled rejection.
     return await resp.json()
   } catch {
-    return { email_notifications: false, push_notifications: false }
+    return null
   }
 }
 
