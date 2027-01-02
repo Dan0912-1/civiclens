@@ -632,7 +632,7 @@ async function syncOpenStates(supabase, apiKey, options = {}) {
             bill_number: billNumber,
             title: bill.title || '',
             status: bill.latest_action_description || '',
-            status_stage: normalizeStatus(bill.classification?.[0] || '', bill.latest_action_description),
+            status_stage: normalizeStatus(bill.classification?.[0] || '', bill.latest_action_description, null, stateCode),
             latest_action: bill.latest_action_description || null,
             latest_action_date: bill.latest_action_date || null,
             origin_chamber: bill.from_organization?.classification === 'upper' ? 'Senate' : 'House',

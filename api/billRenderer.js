@@ -322,7 +322,7 @@ export function renderStateBillHtml({ state, session, type, number, row }) {
 
   const summary = (row?.crs_summary || row?.description || '').trim()
   const { label: stageLabel, note: stageNote } = row
-    ? statusLines(deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.origin_chamber || type }), row)
+    ? statusLines(deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.origin_chamber || type, state: code }), row)
     : { label: '', note: null }
   const metaDesc = summary
     ? clamp(summary, 155)

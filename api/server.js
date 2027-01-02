@@ -1133,7 +1133,7 @@ function transformLegiScanStateBill(hit, searchTerm = '') {
     searchRelevance: Number(hit.relevance) || 0,
     state: hit.state || '',
     isStateBill: true,
-    statusStage: deriveStage({ lastAction: hit.last_action || '', originChamber: chamber }),
+    statusStage: deriveStage({ lastAction: hit.last_action || '', originChamber: chamber, state: hit.state }),
   }
 }
 
@@ -2031,6 +2031,7 @@ function deriveStageFromBill(b, { storedStage, originChamber } = {}) {
     statusDesc: b.status_desc,
     lastAction: b.last_action,
     originChamber: originChamber || legiscanOrigin(b),
+    state: b.state,
   })
 }
 
@@ -2074,6 +2075,7 @@ function rowStage(row) {
     storedStage: row?.status_stage,
     lastAction: row?.latest_action,
     originChamber: row?.origin_chamber || row?.bill_type,
+    state: row?.jurisdiction,
   })
 }
 

@@ -129,7 +129,7 @@ export function buildBillView(row, explainer) {
 
   const title = (row.title || '').trim() || billLabel
   const stage = row.status_stage || row.latest_action
-    ? deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.origin_chamber || row.bill_type })
+    ? deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.origin_chamber || row.bill_type, state: row.jurisdiction })
     : ''
   // A bill whose Congress ended without it becoming law.
   const ended = isFederal

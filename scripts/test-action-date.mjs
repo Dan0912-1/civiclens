@@ -191,6 +191,38 @@ check('normalizeStatus: Florida chapter and approval actions are enacted', () =>
   assert.equal(normalizeStatus('', 'Referred to Community Affairs; Appropriations; Rules'), 'in_committee')
   assert.equal(normalizeStatus('', 'Amends chapter 163, F.S.; referred to Rules'), 'in_committee')
 })
+// Review 2, #14: steps before the governor's desk read "Signed into law".
+check('normalizeStatus: waiting for the governor is not enacted', () => {
+  for (const [text, stage] of [
+    ['Signed by the President of the Senate', 'passed_both'],
+    ['Signed by President Pro Tempore', 'passed_both'],
+    ['Signed by President and Speaker', 'passed_both'],
+    ['Senate/ signed by President/ returned to House', 'passed_both'],
+    ['(S) Signed by President', 'passed_both'],
+    ['Signed by President; to Governor', 'passed_both'],
+    ['Enacted and laid before the Governor', 'passed_both'],
+    ['PASSED TO BE ENACTED, in concurrence.', 'passed_one'],
+    ['Enacted in House', 'passed_one'],
+    ['Failed to be enacted', 'failed'],
+    ['Disapproved by the Governor', 'vetoed'],
+  ]) assert.equal(normalizeStatus('', text), stage, text)
+  // Bare, it is the U.S. President only on a federal bill.
+  assert.equal(normalizeStatus('', 'Signed by President.', 'hr'), 'enacted')
+  assert.equal(normalizeStatus('', 'Signed by President.', 'House', 'US'), 'enacted')
+  assert.equal(normalizeStatus('', 'Signed by President', 'House', 'ID'), 'passed_both')
+  assert.equal(deriveStage({ lastAction: 'Signed by President', state: 'ID' }), 'passed_both')
+})
+check('normalizeStatus: a real signing beside those steps is still enacted', () => {
+  for (const text of [
+    'Signed by the President of the Senate; signed by the Governor',
+    'Passed to be enacted; Signed by the Governor, Chapter 12 of the Acts of 2026',
+    'Enacted in House; became law without signature',
+    'Signed by the President of the United States',
+    'Enacted', 'Governor Approved by Governor', 'Line items disapproved by Governor; approved by Governor',
+    'Became law without being approved by the Governor',
+  ]) assert.equal(normalizeStatus('', text, null, text.includes('United') ? 'US' : 'MA'), 'enacted', text)
+  assert.notEqual(normalizeStatus('', 'Line items disapproved by Governor'), 'vetoed')
+})
 check('deriveStage + stageBadge: FL SB 1134 stored "introduced" reads "Signed into law"', () => {
   const stage = deriveStage({ storedStage: 'introduced', lastAction: 'Chapter No. 2026-43', originChamber: 'Senate' })
   assert.equal(stage, 'enacted')
