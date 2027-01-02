@@ -66,8 +66,6 @@ const REGISTER_TIMEOUT_MS = 15000
 //   'failed'      - allowed, but the device or our server didn't register it
 //   'unavailable' - not the native app
 export async function initPushNotifications(userId, token) {
-  if (registered) return 'registered'
-
   let Capacitor, PushNotifications
   try {
     ;({ Capacitor } = await import('@capacitor/core'))
@@ -81,6 +79,10 @@ export async function initPushNotifications(userId, token) {
   // Check if already granted (user accepted soft prompt previously)
   const check = await PushNotifications.checkPermissions()
   if (check.receive === 'denied') return 'blocked'
+
+  // Only after the check: permission can be revoked in Settings while the
+  // app stays open.
+  if (registered) return 'registered'
 
   const permResult = await PushNotifications.requestPermissions()
   if (permResult.receive !== 'granted') return 'blocked'
