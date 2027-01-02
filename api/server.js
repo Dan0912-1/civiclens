@@ -31,7 +31,7 @@ import { deriveStage, stageBadge, alignOutcomeDates, isEnactedAction, stageToWri
 import { createCrsResolver } from './crsFreshness.js'
 import { deduplicateCompanionBills } from './companionBills.js'
 import { FEED_TOPICS_MAX_WORDS, buildFeedProfile, feedBillTopics, feedCacheKey, feedReaderBlock, feedReaderHash } from './feedExplanations.js'
-import { explanationSentences, findOverreach, limitRelevance, overreachCorrection, overreachLabel, repairOverreach } from './personalizeGuards.js'
+import { explanationSentences, findOverreach, findPartisanWording, limitRelevance, overreachLabel, settleDraft } from './personalizeGuards.js'
 import { loadPDFParse } from './pdfLoader.js'
 import {
   ASK_TOTAL_DEADLINE_MS, ASK_GROQ_TIMEOUT_MS, ASK_MAX_ATTEMPTS, ASK_LIVE_TEXT_TIMEOUT_MS,
@@ -3540,8 +3540,9 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
       const billLabel = identity
       let lastError = null
       // Set when a draft claimed something about the reader the profile
-      // doesn't say (personalizeGuards.js); the next attempt is told why.
-      let overreachFix = null
+      // doesn't say, or took a side (personalizeGuards.js settleDraft); the
+      // next attempt is told why.
+      const fixes = {}
       // Same, for a draft that promised new money the bill doesn't provide.
       let fundingFix = null
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
@@ -3553,7 +3554,7 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
           // (recordAnthropicSuccess for Haiku, recordGroqSuccess for Groq).
           // Don't re-count here — it would double-charge Haiku and charge
           // Groq against the Anthropic hourly cap.
-          const llmResult = await callLLM({ system: systemPrompt, userPrompt: withCorrections(userPrompt, fundingFix, overreachFix), timeoutMs: 30000 })
+          const llmResult = await callLLM({ system: systemPrompt, userPrompt: withCorrections(userPrompt, fundingFix, fixes.overreach, fixes.partisan), timeoutMs: 30000 })
 
           // Schema-validate before caching. A missing headline / summary /
           // relevance is worse than a retry — we'd poison the cache for every
@@ -3563,15 +3564,11 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
           // Dates are checked against the text the model saw plus the
           // bill's own action metadata (an effective date can come from there).
           const overreach = findOverreach(parsed, norm, { sourceText: `${billContent || ''}\n${latestActionPromptLines(trustedBill)}`, bill: trustedBill, stage: outcomeBucket(trustedBill), today: todayIso() })
-          if (overreach.length) {
-            if (!overreachFix) {
-              overreachFix = overreachCorrection(overreach)
-              console.warn(`[personalize] ${identity}: overreach (${overreach.map(overreachLabel).join(',')}), regenerating`)
-              continue
-            }
-            repairOverreach(parsed, overreach)
-            console.warn(`[personalize] ${identity}: removed ${overreach.length} overreaching sentence(s)`)
-          }
+          const findPartisan = draft => findPartisanWording(draft, `${trustedBill.title}\n${billContent || ''}`, { stage: outcomeBucket(trustedBill) })
+          const flagged = [...overreach, ...findPartisan(parsed)].map(overreachLabel).join(',')
+          const verdict = settleDraft(parsed, { overreach, findPartisan, fixes, canRetry: attempt < MAX_RETRIES })
+          if (verdict !== 'ok') console.warn(`[personalize] ${identity}: ${flagged}, ${verdict === 'retry' ? 'regenerating' : 'removed or reworded'}`)
+          if (verdict === 'retry') continue
           limitRelevance(parsed, profile)
           // The model's URLs are untrusted — replace them with links built from
           // this bill's own identity so a state bill can never point a student
@@ -3818,7 +3815,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
 
     const MAX_RETRIES = 4
     let lastError = null
-    let overreachFix = null
+    const fixes = {}
     let fundingFix = null
     // Fail-open helper — wraps buildFallbackAnalysis with consistent metrics
     // logging so ops can count how often we're serving generic content.
@@ -3839,7 +3836,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
       }
       try {
         // See /api/personalize: callLLM handles provider-correct accounting.
-        const llmResult = await callLLM({ system: systemPrompt, userPrompt: withCorrections(userPrompt, fundingFix, overreachFix), timeoutMs: 30000 })
+        const llmResult = await callLLM({ system: systemPrompt, userPrompt: withCorrections(userPrompt, fundingFix, fixes.overreach, fixes.partisan), timeoutMs: 30000 })
 
         const parsed = validatePersonalizeShape(extractJson(llmResult.text))
         validateFundingClaims(parsed, billContent)
@@ -3847,15 +3844,11 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         // feed path that's state, age range and interests only, so "student",
         // "your job" and the like are never backed here (QA, CT HB 5323).
         const overreach = findOverreach(parsed, feedProfile, { sourceText: `${billContent || ''}\n${latestActionPromptLines(trustedBill)}`, bill: trustedBill, stage: outcomeBucket(trustedBill), today: todayIso(), exactAgeUnknown: true })
-        if (overreach.length) {
-          if (!overreachFix) {
-            overreachFix = overreachCorrection(overreach)
-            console.warn(`[batch] ${billId}: overreach (${overreach.map(overreachLabel).join(',')}), regenerating`)
-            continue
-          }
-          repairOverreach(parsed, overreach)
-          console.warn(`[batch] ${billId}: removed ${overreach.length} overreaching sentence(s)`)
-        }
+        const findPartisan = draft => findPartisanWording(draft, `${trustedBill.title}\n${billContent || ''}`, { stage: outcomeBucket(trustedBill) })
+        const flagged = [...overreach, ...findPartisan(parsed)].map(overreachLabel).join(',')
+        const verdict = settleDraft(parsed, { overreach, findPartisan, fixes, canRetry: attempt < MAX_RETRIES })
+        if (verdict !== 'ok') console.warn(`[batch] ${billId}: ${flagged}, ${verdict === 'retry' ? 'regenerating' : 'removed or reworded'}`)
+        if (verdict === 'retry') continue
         // Feed path intentionally does NOT run limitRelevance. The stripped
         // profile has no employment / family / career signal to adjust against,
         // so the function would just emit a bucket-average "lie" relevance

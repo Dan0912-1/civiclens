@@ -437,8 +437,10 @@ export const NEUTRALITY_RULES = [
 const HEDGED_ENDING = /(?:\b(?:whether(?:\s+or\s+not)?|if)\s+|\b(?:whether|if)\s+(?:it|this|the\s+bill|this\s+bill|the\s+law)\s+(?:is|was|will\s+be|would\s+be)\s+)$/i
 
 // Returns the first rule the text breaks, or null. `source` is the bill
-// title plus the bill content the model was shown.
-export function findNeutralityViolation(text, source = '') {
+// title plus the bill content the model was shown. `allow(rule, match)`, when
+// given, can excuse one match (personalizeGuards.js findPartisanWording); the
+// rest of the text is still checked.
+export function findNeutralityViolation(text, source = '', { allow = null } = {}) {
   const body = String(text || '')
   if (!body) return null
   const haystack = String(source || '').toLowerCase()
@@ -447,6 +449,7 @@ export function findNeutralityViolation(text, source = '') {
     for (const match of body.matchAll(re)) {
       if (rule.exemptIfInSource && haystack.includes(match[0].toLowerCase())) continue
       if (rule.hedgeable && HEDGED_ENDING.test(body.slice(Math.max(0, match.index - 40), match.index))) continue
+      if (allow?.(rule, match)) continue
       return { id: rule.id, describe: rule.describe, match: match[0] }
     }
   }

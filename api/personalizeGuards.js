@@ -18,6 +18,8 @@
 // The caller regenerates once with overreachCorrection(); if the same thing
 // comes back, repairOverreach() takes the sentences out.
 
+import { findNeutralityViolation, neutralityCorrection } from './billQuestions.js'
+
 const FIELDS = ['headline', 'summary', 'if_it_passes', 'if_it_fails']
 
 const SCHOOL_WORDS = /\b(?:student|school|college|university|class(?:es)?|classmates?|grade\s*\d|freshman|sophomore|junior|senior|homeschool)/i
@@ -417,7 +419,7 @@ const EMPTY_FIELD_ENACTED = {
   if_it_fails: 'Before this law, the earlier rules on this applied.',
 }
 export function repairOverreach(parsed, found) {
-  const enacted = found.some(f => f.kind === 'tense')
+  const enacted = found.some(f => f.kind === 'tense' || f.stage === 'enacted')
   for (const field of FIELDS) {
     const mine = found.filter(f => f.field === field && f.sentence)
     if (!mine.length || typeof parsed[field] !== 'string') continue
@@ -439,6 +441,122 @@ export function repairOverreach(parsed, found) {
     parsed.summary = `${parsed.summary.trim()} ${impersonal.line}`
   }
   return parsed
+}
+
+// ─── One-sided or partisan wording ───────────────────────────────────────────
+// Ask's neutrality screen (billQuestions.js), applied to explanations. Ask
+// answers one question and can avoid these words altogether; an explanation
+// reports what a bill does and who says what, so the screen alone flagged
+// "Supporters say the bill is needed; opponents say it is unfair", "you must
+// vote in person" and "assault on a police officer". Those uses are excused
+// below. A verdict, a prediction, advice, a loaded label or one party's view
+// standing alone is still caught.
+const PRO_SIDE = '(?:supporters|proponents|backers|advocates)'
+const CON_SIDE = '(?:opponents|critics|skeptics|detractors)'
+const GROUP = '(?:\\s+(?:lawmakers|leaders|members|senators|representatives|sponsors))?'
+const REPUBLICANS = `(?:republicans?${GROUP})`
+const DEMOCRATS = `(?:democrat(?:s|ic)?${GROUP})`
+const SAYS = '(?:says?|said|argued?|argues|contends?|claims?|believes?|calls?|called|warns?)'
+const ON_BILL = '(?:it|(?:the|this)\\s+(?:bill|measure|proposal|law|change)|for|against|yes|no)'
+const TAKES = `(?:supports?|supported|opposed?|opposes|backed|favor(?:ed)?|voted)\\s+${ON_BILL}`
+const COUNT = '(?:(?:\\d+|an?|one|two|three|four|five|six|some|most|many|other)\\s+)?'
+const re = src => new RegExp(src, 'i')
+const speaks = side => re(`\\b${side}\\b[^.;]{0,60}?\\b${SAYS}\\b`)
+const SPEAKS = { pro: speaks(PRO_SIDE), con: speaks(CON_SIDE), rep: speaks(REPUBLICANS), dem: speaks(DEMOCRATS) }
+const ANY_SPEAKER = speaks(`(?:${PRO_SIDE}|${CON_SIDE}|${REPUBLICANS}|${DEMOCRATS})`)
+const SPEAKS_NEXT = re(`^[^.;]{0,60}?\\b${SAYS}\\b`)
+const NAMES_REPUBLICANS = re(`\\b${REPUBLICANS}\\b`)
+const NAMES_DEMOCRATS = re(`\\b${DEMOCRATS}\\b`)
+// "Democrats and Republicans", "212 Republicans and 6 Democrats"
+const PARTIES_TOGETHER = re(`\\b(?:${REPUBLICANS}\\s+and\\s+${COUNT}${DEMOCRATS}|${DEMOCRATS}\\s+and\\s+${COUNT}${REPUBLICANS})\\b`)
+const REPUBLICANS_TAKE = re(`\\b${REPUBLICANS}\\s+${TAKES}\\b`)
+const DEMOCRATS_TAKE = re(`\\b${DEMOCRATS}\\s+${TAKES}\\b`)
+const CLAUSE_BREAK = /[.;]\s+|,?\s+(?:but|while|whereas|so|because|though|although)\s+|,\s+(?:and|yet)\s+/i
+
+// Both sides get to speak in this field, and this match is one of them talking.
+function bothSidesReported(field, before, after) {
+  if (!(SPEAKS.pro.test(field) && SPEAKS.con.test(field)) && !(SPEAKS.rep.test(field) && SPEAKS.dem.test(field))) return null
+  return { quoted: ANY_SPEAKER.test(before.split(CLAUSE_BREAK).pop()), speaking: SPEAKS_NEXT.test(after) }
+}
+
+function neutralUse(rule, match, sentence, field, source) {
+  const before = sentence.slice(0, match.index)
+  const after = sentence.slice(match.index + match[0].length)
+  const sides = bothSidesReported(field, before, after)
+  switch (rule.id) {
+    case 'party_reference':
+      if (!/republican|democrat/i.test(match[0])) return false
+      return PARTIES_TOGETHER.test(sentence)
+        || (REPUBLICANS_TAKE.test(sentence) && DEMOCRATS_TAKE.test(sentence))
+        || !!(sides?.speaking && NAMES_REPUBLICANS.test(field) && NAMES_DEMOCRATS.test(field))
+    case 'evaluates_bill':
+      return !!sides?.quoted
+        // The bill's own finding, or a test it sets ("must show that the change is fair").
+        || /\b(?:bill|text|findings)\s+(?:says?|states?|finds?|declares?)\s+(?:that\s+)?$/i.test(before)
+        || /\b(?:to|must|shall)\s+(?:show|prove|certify|determine|find)\s+that\s+$/i.test(before)
+    case 'loaded_language': {
+      if (sides?.quoted) return true
+      const word = match[0].toLowerCase()
+      // The crime, not the figure of speech.
+      if (/^assault/.test(word)) return /^\s+(?:(?:an?|any|another)\s+)?(?:[\w-]+\s+){0,2}?(?:officers?|workers?|persons?|people|employees?|nurses?|teachers?|students?|staff|child(?:ren)?|drivers?|firefighters?)\b/i.test(after)
+      if (/^handout/.test(word)) return /\b(?:printed|paper|written|classroom)\s+$/i.test(before)
+      // The bill uses the word in another form ("extremism", "extremists").
+      const root = word.match(/^(extrem|commun|social|fasc)is[mt]s?$/)?.[1]
+      return !!root && new RegExp(`\\b${root}is[mt]`, 'i').test(source)
+    }
+    case 'advice_to_take_side':
+      // A rule the bill or current law sets, not advice about the bill.
+      return (/vote$/i.test(match[0]) && /^\s+(?:in\s+person|by\s+(?:mail|absentee)|at\s+|early\b|absentee\b)/i.test(after))
+        || (/stop$/i.test(match[0]) && /^\s+(?:at|for|when|using|driving)\b/i.test(after))
+        || (/support$/i.test(match[0]) && /^\s+(?:yourself|(?:your|a)\s+(?:family|child(?:ren)?|spouse))\b/i.test(after))
+        || (/back$/i.test(match[0]) && /^\s+up\b/i.test(after))
+    case 'predicts_outcome':
+      // Students or bridges, not the bill.
+      return /\bto\s+(?:pass|fail)$/i.test(match[0]) && /^\s+(?:an?|the|their|its)\s+(?:[\w-]+\s+)?(?:class|course|grade|test|exam|inspection|audit)\b/i.test(after)
+    default:
+      return false
+  }
+}
+
+/**
+ * The sentences that take a side, in findOverreach's shape so repairOverreach
+ * can remove them. `source` is the bill title plus the content the model saw.
+ */
+export function findPartisanWording(parsed, source = '', { stage } = {}) {
+  const found = []
+  for (const field of FIELDS) {
+    const text = String(parsed?.[field] || '')
+    for (const sentence of explanationSentences(text)) {
+      const v = findNeutralityViolation(sentence, source, { allow: (rule, match) => neutralUse(rule, match, sentence, text, source) })
+      if (v) found.push({ field, sentence, kind: 'neutrality', reason: v.id, match: v.match, describe: v.describe, stage })
+    }
+  }
+  return found
+}
+
+function partisanCorrection(found) {
+  return `${neutralityCorrection(found[0])} Wording to replace: ${found.slice(0, 6).map(f => JSON.stringify(f.sentence)).join('; ')}. Describe only what the bill does.`
+}
+
+/**
+ * What to do with a draft, given its overreach findings and a function that
+ * returns its partisan ones. `fixes` ({ overreach, partisan }) lasts for all
+ * of one explanation's attempts and holds the notes for the next prompt.
+ * Each check gets one regenerate if an attempt is left (`canRetry`); after
+ * that its sentences come out. Returns 'retry', 'repaired' or 'ok'.
+ */
+export function settleDraft(parsed, { overreach, findPartisan, fixes, canRetry }) {
+  let partisan = findPartisan(parsed)
+  if (!overreach.length && !partisan.length) return 'ok'
+  if (canRetry && ((overreach.length && !fixes.overreach) || (partisan.length && !fixes.partisan))) {
+    if (overreach.length) fixes.overreach = overreachCorrection(overreach)
+    if (partisan.length) fixes.partisan = partisanCorrection(partisan)
+    return 'retry'
+  }
+  repairOverreach(parsed, [...overreach, ...partisan])
+  // Taking a sentence out can leave the other side's view standing alone.
+  while ((partisan = findPartisan(parsed)).length) repairOverreach(parsed, partisan)
+  return 'repaired'
 }
 
 // ─── Relevance post-processing ────────────────────────────────────────────

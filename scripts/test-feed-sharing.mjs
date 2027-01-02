@@ -263,6 +263,23 @@ for (const [bill, word] of [[ct, 'amendedword'], [ctNoId, 'laterword']]) {
   }
 }
 
+// A one-sided draft is regenerated once with a note, then loses the sentence.
+// A clean one costs one call.
+const sided = draft({ summary: 'This bill is good for families. It applies in Connecticut, where you live.' })
+for (const [i, path] of ['/personalize', '/personalize-batch'].entries()) {
+  const fresh = ['NY', 'TX', 'OH'].map(state => reader({ state, age: String(30 + 15 * i) }))
+  drafts = [sided, draft()]
+  assert.doesNotMatch((await ask(path, fed, fresh[0])).summary, /good for families/)
+  assert.equal(prompts.length, 2)
+  assert.match(prompts[1], /CORRECTION: .*judging whether the bill is good/)
+  drafts = [sided, sided]
+  assert.equal((await ask(path, fed, fresh[1])).summary, 'It applies in Connecticut, where you live.')
+  assert.equal(prompts.length, 2)
+  drafts = [draft()]
+  await ask(path, fed, fresh[2])
+  assert.equal(prompts.length, 1)
+}
+
 Date.now = realNow
 log('[test-feed-sharing] passed')
 process.exit(0)
