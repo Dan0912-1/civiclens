@@ -497,7 +497,7 @@ export function AuthProvider({ children }) {
     cacheSession(null)
     syncedUserRef.current = null
     clearLocalUserState()
-    resetPushState()
+    const deviceToken = resetPushState()
     // Tell peer tabs immediately so they also drop state without waiting on
     // the local teardown to finish.
     broadcastAuthChange('SIGNED_OUT')
@@ -518,7 +518,7 @@ export function AuthProvider({ children }) {
         const accessToken = session?.access_token
         if (accessToken) {
           await Promise.race([
-            teardownPushNotifications(accessToken),
+            teardownPushNotifications(accessToken, deviceToken),
             new Promise((r) => setTimeout(r, 2000)),
           ])
         }

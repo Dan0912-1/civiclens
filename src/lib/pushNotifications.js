@@ -173,8 +173,12 @@ export async function teardownPushNotifications(token, deviceToken) {
   currentDeviceToken = null
 }
 
-// Reset listener state on sign-out (even without device token)
+// Reset listener state on sign-out (even without device token). Returns the
+// device token it forgets, which teardownPushNotifications needs to remove
+// this device from the signed-out user's account.
 export function resetPushState() {
+  const deviceToken = currentDeviceToken
   registered = false
   currentDeviceToken = null
+  return deviceToken
 }
