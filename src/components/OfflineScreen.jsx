@@ -122,7 +122,7 @@ export default function OfflineScreen() {
     <div className={styles.banner}>
       <span className={styles.text}>
         <Icon name="alert" size={18} className={styles.icon} />
-        You're offline. Showing cached content.
+        You're offline. Some things may not load.
       </span>
       <button
         className={styles.dismiss}
