@@ -91,7 +91,7 @@ import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE,
 import { searchLocalBills } from './billBrowse.js'
 import { validateFundingClaims } from './personalizationValidation.js'
 import { cleanShareDrafts } from './sharePostGuards.js'
-import { isBillCacheStale } from './billCacheFreshness.js'
+import { billRefreshReason, createRefreshLimiter, DAILY_OPEN_REFRESHES, DAILY_SAVED_REFRESHES } from './billCacheFreshness.js'
 import { representativesFor } from './representatives.js'
 import { classifyActionDate, todayIso } from '../src/lib/actionDate.js'
 import { stripMarginLineNumbers } from '../src/lib/billText.js'
@@ -981,7 +981,7 @@ async function getBillCacheFromSupabase(cacheKey) {
   try {
     const { data, error } = await supabase
       .from('bill_cache')
-      .select('bill_data, change_hash, session_id')
+      .select('bill_data, change_hash, session_id, updated_at')
       .eq('cache_key', cacheKey)
       .single()
     if (error || !data) return null
@@ -1027,24 +1027,35 @@ async function currentBillChangeHash(legiscanId) {
 // from it lives under `bill-detail-ls-<id>` (GET /api/bill/...?legiscan_id=).
 // Requests for the same bill that are in flight together share one lookup and
 // at most one LegiScan call: a class opening an uncached bill spends one query.
-function cachedGetBill(legiscanId) {
-  return dedup(`getbill-${legiscanId}`, () => lookUpBill(legiscanId))
+// `knownHash` is the bill's change_hash from a getMasterList the caller just
+// made. With it, the call rejects rather than return a copy it knows is old.
+function cachedGetBill(legiscanId, knownHash = null) {
+  return dedup(`getbill-${legiscanId}-${knownHash || ''}`, () => lookUpBill(legiscanId, knownHash))
 }
 
-async function lookUpBill(legiscanId) {
+const allowOpenRefresh = createRefreshLimiter({ max: DAILY_OPEN_REFRESHES, oncePerBill: true })
+const allowSavedRefresh = createRefreshLimiter({ max: DAILY_SAVED_REFRESHES })
+
+async function lookUpBill(legiscanId, knownHash) {
   const cacheKey = `bill-ls-${legiscanId}`
 
   // L1: in-memory
   const memCached = getCache(cacheKey)
-  if (memCached) { lsMetrics.cacheHitL1++; return memCached }
+  if (memCached && (!knownHash || memCached.bill?.change_hash === knownHash)) { lsMetrics.cacheHitL1++; return memCached }
 
-  // L2: Supabase persistent. No expiry: the copy stands until the bill's
-  // change_hash moves.
+  // L2: Supabase persistent. The copy stands until the bill's change_hash
+  // moves. With no hash to compare (federal bills), it lasts a day.
   const dbCached = await getBillCacheFromSupabase(cacheKey)
   let currentHash = null
   if (dbCached?.bill_data) {
     currentHash = await currentBillChangeHash(legiscanId)
-    if (!isBillCacheStale(dbCached, currentHash)) {
+    let reason = billRefreshReason(dbCached, { catalogHash: currentHash, knownHash })
+    // These two stop with the rest of the background work at 85% of the month.
+    if (reason === 'age' && (legiscanMonthlyUsage().alert85 || !allowOpenRefresh(legiscanId))) reason = null
+    if (reason === 'known' && (legiscanMonthlyUsage().alert85 || !allowSavedRefresh(legiscanId))) {
+      throw new Error("today's LegiScan refreshes for saved bills are spent, trying again tomorrow")
+    }
+    if (!reason) {
       lsMetrics.cacheHitL2++
       setCache(cacheKey, dbCached.bill_data)
       return dbCached.bill_data
@@ -1057,7 +1068,7 @@ async function lookUpBill(legiscanId) {
   try {
     data = await legiscanRequest('getBill', { id: legiscanId })
   } catch (err) {
-    if (!dbCached?.bill_data) throw err
+    if (!dbCached?.bill_data || knownHash) throw err
     // An old copy beats an error page. L1 holds it for an hour before retrying.
     console.error(`[bill_cache] Refresh failed for ${legiscanId}, serving stored copy:`, err.message)
     setCache(cacheKey, dbCached.bill_data)
@@ -1065,7 +1076,7 @@ async function lookUpBill(legiscanId) {
   }
 
   // Store in both layers (capture change_hash and session_id for bookmark cron)
-  const changeHash = currentHash || data.bill?.change_hash || ''
+  const changeHash = currentHash || knownHash || data.bill?.change_hash || ''
   const sessionId = data.bill?.session_id || data.bill?.session?.session_id || null
   setCache(cacheKey, data)
   setBillCacheToSupabase(cacheKey, data, changeHash, sessionId) // fire-and-forget
@@ -5180,11 +5191,12 @@ async function checkBillUpdates() {
 
   // 3c. Fetch only changed/unknown bills via getBill
   const currentStatuses = new Map()
+  const notFetched = new Set() // legiscanIds to try again tomorrow
   for (const [billId, billInfo] of uniqueBills) {
     const legiscanId = billInfo.legiscan_bill_id
     if (!legiscanId || !changedBillIds.has(legiscanId)) continue
     try {
-      const data = await cachedGetBill(legiscanId)
+      const data = await cachedGetBill(legiscanId, masterListHashes.get(String(legiscanId)))
       const b = data.bill
       const stage = deriveStageFromBill(b)
       const stageLabels = {
@@ -5206,6 +5218,7 @@ async function checkBillUpdates() {
       })
       await new Promise(r => setTimeout(r, 200)) // rate limit
     } catch (err) {
+      notFetched.add(String(legiscanId))
       console.error(`[cron] Failed to fetch bill ${billId}:`, err.message)
     }
   }
@@ -5264,7 +5277,8 @@ async function checkBillUpdates() {
   // writing bm.last_known_action back would undo the action just stored.
   for (const bm of bookmarks) {
     const legiscanId = bm.bill_data?.bill?.legiscan_bill_id
-    if (!legiscanId) continue
+    // Storing the new hash for a bill we couldn't read would hide its change.
+    if (!legiscanId || notFetched.has(String(legiscanId))) continue
     const currentHash = masterListHashes.get(String(legiscanId))
     if (currentHash && !bm.change_hash) {
       bookmarkUpdates.push({ id: bm.id, change_hash: currentHash })
