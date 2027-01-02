@@ -146,4 +146,104 @@ assert.equal(explanationIsProvisional({ lookupFailed: true, version: 'descriptio
 assert.equal(explanationIsProvisional({ lookupFailed: true }, { ...none, crs: true }), false)
 assert.equal(explanationIsProvisional(null, none), false)
 
-console.log('[test-feed-sharing] passed')
+// ─── the real endpoints, against a stand-in database and AI ─────────────────
+// Every outgoing request is answered here; nothing leaves the machine.
+const PORT = process.env.FEED_TEST_PORT || '3098'
+Object.assign(process.env, {
+  PORT, NODE_ENV: 'test', SUPABASE_URL: 'http://db.test', SUPABASE_SERVICE_KEY: 'x', GROQ_API_KEY: 'x',
+  ANTHROPIC_API_KEY: '', LEGISCAN_API_KEY: '', CONGRESS_API_KEY: '', OPENSTATES_API_KEY: '', RESEND_API_KEY: '', FCM_SERVICE_ACCOUNT: '', SENTRY_DSN: '',
+})
+const tables = { bills: [], bill_text_cache: [], personalization_cache: [] }
+const prompts = []
+let drafts = []
+const draft = (over = {}) => ({
+  headline: 'Schools would post lunch menus', summary: 'Schools would post lunch menus online. It applies in Connecticut, where you live.',
+  if_it_passes: 'Schools must post menus.', if_it_fails: 'Schools keep choosing whether to post menus.', relevance: 3, topic_tag: 'Education', civic_actions: [], ...over,
+})
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+const realFetch = globalThis.fetch
+globalThis.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url || input)
+  if (url.hostname === '127.0.0.1') return realFetch(input, init)
+  if (url.hostname === 'api.groq.com') {
+    prompts.push(JSON.parse(init.body).messages[1].content)
+    return json({ choices: [{ message: { content: JSON.stringify(drafts.shift() || draft()) } }] })
+  }
+  if (url.hostname !== 'db.test') return json({}, 503)
+  const table = url.pathname.split('/').pop()
+  if ((init.method || 'GET') !== 'GET') {
+    if (table === 'personalization_cache') tables[table].push(...[JSON.parse(init.body)].flat())
+    return json([], 201)
+  }
+  let rows = tables[table] || []
+  for (const [column, filter] of url.searchParams) {
+    const [, op, value] = filter.match(/^(eq|in)\.(.*)$/) || []
+    if (!op) continue
+    const wanted = op === 'eq' ? [value] : value.replace(/^\(|\)$/g, '').split(',').map(v => v.replace(/^"|"$/g, ''))
+    rows = rows.filter(r => wanted.includes(String(r[column])))
+  }
+  if (!new Headers(init.headers).get('accept')?.includes('pgrst.object')) return json(rows)
+  return rows.length ? json(rows[0]) : json({ code: 'PGRST116', message: 'no rows' }, 406)
+}
+const log = console.log
+console.log = console.warn = () => {}
+await import('../api/server.js')
+process.on('uncaughtException', () => process.exit(1)) // the server only logs it
+const base2 = `http://127.0.0.1:${PORT}/api`
+for (let i = 0; i < 50; i++) { try { await realFetch(`${base2}/version`); break } catch { await new Promise(r => setTimeout(r, 100)) } }
+const post = async (path, body) => {
+  const resp = await realFetch(`${base2}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  return { status: resp.status, body: await resp.json() }
+}
+// Moves the clock the in-memory caches read.
+const realNow = Date.now
+let skew = 0
+Date.now = () => realNow() + skew
+const minutes = n => { skew += n * 60000 }
+const textOf = (word, n = 80) => `Each school shall post its ${word} menu online. ${Array(n).fill(word).join(' ')}.`
+const setText = (r, word, n, version = r.text_version) => Object.assign(r, { full_text: textOf(word, n), text_word_count: textOf(word, n).split(/\s+/).length, text_version: version })
+
+const fedRow = setText({ id: 1, congress_bill_id: '119-hr-50', jurisdiction: 'US', bill_type: 'hr', bill_number: 50, title: 'School Menu Act', latest_action: 'Referred to committee', latest_action_date: '2026-02-03' }, 'oldword', 80, 'Introduced')
+const ctRow = setText({ id: 2, legiscan_bill_id: 900, jurisdiction: 'CT', bill_type: 'hb', bill_number: 5001, session: '2026', title: 'An Act Concerning Menus', latest_action: 'Referred to committee', latest_action_date: '2026-02-03' }, 'oldword', 80, 'scraped_pdf')
+tables.bills.push(fedRow, ctRow)
+tables.bill_text_cache.push(
+  { cache_key: 'bt-119-hr-50', bill_text: textOf('staleword'), word_count: 89, version: 'Introduced' },
+  { cache_key: 'bt-ls-900', bill_text: textOf('staleword'), word_count: 89, version: 'Introduced' },
+  { cache_key: 'bt-119-hr-51', bill_text: textOf('onlycopy'), word_count: 89, version: 'Introduced' },
+)
+const fed = { type: 'hr', number: 50, congress: 119, title: 'School Menu Act', latestAction: 'Referred to committee', statusStage: 'in_committee' }
+const ct = { type: 'hb', number: 5001, congress: 0, state: 'CT', isStateBill: true, session: '2026', legiscan_bill_id: 900, title: 'An Act Concerning Menus', latestAction: 'Referred to committee', statusStage: 'in_committee' }
+const ask = async (path, bill, profile = reader()) => {
+  profile = { ...profile, employment: 'part_time' }
+  prompts.length = 0
+  const r = await post(path, path.endsWith('batch') ? { bills: [bill], profile } : { bill, profile })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  return path.endsWith('batch') ? Object.values(r.body.results)[0].analysis : r.body.analysis
+}
+
+// "Read full text" and the prompts use our row, not the older cached copy.
+const fullText = async path => (await realFetch(`${base2}/bill/${path}`)).json()
+assert.match((await fullText('119/hr/50/text')).text, /oldword/)
+assert.match((await fullText('0/hb/5001/text?legiscan_id=900')).text, /oldword/)
+assert.match((await fullText('119/hr/51/text')).text, /onlycopy/, 'the cached copy is still used when the row has none')
+for (const bill of [fed, ct]) {
+  await ask('/personalize-batch', bill)
+  assert.match(prompts[0], /oldword/)
+  assert.doesNotMatch(prompts[0], /staleword/)
+}
+// The text held in memory outlives the tag's hour. A new version must not be
+// explained from it and saved under the new version's tag.
+minutes(61)
+await ask('/personalize-batch', fed) // cached explanation: reads the tag, not the text
+assert.equal(prompts.length, 0)
+minutes(50)
+await ask('/personalize', fed, reader({ age: '30' })) // another reader: loads the text
+setText(fedRow, 'newword', 80, 'Engrossed in House')
+minutes(11) // the tag has expired, the text hasn't
+await ask('/personalize', fed)
+assert.match(prompts[0], /newword/)
+assert.doesNotMatch(prompts[0], /oldword/)
+
+Date.now = realNow
+log('[test-feed-sharing] passed')
+process.exit(0)

@@ -2764,9 +2764,9 @@ app.get('/api/representatives', billDetailLimiter, async (req, res) => {
 
 // Serve the full bill text from our own storage so the "Read full bill text"
 // button can render in-app instead of punting users out to Congress.gov or
-// LegiScan. Checks bill_text_cache first (the persistent cache populated by
-// the personalization pipeline) then falls back to bills.full_text (populated
-// by the scrapers). Returns 404 when we don't have the text locally so the
+// LegiScan. Our bills row first: the nightly sync keeps it current, while
+// bill_text_cache is written once and never refreshed, so it's only for bills
+// whose row has no text. Returns 404 when we don't have the text locally so the
 // client can degrade to the external link.
 app.get('/api/bill/:congress/:type/:number/text', billDetailLimiter, async (req, res) => {
   if (!supabase) return res.status(503).json({ error: 'Storage unavailable' })
@@ -2774,21 +2774,7 @@ app.get('/api/bill/:congress/:type/:number/text', billDetailLimiter, async (req,
   const legiscanId = req.query.legiscan_id
 
   try {
-    // 1) bill_text_cache — keyed the same way the personalization path keys it
-    const cacheKey = legiscanId
-      ? `bt-ls-${legiscanId}`
-      : `bt-${congress}-${type.toLowerCase()}-${number}`
-    const cached = await getBillTextFromSupabase(cacheKey)
-    if (cached?.bill_text && cached.bill_text.length > 200) {
-      return res.json({
-        text: cached.bill_text,
-        wordCount: cached.word_count || cached.bill_text.split(/\s+/).length,
-        version: cached.version || '',
-        source: 'cache',
-      })
-    }
-
-    // 2) bills.full_text (scrapers write here for state + selected federal bills)
+    // 1) bills.full_text
     const q = supabase
       .from('bills')
       .select('full_text, text_version, text_word_count')
@@ -2802,6 +2788,20 @@ app.get('/api/bill/:congress/:type/:number/text', billDetailLimiter, async (req,
         wordCount: data.text_word_count || data.full_text.split(/\s+/).length,
         version: data.text_version || '',
         source: 'bills',
+      })
+    }
+
+    // 2) bill_text_cache — keyed the same way the personalization path keys it
+    const cacheKey = legiscanId
+      ? `bt-ls-${legiscanId}`
+      : `bt-${congress}-${type.toLowerCase()}-${number}`
+    const cached = await getBillTextFromSupabase(cacheKey)
+    if (cached?.bill_text && cached.bill_text.length > 200) {
+      return res.json({
+        text: cached.bill_text,
+        wordCount: cached.word_count || cached.bill_text.split(/\s+/).length,
+        version: cached.version || '',
+        source: 'cache',
       })
     }
 
@@ -3062,6 +3062,17 @@ function textTag(row) {
   if (!row) return '0'
   return crypto.createHash('md5').update(`${row.text_version || ''}|${row.title || ''}`).digest('hex').slice(0, 8)
 }
+// fetchBillContent holds a bill's text in memory for an hour, on its own
+// clock. When a fresh tag shows the stored text has changed since, that copy
+// goes: otherwise the old text is explained and saved under the new tag for
+// 30 days.
+function dropOutdatedTextMemo(bill, tag) {
+  const type = String(bill.type || '').toLowerCase().replace(/\./g, '')
+  for (const key of [`bt-ls-${bill.legiscan_bill_id}`, `bt-${bill.congress}-${type}-${bill.number}`]) {
+    const memo = getCache(key)
+    if (memo && memo.textTag !== tag) cache.delete(key)
+  }
+}
 async function textVersionTags(bills) {
   const tags = new Map()
   const missing = { legiscan_bill_id: new Map(), congress_bill_id: new Map() }
@@ -3071,7 +3082,7 @@ async function textVersionTags(bills) {
     if (memo) { tags.set(identity, memo); continue }
     const look = textTagLookupKey(bill)
     if (!look) { tags.set(identity, '0'); continue }
-    missing[look.column].set(look.value, identity)
+    missing[look.column].set(look.value, { identity, bill })
   }
   if (supabase) {
     await Promise.all(Object.entries(missing).map(async ([column, ids]) => {
@@ -3082,9 +3093,11 @@ async function textVersionTags(bills) {
           .in(column, [...ids.keys()])
         if (error) throw error
         for (const row of data || []) {
-          const identity = ids.get(row[column])
-          if (!identity) continue
+          const wanted = ids.get(row[column])
+          if (!wanted) continue
+          const { identity, bill } = wanted
           const tag = textTag(row)
+          dropOutdatedTextMemo(bill, tag)
           tags.set(identity, tag)
           setCache(`text-tag-${identity}`, tag, TEXT_TAG_TTL)
         }
@@ -6114,6 +6127,7 @@ async function fetchBillPrecomputes(legiscanBillId, congress, type, number, juri
       wordCount: data?.text_word_count || 0,
       textVersion: data?.text_version || '',
       crsSummary: data?.crs_summary || null,
+      textTag: textTag(data),
       meta: exact ? storedBillMeta(data) : null,
     }
   } catch (err) {
@@ -6176,6 +6190,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
       // mark the origin separately so attribution credits our own database.
       version: precomputes.textVersion || 'local',
       origin: 'local',
+      textTag: precomputes.textTag,
       meta: precomputes.meta || null,
       crsSummary: precomputes.crsSummary || dbCanonical?.crs_summary || null,
       crsVersion: dbCanonical?.crs_version || '',
@@ -6195,6 +6210,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
       version: dbCached.version || '',
       crsSummary: dbCached.crs_summary || null,
       crsVersion: dbCached.crs_version || '',
+      textTag: precomputes.textTag,
       meta: precomputes.meta || null,
       sectionTopicScores: precomputes.sectionTopicScores,
       structuredExcerpt: precomputes.structuredExcerpt,
@@ -6240,6 +6256,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
     version: textResult?.version || '',
     crsSummary: null, // LegiScan doesn't have CRS summaries
     crsVersion: '',
+    textTag: precomputes.textTag,
     // Canonical title and action: LegiScan's, else our row's. The rest (type,
     // number, chamber) only our row has.
     meta: textResult?.meta?.title ? { ...precomputes.meta, ...textResult.meta } : precomputes.meta || null,
