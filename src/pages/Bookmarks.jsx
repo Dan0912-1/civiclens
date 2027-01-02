@@ -53,12 +53,12 @@ function prettyStage(stage, versions = null) {
   return map[normalized] || stage || 'Unknown'
 }
 
-// A saved federal bill carries the stage it had when it was saved. Give the
-// card today's, so a bill that has since become law isn't shown as one that
-// died with its Congress.
+// A saved bill carries the stage it had when it was saved. Give the card
+// today's, so its dots, outcome labels and latest action match the banner (and
+// a federal law isn't shown as a bill that died with its Congress).
 function withCurrentStage(bm) {
   const bill = bm.bill_data.bill
-  if (bill.isStateBill || !bm.current_status_stage) return bill
+  if (!bm.current_status_stage) return bill
   const now = bm.current_stage_versions
   return {
     ...bill,
