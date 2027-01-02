@@ -4850,6 +4850,9 @@ app.delete('/api/account', authLimiter, async (req, res) => {
       supabase.from('push_tokens').delete().eq('user_id', userId),
       supabase.from('user_profiles').delete().eq('id', userId),
       supabase.from('classroom_assignments').delete().eq('assigned_by', userId),
+      // The stored token goes with the account, so this is the last chance to
+      // remove our access at Google.
+      revokeStoredGoogleToken(userId),
     ])
 
     // Final step: delete the auth user. Service-role key is required.
@@ -8521,22 +8524,39 @@ app.get('/api/google/status', classroomLimiter, async (req, res) => {
   }
 })
 
-// Revoke at Google (best-effort) and delete the stored token.
+// Revoke one stored token at Google. False when Google didn't confirm it; never
+// throws, and gives up after 5 seconds so nobody waits on Google.
+async function revokeStoredToken(refreshTokenEnc) {
+  let timer
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(false), 5000) })
+  try { return await Promise.race([revokeRefreshToken(decryptSecret(refreshTokenEnc)), timeout]) }
+  catch { return false }
+  finally { clearTimeout(timer) }
+}
+
+async function revokeStoredGoogleToken(userId) {
+  const { data: row } = await supabase.from('google_oauth_tokens')
+    .select('refresh_token_enc').eq('user_id', userId).maybeSingle()
+  if (row?.refresh_token_enc) await revokeStoredToken(row.refresh_token_enc)
+}
+
+// Delete the stored token and revoke it at Google. Deleted first, so that a
+// failure there leaves the connection working and safe to disconnect again.
 app.post('/api/google/disconnect', classroomLimiter, async (req, res) => {
   try {
     const user = await requireAuth(req)
     if (!supabase) return res.status(503).json({ error: 'Service unavailable' })
-    const { data: row } = await supabase.from('google_oauth_tokens')
+    const { data: row, error: readErr } = await supabase.from('google_oauth_tokens')
       .select('refresh_token_enc').eq('user_id', user.id).maybeSingle()
-    if (row?.refresh_token_enc) {
-      try { await revokeRefreshToken(decryptSecret(row.refresh_token_enc)) } catch { /* revoke is best-effort */ }
-    }
-    await supabase.from('google_oauth_tokens').delete().eq('user_id', user.id)
-    res.json({ disconnected: true })
+    if (readErr) throw readErr
+    const { error: deleteErr } = await supabase.from('google_oauth_tokens').delete().eq('user_id', user.id)
+    if (deleteErr) throw deleteErr
+    const revoked = row?.refresh_token_enc ? await revokeStoredToken(row.refresh_token_enc) : true
+    res.json({ disconnected: true, revoked })
   } catch (err) {
     if (err.message === 'Unauthorized' || err.message === 'Invalid token') return res.status(401).json({ error: err.message })
     console.error('[google] disconnect error:', err.message)
-    res.status(500).json({ error: 'Failed to disconnect Google' })
+    res.status(500).json({ error: 'Google Classroom was not disconnected. Please try again.' })
   }
 })
 

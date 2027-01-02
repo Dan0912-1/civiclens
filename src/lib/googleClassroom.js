@@ -73,7 +73,7 @@ export async function disconnectGoogle(token) {
     const err = await resp.json().catch(() => ({}))
     throw new Error(err.error || 'Could not disconnect')
   }
-  return true
+  return await resp.json()
 }
 
 // ─── Phase 2/3: assign + grade passback ──────────────────────────────────────

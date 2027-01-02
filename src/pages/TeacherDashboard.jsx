@@ -219,8 +219,10 @@ export default function TeacherDashboard() {
     try {
       const token = await getToken()
       if (token) {
-        await disconnectGoogle(token)
-        setGoogleNotice({ type: 'success', msg: 'Google Classroom disconnected.' })
+        const { revoked } = await disconnectGoogle(token)
+        setGoogleNotice(revoked === false
+          ? { type: 'error', msg: 'CapitolKey deleted its connection, but Google did not confirm that our access ended. To finish, remove CapitolKey at myaccount.google.com/permissions.' }
+          : { type: 'success', msg: 'Google Classroom disconnected.' })
       }
       await refreshGoogleStatus()
     } catch (err) {

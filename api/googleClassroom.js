@@ -204,8 +204,9 @@ export async function revokeRefreshToken(refreshToken) {
   try {
     await makeOAuthClient().revokeToken(refreshToken)
     return true
-  } catch {
-    return false
+  } catch (err) {
+    // Google no longer knows the token: the teacher already removed our access.
+    return err?.response?.data?.error === 'invalid_token'
   }
 }
 
