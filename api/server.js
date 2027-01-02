@@ -19,7 +19,7 @@ import { Resend } from 'resend'
 import { GoogleAuth } from 'google-auth-library'
 import { billUpdateEmail } from './emailTemplates.js'
 import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts, classifyTopics } from './billSync.js'
-import { runRanker } from './billRanker.js'
+import { runRanker, CEREMONIAL_TITLE_PATTERNS } from './billRanker.js'
 import { firstBeat, scheduleJobRecovery, startHeartbeat } from './jobRecovery.js'
 import { runSessionRepair, shouldRunRepair } from './sessionRepair.js'
 import {
@@ -7181,6 +7181,9 @@ function featuredCutoff() {
 }
 const FEATURED_CACHE_TTL = 1000 * 60 * 15 // 15 min — scoring is cheap, curated_bills changes slowly
 
+// The types that can become law, unlike hres/sres/hconres/sconres.
+const FEATURED_LAW_TYPES = new Set(['hr', 's', 'hjres', 'sjres'])
+
 // Map curated_bills.interest_category → display topic tag
 const CATEGORY_TO_TOPIC = {
   education: 'Education',
@@ -7273,9 +7276,10 @@ async function buildFeaturedBills() {
 
   // Transform, score, and dedupe by (type, number, congress)
   const seen = new Set()
-  let scored = []
+  const scored = []
   for (const row of data) {
     const bill = transformCuratedBill(row)
+    if (CEREMONIAL_TITLE_PATTERNS.some(p => p.test(bill.title))) continue
     const id = `${bill.congress}-${bill.type}-${bill.number}`
     if (seen.has(id)) continue
     seen.add(id)
@@ -7287,25 +7291,30 @@ async function buildFeaturedBills() {
       dead: !!deriveStatusLabel(bill).dead,
     })
   }
-  // Bills that died with the last Congress only fill slots live ones can't.
   scored.sort((a, b) => a.dead - b.dead || b.civicScore - a.civicScore)
-  const live = scored.filter(item => !item.dead)
-  if (live.length >= 3) scored = live
+  // Each group only fills slots the one before it can't: live bills, bills
+  // that died with the last Congress, then resolutions that can't become law.
+  const canBecomeLaw = item => FEATURED_LAW_TYPES.has(item.bill.type)
+  const groups = [
+    scored.filter(item => canBecomeLaw(item) && !item.dead),
+    scored.filter(item => canBecomeLaw(item) && item.dead),
+    scored.filter(item => !canBecomeLaw(item)),
+  ]
 
-  // Topic diversity: prefer 3 different topics
+  // Topic diversity: within a group, prefer 3 different topics
   const top3 = []
   const topicsUsed = new Set()
-  for (const item of scored) {
-    if (topicsUsed.has(item.topicTag)) continue
-    top3.push(item)
-    topicsUsed.add(item.topicTag)
-    if (top3.length === 3) break
-  }
-  // Backfill if fewer than 3 after diversity filter
-  if (top3.length < 3) {
-    for (const item of scored) {
-      if (!top3.includes(item)) top3.push(item)
+  for (const group of groups) {
+    for (const item of group) {
       if (top3.length === 3) break
+      if (topicsUsed.has(item.topicTag)) continue
+      top3.push(item)
+      topicsUsed.add(item.topicTag)
+    }
+    // Backfill if fewer than 3 after diversity filter
+    for (const item of group) {
+      if (top3.length === 3) break
+      if (!top3.includes(item)) top3.push(item)
     }
   }
 

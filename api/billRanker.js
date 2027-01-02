@@ -47,6 +47,9 @@ const CEREMONIAL_TITLE_PATTERNS = [
   /^a concurrent resolution honoring/i,
   /^a concurrent resolution recognizing/i,
   /^a concurrent resolution commemorating/i,
+  /^(?:a (?:concurrent |joint )?resolution )?commending /i,
+  // "Electing Members to certain standing committees of the House of Representatives"
+  /^(?:a resolution )?electing .*\b(?:committees?|officers?|house of representatives|senate)\b/i,
 ]
 
 function passesHardFilter(bill) {
