@@ -16,7 +16,7 @@ import { loadPDFParse } from './pdfLoader.js'
 import { legiscanFetch, legiscanBackgroundAllowed } from './legiscanClient.js'
 import { federalBillUrl } from './civicLinks.js'
 import { shouldPollStateTonight } from './legiscanBudget.js'
-import { normalizeStatus, laterStage } from './billStatus.js'
+import { normalizeStatus, laterStage, stageFromLegiScanStatus } from './billStatus.js'
 
 // Safety cap: a handful of state bills publish 50+ MB PDFs (full code
 // rewrites). Parsing those eats memory and rarely produces useful excerpts.
@@ -984,7 +984,7 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
       for (let from = 0; ; from += PAGE) {
         const { data: page = [], error } = await supabase
           .from('bills')
-          .select('id, bill_type, bill_number, session, legiscan_bill_id, change_hash, source, origin_chamber')
+          .select('id, bill_type, bill_number, session, legiscan_bill_id, change_hash, source, origin_chamber, status_stage')
           .eq('jurisdiction', state)
           .order('id')
           .range(from, from + PAGE - 1)
@@ -1003,6 +1003,8 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
         const { type, number } = parseLegiScanBillNumber(ls.number)
         if (!type || !number) continue
         const { action, row: prev } = matchRow(type, number, ls.bill_id)
+        const originChamber = prev?.origin_chamber || chamberFromBillType(type, state)
+        const stage = stageFromLegiScanStatus({ status: ls.status, lastAction: ls.last_action, billType: type, originChamber, state })
 
         if (action === 'skip') {
           skipped++
@@ -1021,6 +1023,7 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
             // (all of NC and DC) failed the ranker's topic requirement.
             topics: classifyTopics([], ls.title || ''),
             status: ls.status != null ? String(ls.status) : null,
+            status_stage: stage,
             latest_action: ls.last_action || null,
             latest_action_date: sanitizeLegiScanDate(ls.last_action_date),
             url: ls.url || null,
@@ -1058,6 +1061,8 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
             legiscan_bill_id: ls.bill_id,
             title: ls.title || '',
             status: ls.status != null ? String(ls.status) : null,
+            // Never moves backward, but LegiScan can correct a stored outcome.
+            status_stage: laterStage(prev.status_stage, stage),
             latest_action: ls.last_action || null,
             latest_action_date: sanitizeLegiScanDate(ls.last_action_date),
             url: ls.url || null,

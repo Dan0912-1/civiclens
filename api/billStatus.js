@@ -209,6 +209,27 @@ export function stageFromProgress(progress) {
   return null
 }
 
+// bills.status_stage for a LegiScan masterlist entry: its numeric `status`
+// (1 introduced, 2 engrossed, 3 enrolled, 4 passed, 5 vetoed, 6 failed)
+// together with its last action. An outcome the action spells out beats the
+// number, except that 4 on a vetoed bill is an override or a line-item veto.
+// For a resolution 4 means adopted, which never makes it law.
+const LEGISCAN_STAGE = { 1: 'introduced', 2: 'passed_one', 3: 'passed_both', 5: 'vetoed', 6: 'failed' }
+const LAW_BILL_TYPE = /b$|^(?:[has]|[hs][fd]|ld)$/
+export function stageFromLegiScanStatus({ status, lastAction, billType, originChamber, state } = {}) {
+  const code = Number(status)
+  const text = lastAction ? normalizeStatus('', lastAction, originChamber, state) : null
+  if (text === 'enacted') return 'enacted'
+  if (code === 4) {
+    const type = String(billType || '').toLowerCase()
+    if (!LAW_BILL_TYPE.test(type)) return text === 'vetoed' ? 'vetoed' : /^(?:hj|sj|aj|hc|sc|ac|j|c)/.test(type) ? 'passed_both' : 'passed_one'
+    // The Senate president's signature is still the step before the governor's.
+    return String(lastAction || '').search(presidentSignedPattern(state)) !== -1 ? 'passed_both' : 'enacted'
+  }
+  if (text === 'vetoed' || text === 'failed') return text
+  return deriveStage({ storedStage: LEGISCAN_STAGE[code], lastAction, originChamber, state })
+}
+
 /**
  * The stage to show for a bill, from whatever is known about it:
  *   storedStage    bills.status_stage (the sync already applied these rules)

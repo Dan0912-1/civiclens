@@ -81,7 +81,7 @@ const info = ls(`${year}-${year + 1} Regular Session`, year, year + 1)
 const oldSession = `${year - 2}${year - 1}`
 const table = [
   { id: 'a', jurisdiction: 'CA', bill_type: 'ab', bill_number: 1, session: oldSession, legiscan_bill_id: 11, title: 'Old AB 1', change_hash: 'x' },
-  { id: 'b', jurisdiction: 'CA', bill_type: 'ab', bill_number: 2, session: oldSession, legiscan_bill_id: 22, title: 'Overwritten AB 2', change_hash: 'x' },
+  { id: 'b', jurisdiction: 'CA', bill_type: 'ab', bill_number: 2, session: oldSession, legiscan_bill_id: 22, title: 'Overwritten AB 2', change_hash: 'x', status_stage: 'passed_one' },
   { id: 'c', jurisdiction: 'CA', bill_type: 'ab', bill_number: 3, session: `${year}${year + 1}`, legiscan_bill_id: null, title: 'Open States AB 3', change_hash: null, origin_chamber: 'Senate' },
 ]
 const assertUnique = () => {
@@ -126,6 +126,11 @@ assert.equal(table.find(r => r.legiscan_bill_id === 21).origin_chamber, 'House',
 assert.equal(table.find(r => r.id === 'b').origin_chamber, 'House', 'a missing chamber is filled on update')
 assert.equal(table.find(r => r.id === 'a').origin_chamber, undefined, 'untouched row')
 assert.equal(table.find(r => r.id === 'c').origin_chamber, 'Senate', 'a stored chamber is kept')
+
+// Stages: 'n' (new) and 'c' had none; 'b' was further along than status 1.
+assert.equal(table.find(r => r.legiscan_bill_id === 21).status_stage, 'introduced', 'set on insert')
+assert.equal(table.find(r => r.id === 'c').status_stage, 'introduced', 'filled on update')
+assert.equal(table.find(r => r.id === 'b').status_stage, 'passed_one', 'never moved backward')
 
 // Repair detection: only what the stored columns prove.
 for (const [jurisdiction, session, urlYear, expected] of [

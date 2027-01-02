@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { classifyActionDate, describeLatestAction, formatActionDate } from '../src/lib/actionDate.js'
 import { computeScore } from '../api/billRanker.js'
 import { normalizeStatus, laterStage } from '../api/billSync.js'
-import { deriveStage, stageBadge, alignOutcomeDates, stageToWriteBack, introducedDateFallback } from '../api/billStatus.js'
+import { deriveStage, stageFromLegiScanStatus, stageBadge, alignOutcomeDates, stageToWriteBack, introducedDateFallback } from '../api/billStatus.js'
 import { stageLabels, outcomeLabels, billWithDetailStage, stageDisplayLabel } from '../src/lib/billStage.js'
 import { isCurrentLink } from '../src/lib/navLinks.js'
 import { deriveFederalProgress } from '../api/federalProgress.js'
@@ -259,6 +259,30 @@ check('deriveStage: a stored "failed" gives way to LegiScan progress only', () =
   assert.equal(deriveStage({ storedStage: 'failed', progress: [...passed, { event: 6 }] }), 'failed')
   assert.equal(deriveStage({ storedStage: 'failed', lastAction: 'Indefinitely postponed' }), 'failed')
   assert.equal(deriveStage({ storedStage: 'failed', progress: [{ event: 1 }], lastAction: 'Sine die' }), 'failed')
+})
+// Review 2, #15: LegiScan's catalog rows never got a stage.
+check('stageFromLegiScanStatus: the number and the action together', () => {
+  for (const [status, lastAction, billType, stage] of [
+    [4, 'Ch. SL 2026-12', 'h', 'enacted'],
+    [4, 'Public Act 26-45', 'hb', 'enacted'],
+    [4, 'Signed by the President of the Senate', 'sb', 'passed_both'],
+    [4, 'Line item vetoed by Governor', 'hb', 'enacted'],
+    [4, 'Adopted', 'hr', 'passed_one'],
+    [4, 'Filed with Secretary of State', 'scr', 'passed_both'],
+    [1, 'Signed by the Governor', 'hb', 'enacted'],
+    [1, null, 'hb', 'introduced'],
+    [1, 'Referred to Committee on Rules', 'hb', 'in_committee'],
+    [2, 'Referred to Committee on Rules', 'hb', 'passed_one'],
+    [2, 'Died in Committee', 'hb', 'failed'],
+    [2, 'Amendment withdrawn', 'hb', 'passed_one'],
+    [3, 'Sent to Governor', 'hb', 'passed_both'],
+    [5, 'Pocket Veto by Governor', 'hb', 'vetoed'],
+    [5, 'Veto overridden; became law', 'hb', 'enacted'],
+    [6, 'Sine Die', 'hb', 'failed'],
+    [6, 'Inexpedient to Legislate', 'hb', 'failed'],
+    [null, 'Vetoed by Governor', 'hb', 'vetoed'],
+    [0, '', 'hb', 'introduced'],
+  ]) assert.equal(stageFromLegiScanStatus({ status, lastAction, billType, state: 'NC' }), stage, `${status} ${lastAction}`)
 })
 check('deriveStage + stageBadge: FL SB 1134 stored "introduced" reads "Signed into law"', () => {
   const stage = deriveStage({ storedStage: 'introduced', lastAction: 'Chapter No. 2026-43', originChamber: 'Senate' })
