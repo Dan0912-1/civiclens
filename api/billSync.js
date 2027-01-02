@@ -1605,15 +1605,20 @@ async function runBackfill(supabase, config) {
 // Never throws. Caller decides whether to fall back.
 async function fetchVersionsGraphQL(openstatesId, apiKey) {
   const query = `query { bill(id: "${openstatesId}") { versions { note links { url mediaType } } } }`
-  const resp = await fetch('https://openstates.org/graphql', {
-    method: 'POST',
-    headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query }),
-    signal: AbortSignal.timeout(20000),
-  })
-  if (resp.status === 429) return { rateLimited: true }
-  if (!resp.ok) return { error: `graphql ${resp.status}` }
-  const json = await resp.json()
+  let json
+  try {
+    const resp = await fetch('https://openstates.org/graphql', {
+      method: 'POST',
+      headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query }),
+      signal: AbortSignal.timeout(20000),
+    })
+    if (resp.status === 429) return { rateLimited: true }
+    if (!resp.ok) return { error: `graphql ${resp.status}` }
+    json = await resp.json()
+  } catch (err) {
+    return { error: `graphql ${err.cause?.code || err.name}` }
+  }
   if (json.errors?.length) return { error: `graphql: ${(json.errors[0]?.message || 'unknown').slice(0, 100)}` }
   return { versions: json.data?.bill?.versions || [] }
 }
@@ -1624,11 +1629,15 @@ async function fetchVersionsGraphQL(openstatesId, apiKey) {
 // we use it as the source of truth when GraphQL comes back degraded.
 async function fetchVersionsREST(openstatesId, apiKey) {
   const url = `${OPENSTATES_BASE}/bills/${encodeURIComponent(openstatesId)}?include=versions&apikey=${apiKey}`
-  const resp = await fetch(url, { signal: AbortSignal.timeout(20000) })
-  if (resp.status === 429) return { rateLimited: true }
-  if (!resp.ok) return { error: `rest ${resp.status}` }
-  const json = await resp.json()
-  return { versions: json.versions || [] }
+  try {
+    const resp = await fetch(url, { signal: AbortSignal.timeout(20000) })
+    if (resp.status === 429) return { rateLimited: true }
+    if (!resp.ok) return { error: `rest ${resp.status}` }
+    const json = await resp.json()
+    return { versions: json.versions || [] }
+  } catch (err) {
+    return { error: `rest ${err.cause?.code || err.name}` }
+  }
 }
 
 // Walk a versions[] array newest-first (OS returns them newest at index 0),
@@ -2703,6 +2712,12 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
         console.log(`[fetchBillText] REST 429 for ${label}; not counted as a strike`)
         return null
       }
+      // Neither endpoint answered, which says nothing about this bill either.
+      // (A 404 does: Open States no longer has it.)
+      if (!gql.versions && rest.error && rest.error !== 'rest 404') {
+        console.log(`[fetchBillText] Open States unavailable for ${label} (${rest.error}); not counted as a strike`)
+        return null
+      }
       if (rest.versions?.length) {
         result = await walkVersionsAndExtract(rest.versions, label, diag, run)
         if (result) usedSource = 'rest'
@@ -2868,6 +2883,7 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
     if (contentLength && contentLength > MAX_PDF_BYTES) {
       noteHostResult(run, host, true)
       console.error(`[fetchBillText] ${format.toUpperCase()} too large (${contentLength} bytes) for ${url.slice(0, 100)}`)
+      if (diag) diag.last = `PDF too large ${host}`
       return null
     }
 
@@ -2895,6 +2911,7 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
       // fetchInsecure also rejects on answers it can't use; those aren't outages.
       noteHostResult(run, host, /^HTTP \d|^response too large/.test(innerErr.message), innerErr.message.slice(0, 60))
       console.error(`[fetchBillText] ${format.toUpperCase()} loose-TLS fallback failed: ${innerErr.message}`)
+      if (diag && /too large/.test(innerErr.message)) diag.last = `PDF too large ${host}`
       return null
     }
   }
@@ -2902,6 +2919,7 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
   if (!body || body.byteLength === 0) return null
   if (body.byteLength > MAX_PDF_BYTES) {
     console.error(`[fetchBillText] Response too large after download (${body.byteLength} bytes)`)
+    if (diag) diag.last = `PDF too large ${host}`
     return null
   }
 
@@ -2918,7 +2936,16 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
       const parser = new PDFParse({ data: new Uint8Array(body) })
       try {
         const parsed = await parser.getText()
-        return (parsed.text || '').replace(/\s+/g, ' ').trim()
+        const text = (parsed.text || '').replace(/\s+/g, ' ').trim()
+        // The parser adds "-- 1 of 9 --" between pages, so a scan isn't empty.
+        if (text.replace(/-- \d+ of \d+ --/g, '').trim().length < 100) {
+          if (diag) diag.last = `PDF has no text layer ${host}`
+          return null
+        }
+        return text
+      } catch (err) {
+        if (diag) diag.last = `PDF failed to parse ${host}`
+        throw err
       } finally {
         await parser.destroy().catch(() => {})
       }

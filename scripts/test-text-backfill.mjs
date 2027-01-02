@@ -588,4 +588,47 @@ const links = (jurisdiction, session, bill_type = 'hb', bill_number = 1) => buil
   assert.deepEqual(calls.host, { 'ok.test': 1 })
 }
 
+// Open States being down is no strike against a bill; an unknown bill id is.
+{
+  const answer = status => () => new Response('', { status })
+  for (const [gql, rest, attempts] of [
+    [answer(503), answer(503), 4], [answer(429), answer(503), 4], [connectTimeout, connectTimeout, 4], [connectTimeout, answer(502), 4],
+    [answer(503), answer(404), 5],
+    [() => Response.json({ data: { bill: { versions: [] } } }), answer(503), 5],
+  ]) {
+    const row = bill('ZB', { text_fetch_attempts: 4 })
+    stubFetch({ rows: [row], gql, rest })
+    assert.equal(await fetchBillText(fakeDb([row]), row, { allowLegiscan: false }), null)
+    assert.equal(row.text_fetch_attempts, attempts)
+  }
+}
+
+// The stored reason tells three unusable PDFs apart.
+// A small valid PDF with `pages` pages, each showing `line`.
+function makePdf(pages, line) {
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Count ${pages} /Kids [${Array.from({ length: pages }, () => '4 0 R').join(' ')}] >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>']
+  const content = line ? `BT /F1 8 Tf 10 700 Td (${line}) Tj ET` : ''
+  objects.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`)
+  let out = '%PDF-1.4\n'
+  const at = objects.map((o, i) => { const start = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return start })
+  const xref = out.length
+  out += `xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map(n => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}`
+  return `${out}trailer\n<< /Size ${at.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+}
+for (const [body, reason] of [
+  [makePdf(12, ''), 'PDF has no text layer'],
+  ['%PDF-1.4 damaged', 'PDF failed to parse'],
+  ['%PDF-1.4' + ' '.repeat(15 * 1024 * 1024), 'PDF too large'],
+  [makePdf(1, 'The state treasurer shall pay each school district by the first day of October in every year, and shall publish the amounts paid.'), null],
+]) {
+  const row = ncBill()
+  stubFetch({ rows: [row], hosts: { [NC_HOST]: () => new Response(body) } })
+  const text = await fetchBillText(fakeDb([row]), row, { allowLegiscan: false })
+  assert.equal(text === null, !!reason, reason || 'a readable PDF')
+  if (reason) assert.equal(row.text_fetch_last_error, `synth-miss no-os-id (${reason} ${NC_HOST})`)
+}
+
 process.stdout.write('text backfill: all checks passed\n')
