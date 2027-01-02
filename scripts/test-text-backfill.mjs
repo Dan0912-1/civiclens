@@ -695,4 +695,27 @@ for (const [body, reason] of [
   assert.deepEqual(calls.host, { 'gc.nh.gov': 1 })
 }
 
+// Both sources' session wording leads to the same link.
+{
+  const LS = '2027 Regular Session', PAIR = '2027-2028 Regular Session'
+  const same = (state, sessions, type, part) => {
+    for (const s of sessions) assert.ok(links(state, s, type)[0]?.includes(part), `${state} ${s}: ${links(state, s, type)[0]}`)
+  }
+  same('NV', ['84', '2027', LS, PAIR], 'ab', '/Session/84th2027/Bills/AB/AB1.pdf')
+  same('NJ', ['222', '2026-2027', '2026-2027 Regular Session'], 'a', '/bills/2026/A0500/1_I1.PDF')
+  same('NJ', [LS, PAIR], 'a', '/bills/2027/') // the year as given; New Jersey's terms begin in even years
+  same('AK', ['35', '2027', LS, PAIR], 'hb', '/PDF/35/Bills/HB0001A.PDF')
+  same('AZ', ['58th-1st-regular', '2027', LS], 'hb', '/legtext/58leg/1R/bills/HB1P.pdf')
+  same('AZ', ['57th-2nd-regular', '2026 Regular Session'], 'hb', '/legtext/57leg/2R/')
+  same('AL', ['2027rs', '2027', LS], 'hb', '/SearchableInstruments/2027RS/HB1-int.pdf')
+  same('AR', ['2027R', '2027', LS, PAIR], 'hb', 'path=%2FBills%2F2027R%2FPublic%2FHB1.pdf')
+  same('AR', ['2028F', '2028 Fiscal Session'], 'hb', 'path=%2FBills%2F2028F%2F')
+  same('TX', ['90R', LS, '90th Legislature Regular Session'], 'hb', '/tlodocs/90R/')
+  // Numbers restart every year there, so both years together name no session.
+  for (const s of ['AZ', 'AL']) assert.deepEqual(links(s, PAIR), [], s)
+  for (const s of ['AK', 'AL', 'AR']) for (const session of ['nonsense', '']) assert.deepEqual(links(s, session), [])
+  for (const s of ['AL', 'AR']) assert.deepEqual(links(s, '2027 1st Special Session'), [], s)
+  assert.deepEqual(links('AR', '2026 Regular Session'), [])
+}
+
 process.stdout.write('text backfill: all checks passed\n')

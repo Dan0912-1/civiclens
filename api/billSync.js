@@ -1822,9 +1822,9 @@ const URL_SYNTHESIZERS = {
     const osMatch = s.match(/^(\d{2})(R|\d)$/i) // "89R", "892"
     if (osMatch) code = `${osMatch[1]}${osMatch[2].toUpperCase()}`
     else {
-      const yrMatch = s.match(/^(\d{4})/)
-      if (!yrMatch) return []
-      code = `${Math.floor((parseInt(yrMatch[1], 10) - 1847) / 2)}R`
+      const yr = parseSessionString(s, 'TX')?.start // also "90th Legislature Regular Session"
+      if (!yr) return []
+      code = `${Math.floor((yr - 1847) / 2)}R`
     }
     // Joint and concurrent resolutions are filed under two-letter codes: HJ00005I.pdf.
     const filecode = { HJR: 'HJ', SJR: 'SJ', HCR: 'HC', SCR: 'SC' }[type] || type
@@ -1920,22 +1920,34 @@ const URL_SYNTHESIZERS = {
   },
 
   // Alaska: akleg.gov/PDF/{leg}/Bills/{TYPE}{num:04}A.PDF
-  // A = initial version. Session stored as leg-number directly ("34").
+  // A = initial version. Session is the legislature's number ("35") or a year;
+  // the 35th began in 2027.
   AK: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    const leg = String(b.session).match(/(\d+)/)?.[1]
-    if (!leg) return []
+    const yr = parseSessionString(b.session, 'AK')?.start
+    if (!yr) return []
+    const leg = 34 + Math.floor((yr - 2025) / 2)
     const num = String(b.bill_number).padStart(4, '0')
     return [`https://www.akleg.gov/PDF/${leg}/Bills/${type}${num}A.PDF`]
   },
 
   // Arkansas: www.arkleg.state.ar.us/Bills/FTPDocument?path=/Bills/{session}/Public/{TYPE}{num}.pdf
-  // Session "2026F" is used directly in the path.
+  // Session codes like "2026F" are used directly in the path; "2027 Regular
+  // Session" is 2027R (regular sessions meet in odd years only) and "2026
+  // Fiscal Session" is 2026F.
   AR: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    return [`https://www.arkleg.state.ar.us/Bills/FTPDocument?path=%2FBills%2F${b.session}%2FPublic%2F${type}${b.bill_number}.pdf`]
+    let code = String(b.session).match(/^\d{4}[a-z]\d?$/i)?.[0].toUpperCase()
+    if (!code) {
+      const s = parseSessionString(b.session, 'AR')
+      if (!s || s.special) return []
+      if (/fiscal/i.test(b.session)) code = `${s.start}F`
+      else if (s.start % 2 === 1) code = `${s.start}R`
+      else return []
+    }
+    return [`https://www.arkleg.state.ar.us/Bills/FTPDocument?path=%2FBills%2F${code}%2FPublic%2F${type}${b.bill_number}.pdf`]
   },
 
   // Hawaii: data.capitol.hawaii.gov/sessions/session{year}/bills/{TYPE}{num}_.PDF
@@ -1954,11 +1966,11 @@ const URL_SYNTHESIZERS = {
   // bound of a 500-bill range: ceil(num/500)*500. So bill 499 → S0500,
   // 501 → S1000, 1985 → S2000, 2500 → S2500. Only A/S chambers have this
   // layout; resolutions (AR/SR/ACR/SCR) use other paths and fall through.
-  // Session "2026-2027 Regular Session" → year=2026 (first year).
+  // Session "2026-2027 Regular Session" or "222" → year=2026 (first year).
   NJ: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    const yr = String(b.session).match(/^(\d{4})/)?.[1]
+    const yr = parseSessionString(b.session, 'NJ')?.start
     if (!yr) return []
     const n = b.bill_number
     // A/S regular bills use a 500-bucket subdirectory: bills/{yr}/A0500/95_I1.PDF.
@@ -2017,25 +2029,26 @@ const URL_SYNTHESIZERS = {
   },
 
   // Arizona: azleg.gov/legtext/{NN}leg/{S}R/bills/{TYPE}{num}P.pdf
-  // Session format "57th-2nd-regular" → 57leg/2R. Trailing P = passed/printed.
+  // Session "57th-2nd-regular" or "2026 Regular Session" → 57leg/2R. Numbers
+  // restart every year, so a session naming both years isn't enough to go on.
+  // Trailing P = passed/printed.
   AZ: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    const m = String(b.session).match(/^(\d+)(?:st|nd|rd|th)?-(\d+)(?:st|nd|rd|th)?-/i)
-    if (!m) return []
-    const leg = m[1]
-    const ss = m[2]
+    const s = parseSessionString(b.session, 'AZ')
+    if (!s || s.special || s.start !== s.end) return []
+    const leg = 57 + Math.floor((s.start - 2025) / 2)
+    const ss = s.start % 2 === 1 ? 1 : 2
     return [`https://www.azleg.gov/legtext/${leg}leg/${ss}R/bills/${type}${b.bill_number}P.pdf`]
   },
 
   // Nevada: leg.state.nv.us/Session/{NNrd/th}{year}/Bills/{TYPE}/{TYPE}{num}.pdf
-  // Session "2025 Regular Session" → 83rd2025. 83rd = (2025-1861)/2 + 1.
+  // Session "2025 Regular Session" or "83" → 83rd2025. 83rd = (2025-1861)/2 + 1.
   NV: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    const m = String(b.session).match(/^(\d{4})/)
-    if (!m) return []
-    const yr = parseInt(m[1], 10)
+    const yr = parseSessionString(b.session, 'NV')?.start
+    if (!yr) return []
     const n = Math.floor((yr - 1861) / 2) + 1
     const suffix = n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'
     const chamber = type === 'AB' || type === 'AR' || type === 'ACR' || type === 'AJR' ? 'AB' : 'SB'
@@ -2055,11 +2068,19 @@ const URL_SYNTHESIZERS = {
   },
 
   // Alabama: alison.legislature.state.al.us/files/pdf/SearchableInstruments/{session}/{TYPE}{num}-int.pdf
-  // Session stored as "2026rs" (year + session code). Case: SB1 → SB1-int.pdf (lowercase "int").
+  // Session stored as "2026rs" (year + session code) or "2026 Regular Session".
+  // Numbers restart every year, so a session naming two years gets no link.
+  // Case: SB1 → SB1-int.pdf (lowercase "int").
   AL: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    return [`https://alison.legislature.state.al.us/files/pdf/SearchableInstruments/${b.session.toUpperCase()}/${type}${b.bill_number}-int.pdf`]
+    let code = String(b.session).match(/^\d{4}[a-z0-9]{2,3}$/i)?.[0].toUpperCase()
+    if (!code) {
+      const s = parseSessionString(b.session, 'AL')
+      if (!s || s.special || s.start !== s.end) return []
+      code = `${s.start}RS`
+    }
+    return [`https://alison.legislature.state.al.us/files/pdf/SearchableInstruments/${code}/${type}${b.bill_number}-int.pdf`]
   },
 
   // Mississippi: billstatus.ls.state.ms.us/documents/{year}/pdf/{TYPE}/[chunk/]{TYPE}{num:04}{SUFFIX}.pdf
