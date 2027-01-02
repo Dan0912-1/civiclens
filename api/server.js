@@ -9514,10 +9514,10 @@ app.get('/api/admin/stats', requireAdmin, async (req, res) => {
     // Bill/cache stats
     if (supabase) {
       const [personCache, searchCache, billCache, textCache, curatedBills, billTopics, interactions, interactionCount] = await Promise.all([
-        supabase.from('personalization_cache').select('id', { count: 'exact' }),
-        supabase.from('search_cache').select('id', { count: 'exact' }),
-        supabase.from('bill_cache').select('id', { count: 'exact' }),
-        supabase.from('bill_text_cache').select('id', { count: 'exact' }),
+        supabase.from('personalization_cache').select('cache_key', { count: 'exact', head: true }),
+        supabase.from('search_cache').select('cache_key', { count: 'exact', head: true }),
+        supabase.from('bill_cache').select('cache_key', { count: 'exact', head: true }),
+        supabase.from('bill_text_cache').select('cache_key', { count: 'exact', head: true }),
         supabase.from('curated_bills').select('id, interest_category', { count: 'exact' }),
         supabase.from('bill_topics').select('id', { count: 'exact' }),
         // Newest first: Supabase returns at most about 1,000 rows, so the
