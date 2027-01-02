@@ -4896,6 +4896,16 @@ app.post('/api/push/test', authLimiter, async (req, res) => {
       return res.status(503).json({ error: 'Database not configured' })
     }
 
+    // Same opt-in rule as the daily job, including a failed read meaning no.
+    const { data: profile, error: profileErr } = await supabase
+      .from('user_profiles')
+      .select('push_notifications')
+      .eq('id', user.id)
+      .maybeSingle()
+    if (profileErr || !optedInToPush(profile)) {
+      return res.status(403).json({ error: 'Push notifications are not turned on for this account.' })
+    }
+
     const { data: tokens } = await supabase
       .from('push_tokens')
       .select('token')
