@@ -46,11 +46,11 @@ export default function PushPrompt({ onAccept }) {
       <div className={styles.inner}>
         <div className={styles.text}>
           <strong>Stay updated on your saved bills</strong>
-          <p>Get notified when bills you bookmark have status changes in Congress.</p>
+          <p>Allow notifications, then turn on Push notifications in Saved Bills to hear when a bill changes status.</p>
         </div>
         <div className={styles.actions}>
           <button className={styles.acceptBtn} onClick={handleAccept}>
-            Enable notifications
+            Allow notifications
           </button>
           <button className={styles.dismissBtn} onClick={handleDismiss}>
             Not now

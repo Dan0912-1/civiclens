@@ -71,7 +71,7 @@ export default function Bookmarks() {
   const [loading, setLoading] = useState(true)
   const [showAuth, setShowAuth] = useState(false)
   const [emailNotif, setEmailNotif] = useState(false)
-  const [pushNotif, setPushNotif] = useState(true)
+  const [pushNotif, setPushNotif] = useState(false)
   const [isNative] = useState(isNativePlatform)
 
   const refreshBookmarks = useCallback(async () => {
@@ -98,7 +98,7 @@ export default function Bookmarks() {
         if (session?.access_token) {
           getNotificationPrefs(session.access_token).then(prefs => {
             setEmailNotif(prefs.email_notifications ?? false)
-            setPushNotif(prefs.push_notifications ?? true)
+            setPushNotif(prefs.push_notifications ?? false)
           })
         }
       })

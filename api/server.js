@@ -127,7 +127,7 @@ import { dirname, join } from 'path'
 import { deriveFederalProgress } from './federalProgress.js'
 import { currentFederalCongress, previousCongressToSync, congressFromLegiscanUrl, federalBillCongress } from './federalCongress.js'
 import { endedCongressStatus } from '../src/lib/billStage.js'
-import { checkFederalBookmarks, normalizeActionText, isRecentAction, legiscanLatestAction, optedInToEmail } from './bookmarkUpdates.js'
+import { checkFederalBookmarks, normalizeActionText, isRecentAction, legiscanLatestAction, optedInToEmail, optedInToPush } from './bookmarkUpdates.js'
 
 // Read version from package.json so /api/version never drifts from what we
 // actually shipped. Previously this endpoint was hardcoded to 1.0.0 while
@@ -4960,10 +4960,10 @@ app.get('/api/notifications/preferences', authLimiter, async (req, res) => {
       .eq('id', user.id)
       .single()
 
-    if (error || !data) return res.json({ email_notifications: false, push_notifications: true })
+    if (error || !data) return res.json({ email_notifications: false, push_notifications: false })
     res.json({
       email_notifications: data.email_notifications ?? false,
-      push_notifications: data.push_notifications ?? true,
+      push_notifications: data.push_notifications ?? false,
     })
   } catch (err) {
     if (err.message === 'Unauthorized' || err.message === 'Invalid token') {
@@ -5353,13 +5353,15 @@ async function checkBillUpdates() {
 
     for (const [userId, changes] of userChanges) {
       try {
-        const { data: profile } = await supabase
+        // Push is opt-in, like email: no profile row, a failed read or
+        // anything but true means no push.
+        const { data: profile, error: profileErr } = await supabase
           .from('user_profiles')
           .select('push_notifications')
           .eq('id', userId)
-          .single()
+          .maybeSingle()
 
-        if (profile?.push_notifications === false) continue
+        if (profileErr || !optedInToPush(profile)) continue
 
         const { data: tokens } = await supabase
           .from('push_tokens')

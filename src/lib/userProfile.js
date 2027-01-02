@@ -373,12 +373,12 @@ export async function getNotificationPrefs(token) {
     const resp = await fetch(`${getApiBase()}/api/notifications/preferences`, {
       headers: { Authorization: `Bearer ${token}` },
     })
-    if (!resp.ok) return { email_notifications: false, push_notifications: true }
+    if (!resp.ok) return { email_notifications: false, push_notifications: false }
     // await so a malformed body lands in the catch below instead of escaping
     // as an unhandled rejection.
     return await resp.json()
   } catch {
-    return { email_notifications: false, push_notifications: true }
+    return { email_notifications: false, push_notifications: false }
   }
 }
 
