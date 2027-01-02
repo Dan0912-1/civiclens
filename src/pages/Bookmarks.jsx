@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { getBookmarks, removeBookmark, getNotificationPrefs, setNotificationPrefs } from '../lib/userProfile'
@@ -86,6 +86,12 @@ export default function Bookmarks() {
   const [emailNotif, setEmailNotif] = useState(null)
   const [pushNotif, setPushNotif] = useState(null)
   const [prefsFailed, setPrefsFailed] = useState(false)
+  // The push switch is locked while a change is being made. Turning it on can
+  // take several seconds (permission prompt, device registration), and a tap
+  // in that time used to show Off and then be saved as On when the
+  // registration finished. The ref stops a second tap before the re-render.
+  const [pushBusy, setPushBusy] = useState(false)
+  const pushBusyRef = useRef(false)
   // Why the push switch went back to off (blocked on the device, or the
   // device could not be registered).
   const [pushNote, setPushNote] = useState('')
@@ -145,7 +151,18 @@ export default function Bookmarks() {
   }
 
   async function togglePushNotif() {
-    const next = !pushNotif
+    if (pushBusyRef.current) return
+    pushBusyRef.current = true
+    setPushBusy(true)
+    try {
+      await changePushNotif(!pushNotif)
+    } finally {
+      pushBusyRef.current = false
+      setPushBusy(false)
+    }
+  }
+
+  async function changePushNotif(next) {
     setPushNotif(next)
     setPushNote('')
     if (supabase) {
@@ -189,7 +206,7 @@ export default function Bookmarks() {
     return ok ? 'removed' : 'failed'
   }
 
-  function renderSwitch(value, onClick, name) {
+  function renderSwitch(value, onClick, name, busy = false) {
     if (value === null) {
       return prefsFailed ? (
         <div className={styles.notifStatus} role="status">
@@ -205,6 +222,8 @@ export default function Bookmarks() {
         className={styles.toggle}
         data-on={value}
         onClick={onClick}
+        disabled={busy}
+        aria-busy={busy}
         role="switch"
         aria-checked={value}
         aria-label={`${name === 'push' ? 'Push' : 'Email'} notifications`}
@@ -276,7 +295,7 @@ export default function Bookmarks() {
               <div className={styles.notifDesc}>Get push alerts on your phone when a saved bill changes status</div>
               {pushNote && <div className={styles.notifNote} role="alert">{pushNote}</div>}
             </div>
-            {renderSwitch(pushNotif, togglePushNotif, 'push')}
+            {renderSwitch(pushNotif, togglePushNotif, 'push', pushBusy)}
           </div>
         )}
         {showSwitches && (
