@@ -6,6 +6,13 @@ let _navigate = null
 // subscription server-side without the caller having to shuttle the token
 // around. Cleared in teardownPushNotifications / resetPushState.
 let currentDeviceToken = null
+// How the last registration attempt on this device ended (null: none yet), so
+// Saved Bills can say when the one made at app start did not work.
+let lastOutcome = null
+
+export function lastRegistrationOutcome() {
+  return lastOutcome
+}
 
 // Allow the app to inject a React Router navigate function
 export function setPushNavigate(navigateFn) {
@@ -66,8 +73,16 @@ const REGISTER_TIMEOUT_MS = 15000
 //   'failed'      - allowed, but the device or our server didn't register it
 //   'unavailable' - not the native app
 export async function initPushNotifications(userId, token) {
-  if (registered) return 'registered'
+  try {
+    lastOutcome = await registerDevice(token)
+  } catch (err) {
+    lastOutcome = 'failed'
+    throw err
+  }
+  return lastOutcome
+}
 
+async function registerDevice(token) {
   let Capacitor, PushNotifications
   try {
     ;({ Capacitor } = await import('@capacitor/core'))
@@ -81,6 +96,10 @@ export async function initPushNotifications(userId, token) {
   // Check if already granted (user accepted soft prompt previously)
   const check = await PushNotifications.checkPermissions()
   if (check.receive === 'denied') return 'blocked'
+
+  // Only after the check: permission can be revoked in Settings while the
+  // app stays open.
+  if (registered) return 'registered'
 
   const permResult = await PushNotifications.requestPermissions()
   if (permResult.receive !== 'granted') return 'blocked'
@@ -171,6 +190,7 @@ export async function teardownPushNotifications(token, deviceToken) {
   }
   registered = false
   currentDeviceToken = null
+  lastOutcome = null
 }
 
 // Reset listener state on sign-out (even without device token). Returns the
@@ -180,5 +200,6 @@ export function resetPushState() {
   const deviceToken = currentDeviceToken
   registered = false
   currentDeviceToken = null
+  lastOutcome = null
   return deviceToken
 }

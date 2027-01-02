@@ -48,6 +48,7 @@
 .acceptBtn {
   background: var(--amber);
   color: var(--navy);
+  min-height: 44px;
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-control);
   font-weight: 600;
@@ -64,6 +65,8 @@
 }
 
 .dismissBtn {
+  min-height: 44px;
+  min-width: 44px;
   color: var(--navy-8);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);

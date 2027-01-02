@@ -785,8 +785,10 @@ export default function Results() {
 
       {/* Soft push-notification primer (native, signed in, permission still
           undecided). The iOS system dialog only fires after the user accepts
-          this banner — protecting our single shot at the real permission. */}
-      {user && (
+          this banner — protecting our single shot at the real permission.
+          Saved Bills has no notification switches until something is saved,
+          so don't send anyone there before then. */}
+      {user && bookmarks.length > 0 && (
         <PushPrompt
           onAccept={async () => {
             const session = await getSessionSafe()
