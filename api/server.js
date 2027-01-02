@@ -40,6 +40,7 @@ import {
   createAskTimings, formatServerTiming, formatAskTimingLog, settleWithin,
 } from './askLatency.js'
 import { verifyAccessToken } from './authVerify.js'
+import { clientIp, edgeSecretConfigured } from './clientIp.js'
 import { catchAsyncErrors, answerWithError } from './asyncRoutes.js'
 import { registerSitemapRoutes } from './sitemap.js'
 import { registerBillRenderRoutes, createFederalBillCheck } from './billRenderer.js'
@@ -330,8 +331,21 @@ app.use((req, res, next) => runForVisitor(next))
 // users from the same school still get separate buckets (different `sub`
 // per Supabase user), and an attacker rotating fake `sub` values is still
 // pinned to their IP.
+//
+// That last part fails while the address is Vercel's (clientIp.js) and a fresh
+// `sub` is a fresh bucket. So once the edge secret is set, the token has to
+// verify (local crypto, see authVerify.js) or the address is the key.
+function ipKey(req) {
+  return ipKeyGenerator(clientIp(req))
+}
+async function verifiedUserOrIpKey(req) {
+  const token = req.headers.authorization?.replace('Bearer ', '')
+  const verdict = token ? await verifyAccessToken(token, SUPABASE_URL) : null
+  return verdict?.ok ? `u-${verdict.user.id}` : ipKey(req)
+}
 function userOrIpKey(req, res) {
-  const ipBucket = ipKeyGenerator(req.ip)
+  if (edgeSecretConfigured()) return verifiedUserOrIpKey(req)
+  const ipBucket = ipKey(req)
   const token = req.headers.authorization?.replace('Bearer ', '')
   if (token) {
     try {
@@ -416,7 +430,7 @@ const authLimiter = rateLimit({
 const feedbackLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 hour
   max: 5,                    // 5 feedback posts per hour per IP
-  keyGenerator: (req) => ipKeyGenerator(req.ip),
+  keyGenerator: ipKey,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many feedback submissions — please try again later.' },
@@ -439,6 +453,7 @@ const billDetailLimiter = rateLimit({
 const featuredLimiter = rateLimit({
   windowMs: 60 * 1000,      // 1 minute
   max: 150,                  // a class loading the home page on one school IP
+  keyGenerator: ipKey,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests — please slow down.' },
@@ -8432,10 +8447,11 @@ const googleStudentLimiter = rateLimit({
 })
 
 // Public limiter for the OAuth callback (Google redirects here with no auth
-// header). Default key generator is IP-based and IPv6-safe.
+// header), so it's keyed on the address.
 const googleOAuthLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 30,
+  keyGenerator: ipKey,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests — please slow down.' },
