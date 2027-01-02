@@ -217,6 +217,12 @@ export function teacherSetGrade(assignedGrade, lastSentGrade) {
   return lastSentGrade == null || Number(assignedGrade) !== Number(lastSentGrade)
 }
 
+// A column that isn't there (Postgres, PostgREST), as opposed to a query that
+// failed for some passing reason.
+export function isMissingColumnError(error) {
+  return error?.code === '42703' || error?.code === 'PGRST204'
+}
+
 export function hasRequiredScopes(grantedScopeStr) {
   const granted = new Set((grantedScopeStr || '').split(/\s+/).filter(Boolean))
   return REQUIRED_CLASSROOM_SCOPES.every((s) => granted.has(s))

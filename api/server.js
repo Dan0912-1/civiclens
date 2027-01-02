@@ -123,6 +123,7 @@ import {
   listAllTeacherCourses,
   courseWorkExists,
   teacherSetGrade,
+  isMissingColumnError,
 } from './googleClassroom.js'
 import compression from 'compression'
 import { readFileSync } from 'fs'
@@ -8578,37 +8579,30 @@ async function loadGoogleClientForUser(userId) {
 // side of that gap: PostgREST fails the WHOLE select when one column is
 // missing, which would have made /api/google/status report every connected
 // teacher as disconnected until the SQL was run. Probe once, cache, degrade.
-let googleHealthCols = null      // null = not yet probed
-let gradeRetryCols = null
+//
+// Only a definite answer is cached. When the probe itself fails (a database
+// hiccup), the column is taken as present for this one call: a wrong "present"
+// makes that call's own query fail, while a wrong "missing" would skip the
+// nightly sweep or ignore the teacher's "Student submits" setting.
+const columnProbes = new Map()
 
-async function hasGoogleHealthCols() {
+async function hasColumn(table, column, migration) {
   if (!supabase) return false
-  if (googleHealthCols !== null) return googleHealthCols
-  const { error } = await supabase.from('google_oauth_tokens').select('last_error').limit(1)
-  googleHealthCols = !error
-  if (error) console.warn('[google] connection-health columns missing — run supabase/add_google_health_and_grade_retry.sql')
-  return googleHealthCols
+  const key = `${table}.${column}`
+  if (columnProbes.has(key)) return columnProbes.get(key)
+  const { error } = await supabase.from(table).select(column).limit(1)
+  if (error && !isMissingColumnError(error)) {
+    console.warn(`[google] could not check for ${key}:`, error.message)
+    return true
+  }
+  if (error) console.warn(`[google] ${key} missing — run supabase/${migration}`)
+  columnProbes.set(key, !error)
+  return !error
 }
 
-let courseworkOptionCols = null
-
-async function hasCourseworkOptionCols() {
-  if (!supabase) return false
-  if (courseworkOptionCols !== null) return courseworkOptionCols
-  const { error } = await supabase.from('classroom_assignments').select('google_auto_submit').limit(1)
-  courseworkOptionCols = !error
-  if (error) console.warn('[google] coursework-option columns missing — run supabase/add_google_coursework_options.sql')
-  return courseworkOptionCols
-}
-
-async function hasGradeRetryCols() {
-  if (!supabase) return false
-  if (gradeRetryCols !== null) return gradeRetryCols
-  const { error } = await supabase.from('assignment_completions').select('google_grade_attempts').limit(1)
-  gradeRetryCols = !error
-  if (error) console.warn('[google] grade-retry columns missing — run supabase/add_google_health_and_grade_retry.sql')
-  return gradeRetryCols
-}
+const hasGoogleHealthCols = () => hasColumn('google_oauth_tokens', 'last_error', 'add_google_health_and_grade_retry.sql')
+const hasCourseworkOptionCols = () => hasColumn('classroom_assignments', 'google_auto_submit', 'add_google_coursework_options.sql')
+const hasGradeRetryCols = () => hasColumn('assignment_completions', 'google_grade_attempts', 'add_google_health_and_grade_retry.sql')
 
 // Record whether the teacher's Google connection is actually working.
 //

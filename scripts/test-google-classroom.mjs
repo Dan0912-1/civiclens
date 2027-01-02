@@ -588,6 +588,28 @@ checkAsync("a kept grade is never recorded as one we sent", async () => {
   eq(patches[1].google_assigned_grade, 100)
 })
 
+// ─── Column probes ───────────────────────────────────────────────────────────
+checkAsync('a database hiccup is not remembered as a missing column', async () => {
+  const errors = [{ code: '57014', message: 'timeout' }, null, { code: '42703', message: 'no column' }]
+  let queries = 0
+  const query = { select: () => query, limit: async () => ({ error: errors[queries++] ?? null }) }
+  const warn = console.warn
+  console.warn = () => {}
+  try {
+    const hasColumn = fromServer('hasColumn', 'const hasGoogleHealthCols', {
+      supabase: { from: () => query }, columnProbes: new Map(), isMissingColumnError: gc.isMissingColumnError,
+    })
+    eq(await hasColumn('t', 'a', 'm.sql'), true)   // failed probe: assumed there, not cached
+    eq(await hasColumn('t', 'a', 'm.sql'), true)   // asked again, and cached this time
+    eq(await hasColumn('t', 'a', 'm.sql'), true)
+    eq(queries, 2)
+    eq(await hasColumn('t', 'b', 'm.sql'), false)  // really missing: cached
+    eq(await hasColumn('t', 'b', 'm.sql'), false)
+    eq(queries, 3)
+  } finally { console.warn = warn }
+  ok(gc.isMissingColumnError({ code: 'PGRST204' }) && !gc.isMissingColumnError({ code: '' }) && !gc.isMissingColumnError(null))
+})
+
 // ─── Run + report ────────────────────────────────────────────────────────────
 for (const [name, fn] of asyncChecks) {
   try { await fn(); passed++ } catch (err) { failures.push(`${name}: ${err.message}`) }
