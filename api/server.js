@@ -3652,6 +3652,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         .from('personalization_cache')
         .select('cache_key, response')
         .in('cache_key', cacheKeys)
+        .gt('expires_at', new Date().toISOString()) // as getSupabaseCache does
       if (data) cachedResults = new Map(data.map(d => [d.cache_key, d.response]))
     } catch {}
   }
