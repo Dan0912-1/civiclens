@@ -309,6 +309,12 @@ export default function RepsPanel({ bill, sponsors = [], onClose }) {
                 District {members[0].district}, but a street address is the only thing
                 that settles it. Your representative is one of these.
               </p>
+            ) : data.reason === 'districts_redrawn' ? (
+              <p className={styles.note}>
+                {profileState} drew new House districts for the Congress that began in
+                January 2027, so a ZIP can't tell us yet which of these {data.delegationSize}{' '}
+                representatives is yours. The house.gov lookup below can.
+              </p>
             ) : (
               <p className={styles.note}>
                 {profileState} has {data.delegationSize} House districts and we don't know
@@ -316,7 +322,7 @@ export default function RepsPanel({ bill, sponsors = [], onClose }) {
               </p>
             )}
 
-            {!data.exact && data.reason !== 'zip_spans_districts' && (
+            {!data.exact && data.reason !== 'zip_spans_districts' && data.reason !== 'districts_redrawn' && (
               <ZipPrompt
                 draft={zipDraft}
                 onDraft={setZipDraft}
