@@ -2204,13 +2204,13 @@ const URL_SYNTHESIZERS = {
 // from LegiScan, under differently worded sessions. Whether `row` is that other
 // copy of `bill`: bill numbers repeat across sessions, so the title has to
 // match too, and the sessions must not name different years.
-const normalizeTitle = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
-const sessionYears = session => String(session || '').match(/\b(19|20)\d{2}\b/g) || []
+const twinTitleKey = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+const yearsNamedIn = session => String(session || '').match(/\b(19|20)\d{2}\b/g) || []
 function isTwinRow(bill, row) {
-  const title = normalizeTitle(bill.title)
-  if (title.length < 12 || row.source === bill.source || normalizeTitle(row.title) !== title) return false
-  const own = sessionYears(bill.session)
-  const theirs = sessionYears(row.session)
+  const title = twinTitleKey(bill.title)
+  if (title.length < 12 || row.source === bill.source || twinTitleKey(row.title) !== title) return false
+  const own = yearsNamedIn(bill.session)
+  const theirs = yearsNamedIn(row.session)
   return !own.length || !theirs.length || theirs.some(y => own.includes(y))
 }
 
