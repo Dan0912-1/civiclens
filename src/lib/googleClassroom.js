@@ -43,6 +43,26 @@ export async function getGoogleConnectUrl(token, { platform = 'web', returnTo = 
   return data.url
 }
 
+// Finish a connection with the one-time code Google sent back
+// (src/lib/googleReturn.js). The server refuses it unless this account started
+// it. Throws with err.code for googleErrorMessage.
+export async function finishGoogleConnect(token, { code, state }) {
+  const resp = await fetch(`${API}/api/google/oauth/finish`, {
+    method: 'POST',
+    headers: await authHeaders(token),
+    body: JSON.stringify({ code, state }),
+    signal: AbortSignal.timeout(20000),
+  })
+  if (!resp.ok) {
+    const data = await resp.json().catch(() => ({}))
+    const e = new Error(data.error || 'Could not connect Google Classroom')
+    e.code = data.code
+    throw e
+  }
+}
+
+// Returns { disconnected, revoked }. revoked is false when Google did not
+// confirm that our access is gone.
 export async function disconnectGoogle(token) {
   const resp = await fetch(`${API}/api/google/disconnect`, {
     method: 'POST',
@@ -53,7 +73,7 @@ export async function disconnectGoogle(token) {
     const err = await resp.json().catch(() => ({}))
     throw new Error(err.error || 'Could not disconnect')
   }
-  return true
+  return await resp.json()
 }
 
 // ─── Phase 2/3: assign + grade passback ──────────────────────────────────────
@@ -135,6 +155,8 @@ export function googleErrorMessage(reason) {
   switch (reason) {
     case 'access_denied': return 'Google connection was cancelled.'
     case 'no_refresh_token': return 'Google did not grant offline access. Please try again and allow all permissions.'
+    case 'wrong_account': return 'That Google connection was started from a different CapitolKey account, so nothing was connected. To connect this account, start again from here.'
+    case 'bad_code':
     case 'bad_state': return 'That connection link expired. Please try connecting again.'
     case 'not_configured': return 'Google Classroom is not set up yet.'
     case 'store_failed': return 'We could not save your Google connection. Please try again.'
@@ -175,6 +197,7 @@ export function gradeReasonMessage(reason) {
 // seeing a number that didn't move.
 export function syncSummary({ graded = 0, skipped = 0, failed = 0, total = 0, reasons = {} } = {}) {
   if (total === 0) return 'No students have completed this assignment yet.'
+  if (reasons.ungraded) return 'This assignment is ungraded, so there are no grades to send.'
   const parts = [`Synced ${graded} grade${graded === 1 ? '' : 's'} to Google Classroom`]
   const stuck = (reasons.not_in_course || 0) + (reasons.no_email || 0) + skipped
   if (stuck > 0) parts.push(`${stuck} student${stuck === 1 ? '' : 's'} not matched to the class roster`)

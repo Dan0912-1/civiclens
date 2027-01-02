@@ -28,7 +28,7 @@ import { describeLatestAction } from '../lib/actionDate'
 import { formatBillText } from '../lib/billText'
 import { officialSummaryExcerpt } from '../lib/billSummary'
 import { billSources, describeSource } from '../lib/billSources'
-import { formatSessionYears } from '../lib/sessionLabel'
+import { readableSession } from '../lib/sessionLabel'
 import useSkeletonTiming from '../lib/useSkeletonTiming'
 import BillDate from '../components/BillDate'
 import { Button, Card, EmptyState, ErrorState, Icon, IconButton, Skeleton, Tag } from '../components/ui'
@@ -838,7 +838,7 @@ export default function BillDetail() {
   // payloads), while the route already says it's a state bill.
   const isStateBillPage = isStateRoute || Boolean(bill?.isStateBill || detail?.isStateBill)
   const headerState = String(state || bill?.state || detail?.state || '').toUpperCase()
-  const rawSession = formatSessionYears([bill?.session, detail?.session, session].find(s => s && typeof s === 'string')).trim()
+  const rawSession = readableSession([bill?.session, detail?.session, session].find(s => s && typeof s === 'string'))
   const sessionLabel = !rawSession ? ''
     : /session|assembly|legislature|general court/i.test(rawSession) ? rawSession
     : `${rawSession.replace(/-/g, '–')} Session`

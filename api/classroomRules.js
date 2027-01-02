@@ -51,3 +51,15 @@ export function planCompletionMerge(anonRows, userRows) {
   for (const r of anonRows || []) (done.has(r.assignment_id) ? drop : move).push(r.id)
   return { move, drop }
 }
+
+// A teacher may remove students, never a teacher's row (their own included).
+export function isRemovableMember(member, callerId) {
+  return member?.role === 'student' && member.user_id !== callerId
+}
+
+// Completions carry no member id, only the account or the no-account id.
+export function completionOwner(member) {
+  return member.user_id
+    ? { column: 'user_id', value: member.user_id }
+    : { column: 'anonymous_id', value: member.anonymous_id }
+}

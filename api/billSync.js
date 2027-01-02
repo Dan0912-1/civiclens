@@ -21,6 +21,8 @@ import { normalizeStatus, laterStage, stageFromLegiScanStatus } from './billStat
 // Safety cap: a handful of state bills publish 50+ MB PDFs (full code
 // rewrites). Parsing those eats memory and rarely produces useful excerpts.
 const MAX_PDF_BYTES = 15 * 1024 * 1024
+// Web pages are read on the server's own thread, so every visitor waits.
+const MAX_HTML_BYTES = 3 * 1024 * 1024
 
 // Browser-like User-Agent for state legislature fetches.
 //
@@ -205,35 +207,55 @@ const SUBJECT_TO_TOPIC = {
 }
 
 // Keyword-based fallback: if subject mapping doesn't match, scan title
-// AND the first 500 words of full_text (which carries far more signal than
+// AND the first 800 words of full_text (which carries far more signal than
 // titles alone — many real bills have bland "Protecting Americans Act"-style
 // titles but their text reveals the actual policy area).
+//
+// A keyword matches whole words only (plus a plural s/es), in any case, so
+// "rent" is not found in "parent" nor "fema" in "female". Within a keyword:
+//   a|b   spellings of one idea; together they count as one hit
+//   abc*  a stem: matches any word that starts with it
+// A RegExp is used as it is, on the original capitals.
 const TITLE_KEYWORDS_TO_TOPIC = [
-  { keywords: ['student', 'school', 'education', 'teacher', 'college', 'university', 'tuition', 'pell grant', 'scholarship', 'curriculum', 'classroom', 'literacy', 'stem', 'k-12', 'preschool', 'kindergarten', 'academic'], topic: 'education' },
-  { keywords: ['climate', 'environment', 'clean energy', 'carbon', 'pollution', 'renewable', 'electric vehicle', 'wildlife', 'energy', 'solar', 'wind power', 'emission', 'greenhouse', 'conservation', 'forest', 'endangered', 'national park', 'epa ', 'toxic', 'clean water', 'clean air', 'coal', 'oil', 'natural gas', 'offshore drilling'], topic: 'environment' },
-  { keywords: ['minimum wage', 'workforce', 'small business', 'unemployment', 'tax', 'cost of living', 'wage', 'inflation', 'trade', 'tariff', 'banking', 'consumer protection', 'bankruptcy', 'credit card', 'economic', 'fiscal', 'budget', 'deficit', 'commerce', 'retirement', 'social security', 'pension', 'labor union', 'industry'], topic: 'economy' },
-  { keywords: ['health', 'mental', 'medicaid', 'drug', 'insurance', 'telehealth', 'substance', 'medicare', 'hospital', 'physician', 'prescription', 'pharmaceutical', 'opioid', 'fentanyl', 'addiction', 'disease', 'cancer', 'diabetes', 'abortion', 'reproductive', 'medical', 'nursing', 'hospice', 'vaccine', 'epidemic', 'pandemic'], topic: 'healthcare' },
-  { keywords: ['artificial intelligence', 'data privacy', 'broadband', 'social media', 'cyber', 'algorithm', 'internet', ' ai ', 'machine learning', 'deepfake', 'digital', 'software', 'technology', 'semiconductor', 'quantum', 'spectrum', 'telecom', '5g', 'blockchain', 'cryptocurrency'], topic: 'technology' },
-  { keywords: ['housing', 'rent', 'homeless', 'mortgage', 'tenant', 'zoning', 'affordable housing', 'section 8', 'public housing', 'eviction', 'real estate', 'landlord', 'home loan', 'first-time buyer'], topic: 'housing' },
-  { keywords: ['immigration', 'daca', 'visa', 'asylum', 'citizen', 'border', 'refugee', 'deportat', 'naturalization', 'dreamer', 'undocumented', 'migrant', 'ice ', 'immigrant', 'green card', 'guest worker', 'customs'], topic: 'immigration' },
-  { keywords: ['voting', 'civil rights', 'discrimination', 'police', 'racial', 'disability', 'lgbtq', 'equal pay', 'criminal justice', 'gun ', 'firearm', 'second amendment', 'incarceration', 'prison', 'parole', 'death penalty', 'hate crime', 'free speech', 'privacy rights', 'voting rights', 'elections', 'census', 'ballot', 'veteran benefits'], topic: 'civil_rights' },
-  { keywords: ['americorps', 'volunteer', 'nonprofit', 'community', 'food assistance', 'library', 'rural', 'snap', 'food stamp', 'wic ', 'disaster relief', 'fema', 'agriculture', 'farm', 'rural development', 'public service', 'charity', 'philanthropy', 'senior center', 'childcare'], topic: 'community' },
+  // STEM in capitals: "stem cell", "brain stem" and "stem the flow" aren't education.
+  { keywords: ['student', 'school*|preschool*|homeschool*|afterschool', 'education*', 'teacher', 'college', 'university', 'tuition', 'pell grant', 'scholarship', 'curriculum', 'classroom', 'literacy', /\bSTEM\b(?!\s+[Cc](?:ell|ELL))/, 'k-12', 'kindergarten*|prekindergarten', 'academic*'], topic: 'education' },
+  { keywords: ['climate', 'environment*', 'clean energy', 'carbon', 'pollution', 'renewable', 'electric vehicle', 'wildlife', 'energy', 'solar', 'wind power', 'emission', 'greenhouse', 'conservation', 'forest*|reforestation|deforestation', 'endangered', 'national park', 'epa', 'toxic', 'clean water', 'clean air', 'coal', 'oil|oilfield', 'natural gas', 'offshore drilling'], topic: 'environment' },
+  { keywords: ['minimum wage', 'workforce', 'small business', 'unemployment', 'tax|taxation|taxable|taxing|taxed|taxpayer|surtax', 'cost of living', 'wage', 'inflation', 'trade', 'tariff', 'banking', 'consumer protection', 'bankruptcy', 'credit card', 'economic*|socioeconomic', 'fiscal', 'budget*', 'deficit', 'commerce', 'retirement', 'social security', 'pension|pensioner', 'labor union', 'industry'], topic: 'economy' },
+  { keywords: ['health*', 'mental*', 'medicaid', 'drug', 'insurance|reinsurance', 'telehealth', 'substance', 'medicare', 'hospital|hospitaliz*', 'physician', 'prescription', 'pharmaceutical', 'opioid', 'fentanyl', 'addiction', 'disease', 'cancer', 'diabetes', 'abortion', 'reproductive', 'medical*|biomedical', 'nursing', 'hospice', 'vaccine', 'epidemic', 'pandemic', 'stem cell'], topic: 'healthcare' },
+  { keywords: ['artificial intelligence', 'data privacy', 'broadband', 'social media', 'cyber*', 'algorithm*', 'internet', 'ai', 'machine learning', 'deepfake', 'digital*', 'software', 'technology|biotechnology|nanotechnology', 'semiconductor', 'quantum', 'spectrum', 'telecom*', '5g', 'blockchain', 'cryptocurrency'], topic: 'technology' },
+  { keywords: ['housing', 'rent|rental|renter|renting|rented', 'homeless*', 'mortgage*', 'tenant|subtenant', 'zoning|rezoning', 'affordable housing', 'section 8', 'public housing', 'eviction', 'real estate', 'landlord', 'home loan', 'first-time buyer'], topic: 'housing' },
+  // ICE in capitals, and not in an all-capitals title, where "ICE" may be ice.
+  // "Immigration and Customs Enforcement" is found through "immigration".
+  { keywords: ['immigration', 'daca', 'visa', 'asylum', 'citizenship|noncitizen|non-citizen', 'border', 'refugee', 'deportat*', 'naturalization', 'dreamer', 'undocumented', 'migrant', /^(?=.*[a-z]).*\bICE\b/s, 'immigrant|nonimmigrant', 'green card', 'guest worker', 'customs'], topic: 'immigration' },
+  { keywords: ['voting', 'civil rights', 'discrimination|nondiscrimination|antidiscrimination', 'police', 'racial*', 'disability', 'lgbtq*', 'equal pay', 'criminal justice', 'gun|handgun|shotgun', 'firearm', 'second amendment', 'incarceration', 'prison|prisoner|imprisonment', 'parole|parolee', 'death penalty', 'hate crime', 'free speech', 'privacy rights', 'voting rights', 'elections', 'census', 'ballot', 'veteran benefits'], topic: 'civil_rights' },
+  { keywords: ['americorps', 'volunteer*', 'nonprofit', 'community', 'food assistance', 'library', 'rural', 'snap', 'food stamp', 'wic', 'disaster relief', 'fema', 'agriculture', 'farm|farmer|farming|farmland|farmworker|farmstead', 'rural development', 'public service', 'charity', 'philanthropy', 'senior center', 'childcare'], topic: 'community' },
 ]
+
+// Built once: the sync classifies hundreds of thousands of rows a night.
+const keywordRegex = (kw) => kw instanceof RegExp ? kw : new RegExp(
+  `\\b(?:${kw.split('|').map(k => k.endsWith('*') ? k.slice(0, -1) : `${k}(?:s|es)?\\b`).join('|')})`, 'i')
+const TOPIC_KEYWORD_REGEXES = TITLE_KEYWORDS_TO_TOPIC.map(({ keywords, topic }) => ({ topic, regexes: keywords.map(keywordRegex) }))
+
+// Subject tags are matched loosely below ("Environmental", "Telehealth"), but
+// these two keys also sit inside "Parents" and "Laboratories".
+const WHOLE_WORD_SUBJECTS = { rent: keywordRegex('rent|rental|renter'), labor: keywordRegex('labor') }
 
 function classifyTopics(subjects, title, fullText = null) {
   const topics = new Set()
 
   // 1. Map known subjects
   for (const subj of subjects) {
-    const lower = subj.toLowerCase()
+    const lower = subj.trim().toLowerCase()
+    if (!lower) continue
     // Try exact match first
     if (SUBJECT_TO_TOPIC[subj]) topics.add(SUBJECT_TO_TOPIC[subj])
     // Then case-insensitive
     else if (SUBJECT_TO_TOPIC[lower]) topics.add(SUBJECT_TO_TOPIC[lower])
-    // Then partial match
+    // Then partial match: the tag contains a key, or begins one of its words
     else {
       for (const [key, topic] of Object.entries(SUBJECT_TO_TOPIC)) {
-        if (lower.includes(key.toLowerCase()) || key.toLowerCase().includes(lower)) {
+        const inTag = WHOLE_WORD_SUBJECTS[key] ? WHOLE_WORD_SUBJECTS[key].test(lower) : lower.includes(key.toLowerCase())
+        if (inTag || ` ${key.toLowerCase()}`.includes(` ${lower}`)) {
           topics.add(topic)
           break
         }
@@ -244,21 +266,17 @@ function classifyTopics(subjects, title, fullText = null) {
   // 2. Keyword scan from title + first 800 words of full_text if provided.
   // We always run this (not just when subjects fail) so full-text signal can
   // add topics that subject tags missed. Multi-topic bills score better.
-  const corpus = [
-    (title || '').toLowerCase(),
-    fullText ? fullText.toLowerCase().split(/\s+/).slice(0, 800).join(' ') : '',
-  ].join(' ')
-  if (corpus.trim()) {
-    for (const { keywords, topic } of TITLE_KEYWORDS_TO_TOPIC) {
+  const titleText = title || ''
+  const corpus = fullText ? `${titleText} ${fullText.split(/\s+/).slice(0, 800).join(' ')}` : ''
+  if (titleText.trim() || corpus.trim()) {
+    for (const { topic, regexes } of TOPIC_KEYWORD_REGEXES) {
       // Require at least 2 keyword hits if classifying from full_text to avoid
       // single-mention false positives. Title alone needs only 1.
-      const titleLower = (title || '').toLowerCase()
-      const titleHit = keywords.some(kw => titleLower.includes(kw))
-      if (titleHit) { topics.add(topic); continue }
-      if (fullText) {
+      if (regexes.some(re => re.test(titleText))) { topics.add(topic); continue }
+      if (corpus) {
         let hits = 0
-        for (const kw of keywords) {
-          if (corpus.includes(kw)) hits++
+        for (const re of regexes) {
+          if (re.test(corpus)) hits++
           if (hits >= 2) { topics.add(topic); break }
         }
       }
@@ -276,13 +294,9 @@ function classifyTopics(subjects, title, fullText = null) {
 // ─── Congress.gov sync ─────────────────────────────────────────────────────
 // Free API, rate limit ~80/min. We pace at 1 req/sec to be safe.
 
-// The date the nightly federal list starts from: a day before the last
-// daily_sync that finished, so a failed or interrupted night is made up by the
-// next good one. 14 days at most, and when job_runs can't say.
-const CONGRESS_CATCH_UP_DAYS = 14
-async function congressSyncSince(supabase, now = Date.now()) {
-  const earliest = now - CONGRESS_CATCH_UP_DAYS * 86400000
-  let lastOk = NaN
+// When the last daily_sync that finished began, in ms. NaN when there is none
+// or job_runs can't say.
+async function lastGoodSync(supabase) {
   try {
     const { data, error } = await supabase
       .from('job_runs')
@@ -293,11 +307,48 @@ async function congressSyncSince(supabase, now = Date.now()) {
       .limit(1)
       .maybeSingle()
     if (error) throw new Error(error.message)
-    lastOk = Date.parse(data?.started_at)
+    return Date.parse(data?.started_at)
   } catch (err) {
-    console.warn(`[sync:congress] Can't read the last good run, listing ${CONGRESS_CATCH_UP_DAYS} days:`, err.message)
+    console.warn("[sync] Can't read the last good run, listing as far back as allowed:", err.message)
+    return NaN
   }
+}
+
+// The date the nightly federal list starts from: a day before the last
+// daily_sync that finished, so a failed or interrupted night is made up by the
+// next good one. 14 days at most, and when job_runs can't say.
+const CONGRESS_CATCH_UP_DAYS = 14
+async function congressSyncSince(supabase, now = Date.now()) {
+  const earliest = now - CONGRESS_CATCH_UP_DAYS * 86400000
+  const lastOk = await lastGoodSync(supabase)
   return new Date(Math.max(earliest, (lastOk || 0) - 86400000)).toISOString().slice(0, 10)
+}
+
+// The topics/subjects part of a federal metadata upsert. The bill list carries
+// no subject tags, so it can only offer topics guessed from the title. Once a
+// bill has text, its stored topics may come from that text ("SAVE Act" says
+// nothing by itself), so they are kept: {} leaves both columns alone. A row
+// without text has only ever had title topics, so those are worked out again.
+// stored is undefined for a new bill, null when the stored rows couldn't be
+// read; then nothing is risked, and a new bill gets topics with its text.
+function congressTopicColumns(bill, stored) {
+  if (stored === null || (stored?.topics?.length && stored.text_word_count)) return {}
+  const subjects = bill.subjects?.legislativeSubjects?.map(s => s.name) || []
+  return {
+    subjects,
+    topics: classifyTopics([bill.policyArea?.name, ...subjects].filter(Boolean), bill.title),
+  }
+}
+
+// The same for Open States, from the day of the last good run itself: on a
+// normal night that is yesterday. 3 days at most, because every extra day
+// costs pages of its daily quota.
+const OPENSTATES_CATCH_UP_DAYS = 3
+async function openStatesSyncSince(supabase, now = Date.now()) {
+  const earliest = now - OPENSTATES_CATCH_UP_DAYS * 86400000
+  const lastOk = await lastGoodSync(supabase)
+  // Yesterday at the latest, however recent the last good run is.
+  return new Date(Math.min(now - 86400000, Math.max(earliest, lastOk || 0))).toISOString().slice(0, 10)
 }
 
 // Throws when a list page fails, after the text and summary phases have run.
@@ -335,17 +386,21 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
 
     // Stages already stored for this page, so a procedural latest action
     // ("Held at the desk") can't drag a bill back from "passed" to
-    // "introduced". One read per page of 250; on error, sync as before.
-    const storedStages = new Map()
+    // "introduced", and topics, so better ones aren't replaced by a guess
+    // from the title. One read per page of 250; on error, stages sync as
+    // before and topics are left alone.
+    let stored = new Map()
     try {
       const ids = bills.map(b => `${congress}-${b.type?.toLowerCase() || ''}-${b.number}`)
-      const { data: existing } = await supabase
+      const { data: existing, error } = await supabase
         .from('bills')
-        .select('congress_bill_id, status_stage')
+        .select('congress_bill_id, status_stage, topics, text_word_count')
         .in('congress_bill_id', ids)
-      for (const r of existing || []) storedStages.set(r.congress_bill_id, r.status_stage)
+      if (error) throw new Error(error.message)
+      for (const r of existing || []) stored.set(r.congress_bill_id, r)
     } catch (err) {
-      console.warn('[sync:congress] stored-stage lookup failed, stages may regress this run:', err.message)
+      stored = null
+      console.warn('[sync:congress] stored-row lookup failed, stages may regress this run:', err.message)
     }
 
     for (const bill of bills) {
@@ -370,16 +425,13 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
         status: bill.latestAction?.text || '',
         // Never moves backward (see laterStage); origin chamber lets "Passed
         // Senate" count as the second chamber for a House bill.
-        status_stage: laterStage(storedStages.get(congressBillId), normalizeStatus('', bill.latestAction?.text, bill.originChamber || billType)),
+        status_stage: laterStage(stored?.get(congressBillId)?.status_stage, normalizeStatus('', bill.latestAction?.text, bill.originChamber || billType)),
         latest_action: bill.latestAction?.text || null,
         latest_action_date: bill.latestAction?.actionDate || null,
         origin_chamber: bill.originChamber || null,
         url: bill.url || federalBillUrl(congress, billType, billNumber),
-        subjects: bill.subjects?.legislativeSubjects?.map(s => s.name) || [],
-        topics: classifyTopics(
-          [bill.policyArea?.name, ...(bill.subjects?.legislativeSubjects?.map(s => s.name) || [])].filter(Boolean),
-          bill.title
-        ),
+        // Rows may differ in shape here because each is its own request.
+        ...congressTopicColumns(bill, stored && stored.get(congressBillId)),
         source: 'congress_gov',
         updated_at: bill.updateDate || new Date().toISOString(),
         synced_at: new Date().toISOString(),
@@ -411,7 +463,7 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
   // Phase 2: Fetch text for bills that don't have it yet
   const { data: needText } = await supabase
     .from('bills')
-    .select('id, congress_bill_id, bill_type, bill_number, session')
+    .select('id, congress_bill_id, bill_type, bill_number, session, title, subjects, topics')
     .eq('jurisdiction', 'US')
     .is('full_text', null)
     .order('updated_at', { ascending: false })
@@ -456,6 +508,7 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
                 text_version: latest.type || 'Unknown',
                 structured_excerpt: fullText ? extractStructuredExcerpt(fullText) : null,
                 section_topic_scores: fullText ? computeSectionTopicScores(fullText) : null,
+                ...(fullText ? topicsOnTextLanded(bill, fullText) : {}),
                 synced_at: new Date().toISOString(),
                 // Just checked, so refreshHotBillTexts needn't tonight.
                 ...(fullText ? { text_refreshed_at: new Date().toISOString() } : {}),
@@ -606,6 +659,8 @@ async function syncOpenStates(supabase, apiKey, options = {}) {
   const statesToSync = states || Object.keys(STATE_NAMES)
   let totalSynced = 0
   let totalCalls = 0
+  // State → why its list stopped early (spent quota, API error, timeout).
+  const failedStates = {}
 
   console.log(`[sync:openstates] Starting state sync for ${statesToSync.length} states since ${sinceDate}`)
 
@@ -639,6 +694,7 @@ async function syncOpenStates(supabase, apiKey, options = {}) {
         if (!resp.ok) {
           const errText = await resp.text()
           console.error(`[sync:openstates] API error for ${stateCode}: ${resp.status} ${errText.slice(0, 200)}`)
+          failedStates[stateCode] = `HTTP ${resp.status}`
           break
         }
 
@@ -745,11 +801,13 @@ async function syncOpenStates(supabase, apiKey, options = {}) {
 
     } catch (err) {
       console.error(`[sync:openstates] Error syncing ${stateCode}:`, err.message)
+      failedStates[stateCode] = String(err.message).slice(0, 200)
     }
   }
 
-  console.log(`[sync:openstates] Done: ${totalSynced} bills synced across ${statesToSync.length} states, ${totalCalls} API calls`)
-  return { synced: totalSynced, calls: totalCalls }
+  const failed = Object.keys(failedStates)
+  console.log(`[sync:openstates] Done: ${totalSynced} bills synced across ${statesToSync.length} states, ${totalCalls} API calls${failed.length ? `, incomplete: ${failed.join(', ')}` : ''}`)
+  return { synced: totalSynced, calls: totalCalls, failedStates }
 }
 
 // ─── LegiScan bulk catalog sync ─────────────────────────────────────────────
@@ -865,13 +923,16 @@ function parseSessionString(session, state) {
   // Compact codes: "2025S1", "20261E", "2026SS", "114S1".
   const code = rest.match(/^(\d?)(?:ss|es|s|e|x)(\d?)$/)
   if (code) return { start, end, special: true, specialNumber: Number(code[1] || code[2]) || null }
+  // Florida letters its special sessions: "2026A" to "2026F".
+  if (state === 'FL' && /^[a-l]$/.test(rest)) return { start, end, special: true, specialNumber: null }
   if (new RegExp(`\\b${SPECIAL_WORDS}\\b`).test(rest)) {
     return { start, end, special: true, specialNumber: specialSessionNumber(rest) }
   }
   const regular = rest.split(' ').every(w =>
     /^(?:|r|rs|r1|regular|session|legislature|legislative|general|assembly|court|council|period|\d(?:st|nd))$/.test(w)
     || (state === 'CO' && w === 'a')
-    || (state === 'AR' && /^(?:f|fiscal)$/.test(w)))
+    || (state === 'AR' && /^(?:f|fiscal)$/.test(w))
+    || (state === 'WY' && w === 'budget')) // its regular session in even years
   return regular ? { start, end, special: false, specialNumber: null } : null
 }
 
@@ -1419,7 +1480,7 @@ async function runDailySync(supabase, config) {
   // Phase 2: State metadata (Open States)
   if (openStatesApiKey) {
     try {
-      results.openstates = await timed('openstates', syncOpenStates(supabase, openStatesApiKey, { states }))
+      results.openstates = await timed('openstates', syncOpenStates(supabase, openStatesApiKey, { states, since: await openStatesSyncSince(supabase) }))
     } catch (err) {
       console.error('[sync] Open States sync failed:', err.message)
       results.openstates = { error: err.message }
@@ -1546,15 +1607,20 @@ async function runBackfill(supabase, config) {
 // Never throws. Caller decides whether to fall back.
 async function fetchVersionsGraphQL(openstatesId, apiKey) {
   const query = `query { bill(id: "${openstatesId}") { versions { note links { url mediaType } } } }`
-  const resp = await fetch('https://openstates.org/graphql', {
-    method: 'POST',
-    headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query }),
-    signal: AbortSignal.timeout(20000),
-  })
-  if (resp.status === 429) return { rateLimited: true }
-  if (!resp.ok) return { error: `graphql ${resp.status}` }
-  const json = await resp.json()
+  let json
+  try {
+    const resp = await fetch('https://openstates.org/graphql', {
+      method: 'POST',
+      headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query }),
+      signal: AbortSignal.timeout(20000),
+    })
+    if (resp.status === 429) return { rateLimited: true }
+    if (!resp.ok) return { error: `graphql ${resp.status}` }
+    json = await resp.json()
+  } catch (err) {
+    return { error: `graphql ${err.cause?.code || err.name}` }
+  }
   if (json.errors?.length) return { error: `graphql: ${(json.errors[0]?.message || 'unknown').slice(0, 100)}` }
   return { versions: json.data?.bill?.versions || [] }
 }
@@ -1565,11 +1631,15 @@ async function fetchVersionsGraphQL(openstatesId, apiKey) {
 // we use it as the source of truth when GraphQL comes back degraded.
 async function fetchVersionsREST(openstatesId, apiKey) {
   const url = `${OPENSTATES_BASE}/bills/${encodeURIComponent(openstatesId)}?include=versions&apikey=${apiKey}`
-  const resp = await fetch(url, { signal: AbortSignal.timeout(20000) })
-  if (resp.status === 429) return { rateLimited: true }
-  if (!resp.ok) return { error: `rest ${resp.status}` }
-  const json = await resp.json()
-  return { versions: json.versions || [] }
+  try {
+    const resp = await fetch(url, { signal: AbortSignal.timeout(20000) })
+    if (resp.status === 429) return { rateLimited: true }
+    if (!resp.ok) return { error: `rest ${resp.status}` }
+    const json = await resp.json()
+    return { versions: json.versions || [] }
+  } catch (err) {
+    return { error: `rest ${err.cause?.code || err.name}` }
+  }
 }
 
 // Walk a versions[] array newest-first (OS returns them newest at index 0),
@@ -1598,6 +1668,9 @@ async function walkVersionsAndExtract(versions, label, diag = null, run = null) 
 // OS quota for states where the pattern is deterministic and stable.
 // Each synthesizer returns an array of candidate URLs tried in order; the
 // first one that yields a real PDF wins.
+// Colorado, Kentucky, Louisiana, North Dakota and the Missouri House have none:
+// their bill files are named by document ids we don't store, and the pages we
+// can link to (status page, staff summary, public testimony) are not the bill.
 const URL_SYNTHESIZERS = {
   // Federal: www.govinfo.gov/content/pkg/BILLS-{congress}{type}{num}{version}/pdf/BILLS-{congress}{type}{num}{version}.pdf
   // Static URLs, much faster than Congress.gov's 2-API-call-per-bill text fetch.
@@ -1637,11 +1710,12 @@ const URL_SYNTHESIZERS = {
 
   // Tennessee: capitol.tn.gov/Bills/{session}/Bill/{TYPE}{number}.pdf
   // Session stored as the GA number (e.g. "114"), which matches the URL slug
-  // directly. Clean one-URL pattern; no padding, no version suffix.
+  // directly. The number is zero-padded to 4 digits (HB0052); without that the
+  // site answers 200 with a "Page Not Found" page. No version suffix.
   TN: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    return [`https://capitol.tn.gov/Bills/${b.session}/Bill/${type}${b.bill_number}.pdf`]
+    return [`https://capitol.tn.gov/Bills/${b.session}/Bill/${type}${String(b.bill_number).padStart(4, '0')}.pdf`]
   },
 
   // Massachusetts: malegislature.gov/Bills/{GA-number}/{TYPE}{number}.pdf
@@ -1687,19 +1761,6 @@ const URL_SYNTHESIZERS = {
       `https://www.ilga.gov/documents/legislation/${ga}/${type}/PDF/${ga}00${filecode}${num}.pdf`,
       `https://www.ilga.gov/documents/legislation/${ga}/${type}/PDF/${ga}00${filecode}${num}lv.pdf`,
     ]
-  },
-
-  // North Dakota: ndlegis.gov/files/resource/{assembly}-{year}/library/{type}{num}.pdf
-  // Assembly # maps from the odd start-year: 69th = 2025. Covers hb/sb/hcr/scr;
-  // hr/hm/sjr don't follow this pattern and will 404 (tolerable ~4% miss).
-  ND: (b) => {
-    const type = (b.bill_type || '').toLowerCase()
-    if (!type || !b.session) return []
-    const yr = String(b.session).match(/^(\d{4})/)?.[1]
-    if (!yr) return []
-    const oddYr = parseInt(yr, 10) % 2 === 1 ? parseInt(yr, 10) : parseInt(yr, 10) - 1
-    const assembly = Math.floor((oddYr - 1889) / 2) + 1
-    return [`https://ndlegis.gov/files/resource/${assembly}-${oddYr}/library/${type}${b.bill_number}.pdf`]
   },
 
   // Nebraska: nebraskalegislature.gov/FloorDocs/{GA}/PDF/{Intro|Final}/{TYPE}{num}.pdf
@@ -1763,12 +1824,14 @@ const URL_SYNTHESIZERS = {
     const osMatch = s.match(/^(\d{2})(R|\d)$/i) // "89R", "892"
     if (osMatch) code = `${osMatch[1]}${osMatch[2].toUpperCase()}`
     else {
-      const yrMatch = s.match(/^(\d{4})/)
-      if (!yrMatch) return []
-      code = `${Math.floor((parseInt(yrMatch[1], 10) - 1847) / 2)}R`
+      const yr = parseSessionString(s, 'TX')?.start // also "90th Legislature Regular Session"
+      if (!yr) return []
+      code = `${Math.floor((yr - 1847) / 2)}R`
     }
+    // Joint and concurrent resolutions are filed under two-letter codes: HJ00005I.pdf.
+    const filecode = { HJR: 'HJ', SJR: 'SJ', HCR: 'HC', SCR: 'SC' }[type] || type
     const num = String(b.bill_number).padStart(5, '0')
-    return [`https://capitol.texas.gov/tlodocs/${code}/billtext/pdf/${type}${num}I.pdf`]
+    return [`https://capitol.texas.gov/tlodocs/${code}/billtext/pdf/${filecode}${num}I.pdf`]
   },
 
   // Florida: www.flsenate.gov/Session/Bill/{year}/{num}/BillText/Filed/PDF
@@ -1821,6 +1884,9 @@ const URL_SYNTHESIZERS = {
 
   // Washington: lawfilesext.leg.wa.gov/biennium/{yr1}-{yr2_2}/Pdf/Bills/{House|Senate} Bills/{num}.pdf
   // Biennium format e.g. "2025-26" (two-digit second year).
+  // Concurrent resolutions: .../Htm/Bills/{House|Senate} Concurrent Resolutions/{num}.htm
+  // Memorials' file names end in a description we don't store, and where the
+  // other types (appointments, joint resolutions) live is unconfirmed.
   WA: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
@@ -1829,7 +1895,10 @@ const URL_SYNTHESIZERS = {
     const yr1 = m[1]
     const yr2 = String(parseInt(m[2] || String(parseInt(yr1, 10) + 1), 10)).slice(-2)
     const chamber = type.startsWith('S') ? 'Senate' : 'House'
-    return [`https://lawfilesext.leg.wa.gov/biennium/${yr1}-${yr2}/Pdf/Bills/${chamber}%20Bills/${b.bill_number}.pdf`]
+    const base = `https://lawfilesext.leg.wa.gov/biennium/${yr1}-${yr2}`
+    if (/^[HS]B$/.test(type)) return [`${base}/Pdf/Bills/${chamber}%20Bills/${b.bill_number}.pdf`]
+    if (/^[HS]CR$/.test(type)) return [`${base}/Htm/Bills/${chamber}%20Concurrent%20Resolutions/${b.bill_number}.htm`]
+    return []
   },
 
   // Wyoming: wyoleg.gov/{year}/Introduced/{TYPE}{num:04}.pdf
@@ -1853,46 +1922,34 @@ const URL_SYNTHESIZERS = {
   },
 
   // Alaska: akleg.gov/PDF/{leg}/Bills/{TYPE}{num:04}A.PDF
-  // A = initial version. Session stored as leg-number directly ("34").
+  // A = initial version. Session is the legislature's number ("35") or a year;
+  // the 35th began in 2027.
   AK: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    const leg = String(b.session).match(/(\d+)/)?.[1]
-    if (!leg) return []
+    const yr = parseSessionString(b.session, 'AK')?.start
+    if (!yr) return []
+    const leg = 34 + Math.floor((yr - 2025) / 2)
     const num = String(b.bill_number).padStart(4, '0')
     return [`https://www.akleg.gov/PDF/${leg}/Bills/${type}${num}A.PDF`]
   },
 
-  // Kentucky: apps.legislature.ky.gov/record/{yy}{rs|ss}/{type|lower}{num}.html
-  // HTML format; extractTextFromHtml handles it. Handles both session shapes:
-  // OS "2026RS" → "26rs" and LegiScan "2026 Regular Session" → "26rs".
-  KY: (b) => {
-    const type = (b.bill_type || '').toLowerCase()
-    if (!type || !b.session) return []
-    const s = String(b.session)
-    const yr = s.match(/^(\d{4})/)?.[1]
-    if (!yr) return []
-    // OS compact format "2026RS" / "2026SS" / "20261SS" → take trailing letters.
-    // LegiScan long format "2026 Regular Session" / "2026 Special Session" →
-    // RS for Regular, SS for Special/Extraordinary.
-    let suffix
-    const compact = s.match(/^\d{4}(\d*)(RS|SS)$/i)
-    if (compact) {
-      suffix = `${compact[1]}${compact[2].toLowerCase()}`
-    } else if (/special|extraordinary/i.test(s)) {
-      suffix = 'ss'
-    } else {
-      suffix = 'rs'
-    }
-    return [`https://apps.legislature.ky.gov/record/${yr.slice(-2)}${suffix}/${type}${b.bill_number}.html`]
-  },
-
   // Arkansas: www.arkleg.state.ar.us/Bills/FTPDocument?path=/Bills/{session}/Public/{TYPE}{num}.pdf
-  // Session "2026F" is used directly in the path.
+  // Session codes like "2026F" are used directly in the path; "2027 Regular
+  // Session" is 2027R (regular sessions meet in odd years only) and "2026
+  // Fiscal Session" is 2026F.
   AR: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    return [`https://www.arkleg.state.ar.us/Bills/FTPDocument?path=%2FBills%2F${b.session}%2FPublic%2F${type}${b.bill_number}.pdf`]
+    let code = String(b.session).match(/^\d{4}[a-z]\d?$/i)?.[0].toUpperCase()
+    if (!code) {
+      const s = parseSessionString(b.session, 'AR')
+      if (!s || s.special) return []
+      if (/fiscal/i.test(b.session)) code = `${s.start}F`
+      else if (s.start % 2 === 1) code = `${s.start}R`
+      else return []
+    }
+    return [`https://www.arkleg.state.ar.us/Bills/FTPDocument?path=%2FBills%2F${code}%2FPublic%2F${type}${b.bill_number}.pdf`]
   },
 
   // Hawaii: data.capitol.hawaii.gov/sessions/session{year}/bills/{TYPE}{num}_.PDF
@@ -1911,11 +1968,11 @@ const URL_SYNTHESIZERS = {
   // bound of a 500-bill range: ceil(num/500)*500. So bill 499 → S0500,
   // 501 → S1000, 1985 → S2000, 2500 → S2500. Only A/S chambers have this
   // layout; resolutions (AR/SR/ACR/SCR) use other paths and fall through.
-  // Session "2026-2027 Regular Session" → year=2026 (first year).
+  // Session "2026-2027 Regular Session" or "222" → year=2026 (first year).
   NJ: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    const yr = String(b.session).match(/^(\d{4})/)?.[1]
+    const yr = parseSessionString(b.session, 'NJ')?.start
     if (!yr) return []
     const n = b.bill_number
     // A/S regular bills use a 500-bucket subdirectory: bills/{yr}/A0500/95_I1.PDF.
@@ -1974,25 +2031,26 @@ const URL_SYNTHESIZERS = {
   },
 
   // Arizona: azleg.gov/legtext/{NN}leg/{S}R/bills/{TYPE}{num}P.pdf
-  // Session format "57th-2nd-regular" → 57leg/2R. Trailing P = passed/printed.
+  // Session "57th-2nd-regular" or "2026 Regular Session" → 57leg/2R. Numbers
+  // restart every year, so a session naming both years isn't enough to go on.
+  // Trailing P = passed/printed.
   AZ: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    const m = String(b.session).match(/^(\d+)(?:st|nd|rd|th)?-(\d+)(?:st|nd|rd|th)?-/i)
-    if (!m) return []
-    const leg = m[1]
-    const ss = m[2]
+    const s = parseSessionString(b.session, 'AZ')
+    if (!s || s.special || s.start !== s.end) return []
+    const leg = 57 + Math.floor((s.start - 2025) / 2)
+    const ss = s.start % 2 === 1 ? 1 : 2
     return [`https://www.azleg.gov/legtext/${leg}leg/${ss}R/bills/${type}${b.bill_number}P.pdf`]
   },
 
   // Nevada: leg.state.nv.us/Session/{NNrd/th}{year}/Bills/{TYPE}/{TYPE}{num}.pdf
-  // Session "2025 Regular Session" → 83rd2025. 83rd = (2025-1861)/2 + 1.
+  // Session "2025 Regular Session" or "83" → 83rd2025. 83rd = (2025-1861)/2 + 1.
   NV: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    const m = String(b.session).match(/^(\d{4})/)
-    if (!m) return []
-    const yr = parseInt(m[1], 10)
+    const yr = parseSessionString(b.session, 'NV')?.start
+    if (!yr) return []
     const n = Math.floor((yr - 1861) / 2) + 1
     const suffix = n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'
     const chamber = type === 'AB' || type === 'AR' || type === 'ACR' || type === 'AJR' ? 'AB' : 'SB'
@@ -2012,11 +2070,19 @@ const URL_SYNTHESIZERS = {
   },
 
   // Alabama: alison.legislature.state.al.us/files/pdf/SearchableInstruments/{session}/{TYPE}{num}-int.pdf
-  // Session stored as "2026rs" (year + session code). Case: SB1 → SB1-int.pdf (lowercase "int").
+  // Session stored as "2026rs" (year + session code) or "2026 Regular Session".
+  // Numbers restart every year, so a session naming two years gets no link.
+  // Case: SB1 → SB1-int.pdf (lowercase "int").
   AL: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    return [`https://alison.legislature.state.al.us/files/pdf/SearchableInstruments/${b.session.toUpperCase()}/${type}${b.bill_number}-int.pdf`]
+    let code = String(b.session).match(/^\d{4}[a-z0-9]{2,3}$/i)?.[0].toUpperCase()
+    if (!code) {
+      const s = parseSessionString(b.session, 'AL')
+      if (!s || s.special || s.start !== s.end) return []
+      code = `${s.start}RS`
+    }
+    return [`https://alison.legislature.state.al.us/files/pdf/SearchableInstruments/${code}/${type}${b.bill_number}-int.pdf`]
   },
 
   // Mississippi: billstatus.ls.state.ms.us/documents/{year}/pdf/{TYPE}/[chunk/]{TYPE}{num:04}{SUFFIX}.pdf
@@ -2075,6 +2141,8 @@ const URL_SYNTHESIZERS = {
   // TypeCode: SIB = Senate Introduced Bill, HIB = House Introduced Bill.
   // MI House numbers start at HB4001 (not 1); bill_number stored as-is from
   // LegiScan so num 4001 → 2025-HIB-4001.pdf.
+  // The file name carries the year the bill was introduced (the folder keeps
+  // both), which we don't store, so try the first year and then the second.
   MI: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
@@ -2090,13 +2158,13 @@ const URL_SYNTHESIZERS = {
     if (type === 'HB' || type === 'SB') {
       const chamber = type === 'SB' ? 'Senate' : 'House'
       const code = type === 'SB' ? 'SIB' : 'HIB'
-      return [`https://www.legislature.mi.gov/documents/${yr1}-${yr2}/billintroduced/${chamber}/pdf/${yr1}-${code}-${num}.pdf`]
+      return [yr1, yr2].map(yr => `https://www.legislature.mi.gov/documents/${yr1}-${yr2}/billintroduced/${chamber}/pdf/${yr}-${code}-${num}.pdf`)
     }
     if (/^(HR|SR|HCR|SCR|HJR|SJR)$/.test(type)) {
       const chamber = type.startsWith('S') ? 'Senate' : 'House'
       // HR → HIR, SR → SIR; HCR/SCR/HJR/SJR stay as-is in the URL code
       const code = type === 'HR' ? 'HIR' : type === 'SR' ? 'SIR' : type
-      return [`https://www.legislature.mi.gov/documents/${yr1}-${yr2}/resolutionintroduced/${chamber}/pdf/${yr1}-${code}-${num}.pdf`]
+      return [yr1, yr2].map(yr => `https://www.legislature.mi.gov/documents/${yr1}-${yr2}/resolutionintroduced/${chamber}/pdf/${yr}-${code}-${num}.pdf`)
     }
     return []
   },
@@ -2111,32 +2179,20 @@ const URL_SYNTHESIZERS = {
     return [`https://www.wvlegislature.gov/Bill_Text_HTML/${yr}_Sessions/RS/bills/${type}${b.bill_number}%20INTR.htm`]
   },
 
-// Louisiana: legis.la.gov/legis/BillInfo.aspx?s={yy}{RS|ES}&b={TYPE}{num}
-  // HTML landing page; extractTextFromHtml pulls the bill text content.
-  // Session "2026 Regular Session" → 26RS. "2026 Extraordinary Session" → 26ES.
-  LA: (b) => {
-    const type = (b.bill_type || '').toUpperCase()
-    if (!type || !b.session) return []
-    const s = String(b.session)
-    const yr = s.match(/^(\d{4})/)?.[1]
-    if (!yr) return []
-    const code = /extraordinary|special/i.test(s) ? 'ES' : 'RS'
-    return [`https://www.legis.la.gov/legis/BillInfo.aspx?s=${yr.slice(-2)}${code}&b=${type}${b.bill_number}`]
-  },
-
-  // Utah: le.utah.gov/~{year}/bills/static/{TYPE}{num:04}.html
-  // HTML, not PDF. Year = first year of session ("2026" for 2026 Regular).
+  // Utah: le.utah.gov/Session/{year}/bills/introduced/{TYPE}{num:04}.pdf
+  // The /~{year}/bills/static/ page is only a status page without the text.
+  // Year = first year of session ("2026" for 2026 Regular).
   UT: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
     const yr = String(b.session).match(/^(\d{4})/)?.[1]
     if (!yr) return []
     const num = String(b.bill_number).padStart(4, '0')
-    return [`https://le.utah.gov/~${yr}/bills/static/${type}${num}.html`]
+    return [`https://le.utah.gov/Session/${yr}/bills/introduced/${type}${num}.pdf`]
   },
 
   // Vermont: two folder schemes by bill type.
-  //   HB/SB: /Docs/BILLS/{TYPE}-{num:04}/{TYPE}-{num:04}%20As%20Introduced.pdf
+  //   Bills (stored as h/s): /Docs/BILLS/{H|S}-{num:04}/{H|S}-{num:04}%20As%20Introduced.pdf
   //   Resolutions (HR/SR/HCR/SCR/HJR/SJR/JRH/JRS): /Docs/RESOLUTN/{TYPE}{num:04}/{TYPE}{num:04}%20As%20Introduced.pdf
   //   (note: no hyphen between TYPE and num for resolutions)
   // Session "2025-2026 Regular Session" → use END year (2026), not start.
@@ -2148,9 +2204,10 @@ const URL_SYNTHESIZERS = {
     const yr = m[2] || m[1]
     const num = String(b.bill_number).padStart(4, '0')
     const base = `https://legislature.vermont.gov/Documents/${yr}/Docs`
-    if (type === 'HB' || type === 'SB') {
-      return [`${base}/BILLS/${type}-${num}/${type}-${num}%20As%20Introduced.pdf`]
+    if (/^[HS]B?$/.test(type)) {
+      return [`${base}/BILLS/${type[0]}-${num}/${type[0]}-${num}%20As%20Introduced.pdf`]
     }
+    if (!/^(HR|SR|HCR|SCR|HJR|SJR|JRH|JRS)$/.test(type)) return []
     return [`${base}/RESOLUTN/${type}${num}/${type}${num}%20As%20Introduced.pdf`]
   },
 
@@ -2200,18 +2257,6 @@ const URL_SYNTHESIZERS = {
     return [`https://legislature.maine.gov/bills/getPDF.asp?paper=${type}${num}&item=1&snum=${leg}`]
   },
 
-  // Colorado: leg.colorado.gov/bills/{type|lower}{yy}-{num:3+}
-  // HTML landing; extractTextFromHtml pulls bill text. Senate pads to 3
-  // digits (sb25-001); House already starts at 1001 so 4-digit is natural.
-  CO: (b) => {
-    const type = (b.bill_type || '').toLowerCase()
-    if (!type || !b.session) return []
-    const yy = String(b.session).match(/^(\d{4})/)?.[1]?.slice(-2)
-    if (!yy) return []
-    const num = String(b.bill_number).padStart(3, '0')
-    return [`https://leg.colorado.gov/bills/${type}${yy}-${num}`]
-  },
-
   // California: leginfo.legislature.ca.gov/faces/billTextClient.xhtml?bill_id={sess}0{TYPE}{num}
   // Returns HTML inline; auto-redirects to the latest version. Session
   // stored as "20252026" (regular) or "20252026 Special Session 1" — take
@@ -2232,27 +2277,14 @@ const URL_SYNTHESIZERS = {
     return [`https://leginfo.legislature.ca.gov/faces/billTextClient.xhtml?bill_id=${s}0${type}${b.bill_number}`]
   },
 
-  // Missouri: two sub-hosts by chamber.
-  //   House → documents.house.mo.gov/billtracking/bills{yy}1/sumpdf/{TYPE}{num}I.pdf
-  //           (summary PDF — not full bill text, but covers title/sponsor/synopsis;
-  //            the full-text URL requires an LR number we don't store)
-  //   Senate → www.senate.mo.gov/{yy}info/pdf-bill/intro/{TYPE}{num}.pdf
-  //           (full introduced bill text)
-  // Session "2026" → yy="26". Resolutions (HCR/SCR/HJR/SJR) follow the same
-  // host split as bills.
+  // Missouri Senate: www.senate.mo.gov/{yy}info/pdf-bill/intro/{TYPE}{num}.pdf
+  // (full introduced bill text). Session "2026" → yy="26".
   MO: (b) => {
     const type = (b.bill_type || '').toUpperCase()
-    if (!type || !b.session || !b.bill_number) return []
+    if (!type.startsWith('S') || !b.session || !b.bill_number) return []
     const yr = String(b.session).match(/^(\d{4})/)?.[1]
     if (!yr) return []
-    const yy = yr.slice(-2)
-    if (type.startsWith('H')) {
-      return [`https://documents.house.mo.gov/billtracking/bills${yy}1/sumpdf/${type}${b.bill_number}I.pdf`]
-    }
-    if (type.startsWith('S')) {
-      return [`https://www.senate.mo.gov/${yy}info/pdf-bill/intro/${type}${b.bill_number}.pdf`]
-    }
-    return []
+    return [`https://www.senate.mo.gov/${yr.slice(-2)}info/pdf-bill/intro/${type}${b.bill_number}.pdf`]
   },
 
   // Ohio: search-prod.lis.state.oh.us/api/v2/general_assembly_{ga}/legislation/{type|lower}{num}/00_IN/pdf/
@@ -2337,6 +2369,33 @@ const URL_SYNTHESIZERS = {
   },
 }
 
+// Bill numbers restart in a special session, and most builders above name only
+// the year, so they would link to the regular session's bill with that number.
+// These carry the whole session into the link, or keep counting through a
+// legislature's special sessions.
+const SPECIAL_SESSION_LINKS = new Set(['AK', 'AL', 'AR', 'IL', 'MA', 'NE', 'TN'])
+
+/**
+ * The legislature links we can build for a bill, or [] when none can be trusted
+ * to be this bill. A session we can't read may be a special one, so it gets none.
+ */
+function builtTextLinks(bill) {
+  const build = URL_SYNTHESIZERS[bill.jurisdiction]
+  if (!build) return []
+  const safe = bill.jurisdiction === 'US' || SPECIAL_SESSION_LINKS.has(bill.jurisdiction) ||
+    (bill.jurisdiction === 'TX' && /^\d{3}$/.test(bill.session || '')) || // "892", the 89th's 2nd
+    parseSessionString(bill.session, bill.jurisdiction)?.special === false
+  return safe ? build(bill) : []
+}
+
+// Most built links lead to the bill as introduced. When a bill has changed since
+// its text was fetched, that would store the first draft again and call it
+// current, so Open States' version list is asked first. New York's and
+// California's pages always show the latest version.
+const LATEST_VERSION_LINKS = new Set(['CA', 'NY'])
+const wantsOpenStatesFirst = bill => isTextOutdated(bill) && bill.source === 'openstates' && !!bill.openstates_id &&
+  !LATEST_VERSION_LINKS.has(bill.jurisdiction) && builtTextLinks(bill).length > 0
+
 // The same state bill is often stored twice, once from Open States and once
 // from LegiScan, under differently worded sessions. Whether `row` is that other
 // copy of `bill`: bill numbers repeat across sessions, so the title has to
@@ -2358,6 +2417,16 @@ function isTwinRow(bill, row) {
 function isSameStateBill(a, b) {
   const state = a.jurisdiction
   return isTwinRow(a, b) && sessionsMatch(parseSessionString(a.session, state), parseSessionString(b.session, state))
+}
+
+// For copying text. isTwinRow lets a session that names no year ("70") through,
+// so also refuse when both can be read and disagree. An unreadable session
+// still passes on the title alone.
+function mayShareText(bill, row) {
+  if (!isTwinRow(bill, row)) return false
+  const own = parseSessionString(bill.session, bill.jurisdiction)
+  const theirs = parseSessionString(row.session, bill.jurisdiction)
+  return !own || !theirs || sessionsMatch(own, theirs)
 }
 
 /**
@@ -2389,7 +2458,8 @@ async function copyTextFromTwin(supabase, bill) {
       .limit(5)
     if (error) throw new Error(error.message)
 
-    const twin = (data || []).find(row => isTwinRow(bill, row) && !isTextOutdated(row) && row.full_text?.length >= 100)
+    const twin = (data || []).find(row => mayShareText(bill, row) && !isTextOutdated(row) &&
+      row.full_text?.length >= 100 && !looksLikeErrorPage(row.full_text))
     if (!twin) return null
 
     const text = twin.full_text
@@ -2469,7 +2539,7 @@ async function copyTwinTexts(supabase, { maxMs = 20 * 60 * 1000 } = {}) {
       }
       for (const bill of bills) {
         const rows = withText.get(`${bill.bill_type}:${bill.bill_number}`)
-        if (!rows?.some(row => isTwinRow(bill, row))) continue
+        if (!rows?.some(row => mayShareText(bill, row))) continue
         if (Date.now() - started >= maxMs) return { ...result, stoppedForTime: true }
         result.checked++
         if (await copyTextFromTwin(supabase, bill)) result.copied++
@@ -2525,8 +2595,9 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
   // the PDF URL from bill metadata and skip OS entirely. Falls through to
   // the OS hybrid below if synthesis misses (amended bill, non-R00-only
   // version, or a pattern variant we don't handle).
-  if (synthesizer) {
-    const synthUrls = synthesizer(bill)
+  const openStatesFirst = !!apiKey && wantsOpenStatesFirst(bill)
+  const tryBuiltLinks = async () => {
+    const synthUrls = builtTextLinks(bill)
     for (const url of synthUrls) {
       const text = await fetchAndExtract(url, 'pdf', diag, run)
       if (text && text.length >= 100) {
@@ -2559,8 +2630,13 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
       }
     }
     if (synthUrls.length) {
-      console.log(`[fetchBillText] Synth missed for ${label} (${synthUrls.length} candidates), falling back to Open States`)
+      console.log(`[fetchBillText] Synth missed for ${label} (${synthUrls.length} candidates)${openStatesFirst ? '' : ', falling back to Open States'}`)
     }
+    return null
+  }
+  if (!openStatesFirst) {
+    const text = await tryBuiltLinks()
+    if (text) return text
   }
 
   // LegiScan API fallback: for bills without openstates_id that the synth
@@ -2637,6 +2713,9 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
     return null
   }
 
+  // Both daily quotas are known to be spent: no more requests, and no strike.
+  if (run?.openStatesSpent) return null
+
   // Hybrid strategy (see OS-GraphQL-vs-REST note): try GraphQL first for its
   // larger 3000/day quota. For the ~10 states where GraphQL returns degraded
   // link data (IL, NH, TN, NE, PA, IN, RI, WI, IA, MA — state-scraper bills
@@ -2669,17 +2748,27 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
       if (rest.rateLimited) {
         if (run) {
           run.restSpent = true
-          run.restSpentStates.add(bill.jurisdiction)
+          // The state's other bills may still do fine with their built links.
+          if (!openStatesFirst) run.restSpentStates.add(bill.jurisdiction)
         }
         // Both GraphQL and REST rate-limited = both daily quotas spent.
         // Bubble up to stop the backfill loop; today's bill keeps its
         // attempt counter untouched so tomorrow's run picks it up fresh.
-        if (gql.rateLimited) throw new OpenStatesRateLimitError(429)
+        if (gql.rateLimited) {
+          if (run) run.openStatesSpent = true
+          throw new OpenStatesRateLimitError(429)
+        }
         // REST quota alone hit. That says nothing about this bill, so don't
         // score a strike: striking here shelved thousands of MT/NC bills
         // whose only "failure" was our own daily quota. Leave the counter
         // untouched so a later run retries it with REST available.
         console.log(`[fetchBillText] REST 429 for ${label}; not counted as a strike`)
+        return null
+      }
+      // Neither endpoint answered, which says nothing about this bill either.
+      // (A 404 does: Open States no longer has it.)
+      if (!gql.versions && rest.error && rest.error !== 'rest 404') {
+        console.log(`[fetchBillText] Open States unavailable for ${label} (${rest.error}); not counted as a strike`)
         return null
       }
       if (rest.versions?.length) {
@@ -2689,6 +2778,10 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
 
       // Both endpoints returned empty or no-parseable-links
       if (!result) {
+        if (openStatesFirst) {
+          const text = await tryBuiltLinks()
+          if (text) return text
+        }
         const hadAny = (gql.versions?.length || 0) + (rest.versions?.length || 0)
         // Keep the 'no parseable version' prefix so existing grouping still
         // works; the suffix names the host and how it failed.
@@ -2759,14 +2852,16 @@ function createTextRun() {
     jurisdiction: null,         // of the bill being fetched
     hostFailures: new Map(),    // host → connection failures in a row
     deadStates: new Set(),      // jurisdictions whose bills point at a dead host
+    unreachable: new Map(),     // jurisdiction → { host, reason, skipped }, for the job's stats
     restSpent: false,           // Open States REST has answered 429
     restSpentStates: new Set(), // jurisdictions that need REST
+    openStatesSpent: false,     // GraphQL has answered 429 as well
   }
 }
 
 // Count a fetch that got no usable response from the host (timeout, refused,
 // reset). A host that answers, even with an error, starts again from zero.
-function noteHostResult(run, host, reachable) {
+function noteHostResult(run, host, reachable, reason = '') {
   if (!run || !host) return
   if (reachable) {
     run.hostFailures.delete(host)
@@ -2776,7 +2871,15 @@ function noteHostResult(run, host, reachable) {
   run.hostFailures.set(host, failures)
   if (failures === DEAD_HOST_FAILURES) {
     run.deadStates.add(run.jurisdiction)
+    noteUnreachable(run, host, reason)
     console.log(`[fetchBillText] ${host} unreachable ${failures} times in a row; not trying it again this run`)
+  }
+}
+
+// The first host seen down for a state is the one reported.
+function noteUnreachable(run, host, reason) {
+  if (!run.unreachable.has(run.jurisdiction)) {
+    run.unreachable.set(run.jurisdiction, { host, reason, skipped: 0 })
   }
 }
 
@@ -2791,20 +2894,13 @@ function noteHostResult(run, host, reachable) {
 // text_fetch_last_error so a host that refuses our server is visible in the
 // DB instead of hiding behind "no parseable version".
 async function fetchAndExtract(url, format, diag = null, run = null) {
-  // Some legislature hosts serve an obfuscated-JS anti-bot challenge to
-  // non-browser clients on the canonical URL, but the older "mirror" host
-  // for the same legislature serves the real file directly. Rewrite before
-  // the fetch so the magic-byte sniff below sees actual PDF bytes.
-  //   NH: gc.nh.gov/bill_Status/pdf.aspx?id=X  →  2.6 KB eval(function(p,a,c)) shim
-  //       www.gencourt.state.nh.us/bill_status/pdf.aspx?id=X  →  real PDF
-  url = url.replace(
-    /^https?:\/\/gc\.nh\.gov\/bill_Status\//i,
-    'https://www.gencourt.state.nh.us/bill_status/',
-  )
   let host = ''
   try { host = new URL(url).host } catch { /* malformed link; fetch below fails */ }
   if (run?.hostFailures.get(host) >= DEAD_HOST_FAILURES) {
     run.deadStates.add(run.jurisdiction)
+    // Another state may have found this host down; report its reason here too.
+    const seen = [...run.unreachable.values()].find(u => u.host === host)
+    noteUnreachable(run, host, seen?.reason || 'unreachable earlier this run')
     if (diag) diag.last = `skipped ${host} (unreachable this run)`
     return null
   }
@@ -2835,6 +2931,7 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
     if (contentLength && contentLength > MAX_PDF_BYTES) {
       noteHostResult(run, host, true)
       console.error(`[fetchBillText] ${format.toUpperCase()} too large (${contentLength} bytes) for ${url.slice(0, 100)}`)
+      if (diag) diag.last = `PDF too large ${host}`
       return null
     }
 
@@ -2845,7 +2942,7 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
   } catch (err) {
     if (!isCertError(err)) {
       // A link fetch can't open at all (ftp:) says nothing about the host.
-      if (/^https?:/i.test(url)) noteHostResult(run, host, false)
+      if (/^https?:/i.test(url)) noteHostResult(run, host, false, err.cause?.code || err.name || 'fetch failed')
       console.error(`[fetchBillText] ${format.toUpperCase()} fetch failed: ${err.message} (${err.cause?.code || 'no-cause'})`)
       if (diag) diag.last = `${err.cause?.code || err.name || 'fetch failed'} ${host}`
       return null
@@ -2860,8 +2957,9 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
       noteHostResult(run, host, true)
     } catch (innerErr) {
       // fetchInsecure also rejects on answers it can't use; those aren't outages.
-      noteHostResult(run, host, /^HTTP \d|^response too large/.test(innerErr.message))
+      noteHostResult(run, host, /^HTTP \d|^response too large/.test(innerErr.message), innerErr.message.slice(0, 60))
       console.error(`[fetchBillText] ${format.toUpperCase()} loose-TLS fallback failed: ${innerErr.message}`)
+      if (diag && /too large/.test(innerErr.message)) diag.last = `PDF too large ${host}`
       return null
     }
   }
@@ -2869,6 +2967,7 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
   if (!body || body.byteLength === 0) return null
   if (body.byteLength > MAX_PDF_BYTES) {
     console.error(`[fetchBillText] Response too large after download (${body.byteLength} bytes)`)
+    if (diag) diag.last = `PDF too large ${host}`
     return null
   }
 
@@ -2876,8 +2975,8 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
     // Sniff magic bytes to decide which parser to use. Content-type and the
     // caller's `format` hint both lie frequently — gov sites serve PDFs with
     // text/plain content-type, or HTML via .pdf extensions. Magic bytes are
-    // the only signal we can trust. Synthesizers for states like UT/SC/WV/
-    // LA/CO/ME return HTML URLs; forcing PDF-parse on them fails the whole
+    // the only signal we can trust. Synthesizers for states like NY/SC/WV/
+    // MN/CA return HTML URLs; forcing PDF-parse on them fails the whole
     // synth path with "Invalid PDF structure".
     const looksLikePdf = body.slice(0, 5).toString('latin1') === '%PDF-'
     if (looksLikePdf) {
@@ -2885,16 +2984,37 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
       const parser = new PDFParse({ data: new Uint8Array(body) })
       try {
         const parsed = await parser.getText()
-        return (parsed.text || '').replace(/\s+/g, ' ').trim()
+        const text = (parsed.text || '').replace(/\s+/g, ' ').trim()
+        // The parser adds "-- 1 of 9 --" between pages, so a scan isn't empty.
+        if (text.replace(/-- \d+ of \d+ --/g, '').trim().length < 100) {
+          if (diag) diag.last = `PDF has no text layer ${host}`
+          return null
+        }
+        return text
+      } catch (err) {
+        if (diag) diag.last = `PDF failed to parse ${host}`
+        throw err
       } finally {
         await parser.destroy().catch(() => {})
       }
     }
 
-    const html = body.toString('utf-8')
+    if (body.byteLength > MAX_HTML_BYTES) {
+      if (diag) diag.last = `web page too large ${host}`
+      return null
+    }
+    const html = joinJsonPages(body.toString('utf-8'))
     const text = extractTextFromHtml(html)
+    if (looksLikeErrorPage(text)) {
+      if (diag) diag.last = `error page ${host}`
+      return null
+    }
     if (diag && (!text || text.length < 100)) {
       diag.last = `${text?.length || 0} chars ${contentType.split(';')[0] || 'no-type'} ${host}`
+    }
+    if (text.length >= 100 && !hasBillWording(text)) {
+      if (diag) diag.last = `not bill text ${host}`
+      return null
     }
     return text
   } catch (err) {
@@ -2947,6 +3067,84 @@ async function recordTextFetchFailure(supabase, billId, errorText) {
   }
 }
 
+// Some sites answer a missing bill with HTTP 200 and a page long enough to pass
+// for text. Only a short page that says so near the top counts: a real bill may
+// contain "not found" further down.
+const ERROR_PAGE = /page not found|404 (error|not found)|(page|document|file)( you (requested|are looking for))? (was|could) not (be )?found|access denied|incorrect link or an application error|(necessary|need|please|must)( to)? enable javascript/i
+
+function looksLikeErrorPage(text) {
+  const flat = (text || '').replace(/\s+/g, ' ').trim()
+  return flat.length < 4000 && ERROR_PAGE.test(flat.slice(0, 300))
+}
+
+// A legislature's page about a bill (status, sponsors, staff summary) is long
+// enough to pass for its text. The bill itself has an enacting or resolving
+// clause or a first section. Small capitals made with tags leave a space after
+// the first letter ("S ECTION 1").
+const BILL_WORDING = new RegExp([
+  /\bb ?e it (?:\w+,? ){0,3}(?:enacted|resolved|ordained)\b/, // Be it (further) enacted
+  /\b(?:do|does|hereby) (?:hereby )?enact(?:s|ed)?\b/, // The people of the State of New York … do enact
+  /\benacts?(?: as follows)? ?:/, // The People of the State of Michigan enact:
+  /\br ?esolved\b/,
+  /\bs ?ec(?:tion|\.)? ?1\b/,
+  /§ ?1\b/,
+].map(r => r.source).join('|'), 'i')
+
+const hasBillWording = text => BILL_WORDING.test(text.replace(/\s+/g, ' '))
+
+// Georgia serves a bill as a JSON list with one string per page. Anything else
+// comes back unchanged.
+function joinJsonPages(body) {
+  if (!/^\s*\[\s*"/.test(body)) return body
+  try {
+    const pages = JSON.parse(body)
+    return pages.every(p => typeof p === 'string') ? pages.join('\n').replace(/[\r\t]+/g, ' ') : body
+  } catch {
+    return body
+  }
+}
+
+// Where the last match of `closing` ends, or 0.
+function endOfLast(html, closing) {
+  let end = 0
+  for (const m of html.matchAll(closing)) end = m.index + m[0].length
+  return end
+}
+
+// Replace `pattern` only as far as the last closing tag. Past it, every opening
+// tag makes the pattern search to the end of the page for nothing, and a broken
+// page full of them froze the server for most of a minute.
+function replaceClosed(html, closing, pattern, replacement) {
+  const end = endOfLast(html, closing)
+  return html.slice(0, end).replace(pattern, replacement) + html.slice(end)
+}
+
+const stripTags = html => replaceClosed(html, />/g, /<[^>]+>/g, ' ')
+
+const NAMED_ENTITIES = {
+  nbsp: ' ', lt: '<', gt: '>', quot: '"', apos: "'", sect: '§', mdash: '—', ndash: '–',
+  ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’',
+}
+
+// &#128; to &#159; are Windows-1252 characters (curly quotes, dashes) in HTML.
+function charFromEntity(code) {
+  if (code >= 128 && code <= 159) return new TextDecoder('windows-1252').decode(Uint8Array.of(code))
+  if (code === 160) return ' '
+  const valid = code === 9 || code === 10 || code === 13 ||
+    (code >= 32 && code !== 127 && code <= 0x10FFFF && !(code >= 0xD800 && code <= 0xDFFF))
+  return valid ? String.fromCodePoint(code) : ''
+}
+
+// &amp; goes last, or "&amp;lt;" (the text "&lt;") would be decoded twice.
+function decodeEntities(text) {
+  return text
+    .replace(/&nbsp;?/gi, ' ') // some pages leave out the semicolon
+    .replace(/&(\w+);/g, (entity, name) => NAMED_ENTITIES[name] ?? entity)
+    .replace(/&#(\d+);/g, (_, n) => charFromEntity(parseInt(n, 10)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => charFromEntity(parseInt(n, 16)))
+    .replace(/&amp;/g, '&')
+}
+
 /**
  * Strips HTML tags and extracts readable text from a legislature page.
  * Uses balanced-div extraction to handle nested containers (e.g., California's
@@ -2955,12 +3153,17 @@ async function recordTextFetchFailure(supabase, billId, errorText) {
 function extractTextFromHtml(html) {
   // Remove script and style blocks entirely
   let text = html
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<style[\s\S]*?<\/style>/gi, '')
-    .replace(/<nav[\s\S]*?<\/nav>/gi, '')
-    .replace(/<header[\s\S]*?<\/header>/gi, '')
-    .replace(/<footer[\s\S]*?<\/footer>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
+  for (const tag of ['script', 'style', 'nav', 'header', 'footer']) {
+    text = replaceClosed(text, new RegExp(`</${tag}>`, 'gi'), new RegExp(`<${tag}[\\s\\S]*?</${tag}>`, 'gi'), '')
+  }
+  text = replaceClosed(text, /-->/g, /<!--[\s\S]*?-->/g, '')
+
+  // Amended bills show the law being removed as struck text. Without the tags
+  // it would read as current law, run into the wording that replaces it.
+  for (const tag of ['del', 'strike', 's']) {
+    text = replaceClosed(text, new RegExp(`</${tag}>`, 'gi'), new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'gi'),
+      (_, old) => (/\S/.test(stripTags(old).replace(/&nbsp;?/gi, '')) ? ` [deleted: ${old}] ` : ' '))
+  }
 
   // Try to extract from known content containers using balanced-div parsing
   // These IDs/classes are common across state legislature sites
@@ -2997,36 +3200,24 @@ function extractTextFromHtml(html) {
 
   // Try <article> or <main> tags
   if (!extracted) {
-    const articleMatch = text.match(/<article[^>]*>([\s\S]*)<\/article>/i)
+    const articleMatch = text.slice(0, endOfLast(text, /<\/article>/gi)).match(/<article[^>]*>([\s\S]*)<\/article>/i)
     if (articleMatch && articleMatch[1].length > 500) extracted = articleMatch[1]
   }
   if (!extracted) {
-    const mainMatch = text.match(/<main[^>]*>([\s\S]*)<\/main>/i)
+    const mainMatch = text.slice(0, endOfLast(text, /<\/main>/gi)).match(/<main[^>]*>([\s\S]*)<\/main>/i)
     if (mainMatch && mainMatch[1].length > 500) extracted = mainMatch[1]
   }
 
   if (extracted) text = extracted
 
   // Strip all remaining HTML tags
-  text = text
+  text = stripTags(text
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/p>/gi, '\n\n')
     .replace(/<\/div>/gi, '\n')
-    .replace(/<\/li>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
+    .replace(/<\/li>/gi, '\n'))
 
-  // Decode HTML entities
-  text = text
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#x27;/g, "'")
-    .replace(/&mdash;/g, '—')
-    .replace(/&ndash;/g, '–')
-    .replace(/&#\d+;/g, '')
+  text = decodeEntities(text)
 
   // Normalize whitespace
   text = text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
@@ -3178,51 +3369,63 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
   // Find state bills that need text and are NOT currently in cooldown:
   //   - attempts < COOLDOWN_STRIKES  (fresh or lightly tried)
   //   - attempts >= COOLDOWN_STRIKES AND last attempt was > 14d ago
+  // and that have somewhere to fetch it from: an Open States id, or a link we
+  // can build (Montana's drafts and Maine's LD numbers, say, have neither).
   // Supabase silently caps .limit() at ~1000 rows per query, so paginate with
-  // .range() and stop once we have enough post-filter candidates. At maxBills
-  // = 3000 this is typically 3–4 round trips.
+  // .range() until there are `want` such bills. The id makes the order exact:
+  // one catalog batch shares an updated_at, and pages could repeat or miss rows.
   const PAGE_SIZE = 1000
-  const readQueue = async where => {
+  let shelved = 0
+  const readQueue = async (where, want) => {
     const rows = []
-    for (let from = 0; rows.length < maxBills * 3; from += PAGE_SIZE) {
+    for (let from = 0; rows.length < want; from += PAGE_SIZE) {
       const { data: page } = await where(supabase
         .from('bills')
-        .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, title, subjects, topics, text_fetch_attempts, text_fetch_last_at'))
+        .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, title, subjects, topics, text_fetch_attempts, text_fetch_last_at, text_fetch_last_error'))
         .order('text_fetch_attempts', { ascending: true })
         .order('updated_at', { ascending: false })
+        .order('id', { ascending: true })
         .range(from, from + PAGE_SIZE - 1)
       if (!page?.length) break
-      rows.push(...page)
+      for (const b of page) {
+        if (b.source === 'openstates' ? !b.openstates_id : !builtTextLinks(b).length) continue
+        if ((b.text_fetch_attempts || 0) >= COOLDOWN_STRIKES && b.text_fetch_last_at >= cooldownCutoff) shelved++
+        else rows.push(b)
+      }
       if (page.length < PAGE_SIZE) break
     }
-    return rows
+    return rows.slice(0, want)
+  }
+  // Each state is read on its own and the states take turns. In one shared list
+  // the thousands of bills of a few states whose sites refuse us, skipped
+  // without a strike, held the front places every night and nobody else's
+  // bills were ever read.
+  const PER_STATE = Math.min(300, maxBills)
+  const dealStates = async (states, where) => {
+    const queues = []
+    for (const state of states) queues.push(await readQueue(q => where(q.eq('jurisdiction', state)), PER_STATE))
+    const dealt = []
+    for (let i = 0; i < PER_STATE; i++) for (const queue of queues) if (queue[i]) dealt.push(queue[i])
+    return dealt
   }
   const synthStates = Object.keys(URL_SYNTHESIZERS).filter(s => s !== 'US')
   // Bills readers can see with old text go first. Then the two sources take
   // turns, so a flood of new LegiScan rows can't keep Open States rows waiting.
-  const outdated = (await readQueue(q => q.like('text_fetch_last_error', `${OUTDATED_TEXT}%`).not('full_text', 'is', null)))
-    .filter(b => (b.source === 'openstates' ? b.openstates_id : synthStates.includes(b.jurisdiction)))
-  const fromOpenStates = await readQueue(q => q.eq('source', 'openstates').is('full_text', null).not('openstates_id', 'is', null))
-  const fromLegiscan = await readQueue(q => q.eq('source', 'legiscan').is('full_text', null).in('jurisdiction', synthStates))
-  const candidates = [...outdated]
+  const outdated = await readQueue(q => q.like('text_fetch_last_error', `${OUTDATED_TEXT}%`).not('full_text', 'is', null), maxBills * 3)
+  const fromOpenStates = await dealStates(Object.keys(STATE_NAMES), q => q.eq('source', 'openstates').is('full_text', null).not('openstates_id', 'is', null))
+  const fromLegiscan = await dealStates(synthStates, q => q.eq('source', 'legiscan').is('full_text', null))
+  const needText = [...outdated]
   for (let i = 0; i < Math.max(fromOpenStates.length, fromLegiscan.length); i++) {
-    if (fromOpenStates[i]) candidates.push(fromOpenStates[i])
-    if (fromLegiscan[i]) candidates.push(fromLegiscan[i])
+    if (fromOpenStates[i]) needText.push(fromOpenStates[i])
+    if (fromLegiscan[i]) needText.push(fromLegiscan[i])
   }
-
-  const needText = candidates.filter(b => {
-    const attempts = b.text_fetch_attempts || 0
-    if (attempts < COOLDOWN_STRIKES) return true
-    return !b.text_fetch_last_at || b.text_fetch_last_at < cooldownCutoff
-  })
 
   if (!needText.length) {
     console.log('[backfill:text] No state bills eligible for text fetch (all in cooldown)')
-    return { synced: fromTwin, fromTwin, calls: 0, skippedCooldown: candidates.length }
+    return { synced: fromTwin, fromTwin, calls: 0, skippedCooldown: shelved }
   }
 
-  const shelved = candidates.length - needText.length
-  console.log(`[backfill:text] Fetching text for up to ${Math.min(maxBills, needText.length)} of ${needText.length} eligible state bills (${shelved} shelved in cooldown)`)
+  console.log(`[backfill:text] Fetching text for up to ${Math.min(maxBills, needText.length)} of ${needText.length} queued state bills (${shelved} seen in cooldown)`)
   let synced = fromTwin
   let calls = 0
   let rateLimited = false
@@ -3241,11 +3444,15 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
       break
     }
     const usesOpenStates = bill.source === 'openstates'
-    if (rateLimited && usesOpenStates) continue
+    if (rateLimited && usesOpenStates && (wantsOpenStatesFirst(bill) || !builtTextLinks(bill).length)) continue
     const deadHost = run.deadStates.has(bill.jurisdiction)
     if (deadHost || (usesOpenStates && run.restSpentStates.has(bill.jurisdiction))) {
-      if (deadHost) skippedDeadHost++
-      else skippedRestSpent++
+      if (deadHost) {
+        skippedDeadHost++
+        const down = run.unreachable.get(bill.jurisdiction) || { host: '', reason: '', skipped: 0 }
+        down.skipped++
+        run.unreachable.set(bill.jurisdiction, down)
+      } else skippedRestSpent++
       if (!loggedSkips.has(bill.jurisdiction)) {
         loggedSkips.add(bill.jurisdiction)
         console.log(`[backfill:text] Skipping the rest of ${bill.jurisdiction} this run (${deadHost ? 'host unreachable' : 'needs REST, quota spent'})`)
@@ -3265,9 +3472,9 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
       await sleep(pauseMs)
     } catch (err) {
       if (err instanceof OpenStatesRateLimitError) {
-        // Daily quota exhausted — no more Open States rows tonight. They keep
-        // their attempt counters untouched so tomorrow's run picks them up fresh.
-        console.log(`[backfill:text] Open States daily quota exhausted after ${calls} calls with ${synced} fetched; only LegiScan-sourced rows from here`)
+        // Daily quota exhausted — no more rows that need Open States tonight. They
+        // keep their attempt counters untouched so tomorrow's run picks them up fresh.
+        console.log(`[backfill:text] Open States daily quota exhausted after ${calls} calls with ${synced} fetched; only bills with a link we can build from here`)
         rateLimited = true
         continue
       }
@@ -3276,7 +3483,13 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
   }
 
   console.log(`[backfill:text] Done: ${synced - fromTwin}/${attempted} texts fetched, ${fromTwin} copied from another row, ${calls} API calls, skipped ${skippedDeadHost} (dead host) + ${skippedRestSpent} (REST spent)${rateLimited ? ' (rate-limited)' : ''}`)
-  return { synced, fromTwin, calls, rateLimited, skippedDeadHost, skippedRestSpent, stoppedForTime }
+  const unreachable = [...run.unreachable]
+    .map(([state, u]) => ({ state, ...u }))
+    .sort((a, b) => b.skipped - a.skipped || a.state.localeCompare(b.state))
+  if (unreachable.length) {
+    console.log(`[backfill:text] Unreachable tonight: ${unreachable.map(u => `${u.state} (${u.host}, ${u.reason}, ${u.skipped} skipped)`).join('; ')}`)
+  }
+  return { synced, fromTwin, calls, rateLimited, skippedDeadHost, skippedRestSpent, stoppedForTime, unreachable }
 }
 
 // ─── Federal text refresh: catch amendments ─────────────────────────────────
@@ -3301,7 +3514,7 @@ async function refreshHotBillTexts(supabase, congressApiKey, options = {}) {
   const startTime = Date.now()
   const request = url => fetch(url, { headers: { 'X-Api-Key': congressApiKey }, signal: AbortSignal.timeout(20000) })
   const daysAgo = n => new Date(Date.now() - n * 86400000).toISOString()
-  const COLS = 'id, bill_type, bill_number, session, text_version, text_word_count, text_refreshed_at'
+  const COLS = 'id, bill_type, bill_number, session, text_version, text_word_count, text_refreshed_at, title, subjects, topics'
 
   const { data: pinned, error: pinnedErr } = await supabase
     .from('bills')
@@ -3362,6 +3575,7 @@ async function refreshHotBillTexts(supabase, congressApiKey, options = {}) {
           text_version: latest.type || 'Unknown',
           structured_excerpt: extractStructuredExcerpt(fullText),
           section_topic_scores: computeSectionTopicScores(fullText),
+          ...topicsOnTextLanded(bill, fullText),
           synced_at: new Date().toISOString(),
         })
       }
@@ -3391,6 +3605,8 @@ export {
   runBackfill,
   syncCongressGov,
   congressSyncSince,
+  congressTopicColumns,
+  openStatesSyncSince,
   syncOpenStates,
   syncLegiScanTexts,
   syncLegiScanCatalog,
@@ -3409,9 +3625,12 @@ export {
   backfillStateTexts,
   refreshHotBillTexts,
   extractTextFromHtml,
+  looksLikeErrorPage,
+  hasBillWording,
   classifyTopics,
   normalizeStatus,
   laterStage,
   STATE_NAMES,
   URL_SYNTHESIZERS,
+  builtTextLinks,
 }

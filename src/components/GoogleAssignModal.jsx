@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { makeBillId } from '../lib/billId'
-import { listGoogleCourses, createGoogleCoursework, getGoogleConnectUrl, googleErrorMessage } from '../lib/googleClassroom'
+import { listGoogleCourses, createGoogleCoursework, getGoogleConnectUrl, finishGoogleConnect, googleErrorMessage } from '../lib/googleClassroom'
+import { parseGoogleReturn, takeGoogleReturn } from '../lib/googleReturn'
 import { defaultCourseworkTitle, COURSEWORK_TITLE_MAX } from '../lib/courseworkTitle'
 import { haptic } from '../lib/haptics'
 import { Capacitor } from '@capacitor/core'
@@ -41,7 +42,7 @@ export default function GoogleAssignModal({ bill, onClose }) {
   const [connectNeeded, setConnectNeeded] = useState(null)
   const [result, setResult] = useState(null)
 
-  useEffect(() => { loadCourses() }, [])
+  useEffect(() => { loadCourses(takeGoogleReturn()) }, [])
 
   // BillDetail can open this before the bill's full title has loaded; refresh
   // the prefill until the teacher starts editing it themselves.
@@ -62,21 +63,34 @@ export default function GoogleAssignModal({ bill, onClose }) {
       try { await Browser.close() } catch { /* already closed */ }
       const params = new URLSearchParams(url.split('?')[1] || '')
       setConnecting(false)
-      if (params.get('google') === 'connected') loadCourses()
+      const googleReturn = parseGoogleReturn(params)
+      if (googleReturn) loadCourses(googleReturn)
       else setError(googleErrorMessage(params.get('reason')))
     }).then(h => { handle = h })
     return () => { handle?.remove() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  async function loadCourses() {
+  // `googleReturn`: the teacher is just back from Google's consent page, so
+  // finish connecting first.
+  async function loadCourses(googleReturn) {
     setError('')
     setConnectNeeded(null)
     setCourses(null)
     try {
       const token = await getToken()
       if (!token) { setError('Please sign in again.'); setCourses([]); return }
+      if (googleReturn) {
+        try { await finishGoogleConnect(token, googleReturn) }
+        catch (err) {
+          setCourses([])
+          setConnectNeeded('not_connected')
+          setError(googleErrorMessage(err.code))
+          return
+        }
+      }
       const list = await listGoogleCourses(token)
+      setConnectNeeded(null)
       setCourses(list)
       if (list.length) setCourseId(list[0].id)
     } catch (err) {
@@ -136,6 +150,10 @@ export default function GoogleAssignModal({ bill, onClose }) {
     return isNaN(d.getTime()) ? null : d
   }
 
+  // 0 is a real choice: Google shows the assignment as ungraded. A cleared
+  // field is not, so it falls back to the default.
+  const pointsValue = points === '' || !Number.isFinite(Number(points)) ? 100 : Number(points)
+
   async function handlePush() {
     if (!courseId) { setError('Pick a class.'); return }
     if (!title.trim()) { setError('Give the assignment a title.'); return }
@@ -158,7 +176,7 @@ export default function GoogleAssignModal({ bill, onClose }) {
         instructions: instructions.trim() || undefined,
         dueDate: dueDay || undefined,
         dueDateTime: due ? due.toISOString() : undefined,
-        maxPoints: Number(points) || 100,
+        maxPoints: pointsValue,
         publish,
         autoSubmit,
       })
@@ -283,7 +301,7 @@ export default function GoogleAssignModal({ bill, onClose }) {
               </div>
               <div className={styles.col}>
                 <label className={styles.label} htmlFor="gc-points">Points</label>
-                <input id="gc-points" type="number" min="1" max="1000" className={styles.input} value={points} onChange={e => setPoints(e.target.value)} />
+                <input id="gc-points" type="number" min="0" max="1000" className={styles.input} value={points} onChange={e => setPoints(e.target.value)} />
               </div>
             </div>
             <p className={styles.hint}>{duePreview()}</p>
@@ -299,7 +317,9 @@ export default function GoogleAssignModal({ bill, onClose }) {
             </div>
             <p className={styles.hint}>
               {autoSubmit
-                ? `Students get all ${Number(points) || 100} points as soon as they finish reading the bill.`
+                ? pointsValue > 0
+                  ? `Students get all ${pointsValue} points as soon as they finish reading the bill.`
+                  : 'The assignment is ungraded. It is marked complete as soon as students finish reading the bill.'
                 : 'Students read the bill, then click Submit for credit themselves.'}
             </p>
             <p className={styles.note}>

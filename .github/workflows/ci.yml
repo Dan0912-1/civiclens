@@ -46,6 +46,9 @@ jobs:
       - name: Cross-file duplicate-declaration scan
         run: npm run check:dupes
 
+      - name: No regex lookbehind in browser code (Safari before 16.4)
+        run: npm run check:lookbehind
+
       - name: Crawler pages answer 200, 404 or 503 correctly
         run: npm run test:renderer
 

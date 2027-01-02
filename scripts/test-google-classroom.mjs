@@ -24,6 +24,7 @@ process.env.GOOGLE_TOKEN_ENC_KEY = Buffer.alloc(32, 7).toString('base64')
 process.env.FRONTEND_URL = 'https://capitolkey.org'
 
 const gc = await import('../api/googleClassroom.js')
+const { readFileSync } = await import('node:fs')
 
 let passed = 0
 const failures = []
@@ -421,6 +422,192 @@ check('a missing title still produces something postable', () => {
   ok(gc.defaultCourseworkTitle({ type: 'hr', number: '42', congress: 119 }).length > 0)
   ok(gc.defaultCourseworkTitle(null).length > 0)
   ok(gc.defaultCourseworkTitle({}).length > 0)
+})
+
+// ─── Finishing a connection: only the account that started it ────────────────
+// A stand-in for Google's token endpoint: each code works once.
+function fakeConnect({ refreshToken = 'refresh-1', saves = true } = {}) {
+  const used = new Set()
+  const saved = []
+  return {
+    used, saved,
+    exchange: async (code) => {
+      if (used.has(code)) throw Object.assign(new Error('invalid_grant'), { response: { status: 400, data: { error: 'invalid_grant' } } })
+      used.add(code)
+      return { refreshToken, accessToken: 'a', scope: '', email: 't@school.org' }
+    },
+    save: async (tokens) => { if (saves) saved.push(tokens); return saves },
+  }
+}
+const stateFor = (uid, exp = future()) => gc.signState({ uid, platform: 'web', returnTo: '/classroom', exp })
+
+checkAsync('the teacher who started the connection can finish it', async () => {
+  const f = fakeConnect()
+  const r = await gc.finishGoogleConnect({ userId: 'teacher', code: 'c', state: stateFor('teacher'), ...f })
+  eq(r.ok, true)
+  eq(f.saved[0].refreshToken, 'refresh-1')
+})
+
+checkAsync('someone else signed in: 403, nothing stored, code not spent', async () => {
+  const f = fakeConnect()
+  for (const userId of ['teacher', undefined, null, '']) {
+    const r = await gc.finishGoogleConnect({ userId, code: 'c', state: stateFor('student'), ...f })
+    eq(r.status, 403)
+    eq(r.reason, 'wrong_account')
+  }
+  // A signed state with no account in it must not match "nobody signed in".
+  eq((await gc.finishGoogleConnect({ userId: undefined, code: 'c', state: stateFor(undefined), ...f })).status, 403)
+  eq(f.saved.length, 0)
+  eq(f.used.size, 0)
+})
+
+checkAsync('expired, forged or missing state: 400, nothing stored', async () => {
+  const f = fakeConnect()
+  const forged = `${Buffer.from(JSON.stringify({ uid: 'teacher', exp: future() })).toString('base64url')}.${'x'.repeat(43)}`
+  for (const state of [stateFor('teacher', future() - 601), forged, '', undefined, { uid: 'teacher' }]) {
+    const r = await gc.finishGoogleConnect({ userId: 'teacher', code: 'c', state, ...f })
+    eq(r.status, 400)
+    eq(r.reason, 'bad_state')
+  }
+  eq(f.used.size, 0)
+  eq(f.saved.length, 0)
+})
+
+checkAsync('a replayed code is refused and stores nothing more', async () => {
+  const f = fakeConnect()
+  const state = stateFor('teacher')
+  eq((await gc.finishGoogleConnect({ userId: 'teacher', code: 'c', state, ...f })).ok, true)
+  const r = await gc.finishGoogleConnect({ userId: 'teacher', code: 'c', state, ...f })
+  eq(r.status, 400)
+  eq(r.reason, 'bad_code')
+  eq(f.saved.length, 1)
+})
+
+checkAsync('finish reports a missing code, no offline access and a failed save', async () => {
+  const run = (opts, over = {}) => gc.finishGoogleConnect({ userId: 'teacher', code: 'c', state: stateFor('teacher'), ...fakeConnect(opts), ...over })
+  eq((await run({}, { code: undefined })).reason, 'no_code')
+  eq((await run({}, { code: ['c'] })).reason, 'no_code')
+  eq((await run({ refreshToken: null })).reason, 'no_refresh_token')
+  eq((await run({ saves: false })).status, 500)
+})
+
+// The browser half: the code leaves the address bar before anything reads it.
+async function loadReturn(href) {
+  const url = new URL(href)
+  let shown = href
+  globalThis.window = {
+    location: url,
+    history: { replaceState: (_s, _t, next) => { shown = next } },
+  }
+  const mod = await import(`../src/lib/googleReturn.js?${encodeURIComponent(href)}`)
+  delete globalThis.window
+  return { mod, shown }
+}
+
+checkAsync('googleReturn takes the code out of the address and hands it over once', async () => {
+  const { mod, shown } = await loadReturn('https://capitolkey.org/bill/119/hr/1?gcr=5&gassign=1&google=finish#gauth=4%2F0Ab_c&gstate=b.s')
+  eq(shown, '/bill/119/hr/1?gcr=5&gassign=1')
+  const taken = mod.takeGoogleReturn()
+  eq(taken.code, '4/0Ab_c')
+  eq(taken.state, 'b.s')
+  eq(mod.takeGoogleReturn(), null)
+})
+
+checkAsync("googleReturn reads the app's custom-scheme link", async () => {
+  const { parseGoogleReturn } = await import('../src/lib/googleReturn.js')
+  const link = 'com.danieljacius.capitolkey://google-connected?google=finish&gauth=4%2F0Ab&gstate=b.s&returnTo=%2Fclassroom'
+  const r = parseGoogleReturn(new URLSearchParams(link.split('?')[1]))
+  eq(r.code, '4/0Ab')
+  eq(r.state, 'b.s')
+  eq(parseGoogleReturn(new URLSearchParams('google=error&reason=bad_state')), null)
+})
+
+checkAsync('googleReturn leaves every other address alone', async () => {
+  for (const href of ['https://capitolkey.org/?code=supabase-code', 'https://capitolkey.org/about#faq', 'https://capitolkey.org/classroom?google=error&reason=bad_state']) {
+    const { mod, shown } = await loadReturn(href)
+    eq(shown, href)
+    eq(mod.takeGoogleReturn(), null)
+  }
+})
+
+// ─── Grades: never replace one the teacher set by hand ───────────────────────
+// The real functions from api/server.js, which can't be imported without
+// starting the server.
+const serverSource = readFileSync(new URL('../api/server.js', import.meta.url), 'utf8')
+function fromServer(name, endMarker, deps) {
+  const start = serverSource.indexOf(`function ${name}`)
+  const end = serverSource.indexOf(endMarker, start)
+  if (start < 0 || end < 0) throw new Error(`${name} not found in api/server.js`)
+  const body = serverSource.slice(serverSource.lastIndexOf('\n', start) + 1, end)
+  return new Function(...Object.keys(deps), `${body}\nreturn ${name}`)(...Object.values(deps))
+}
+
+async function passback(sub, { points = 100, lastSent } = {}) {
+  const sent = []
+  const passbackGrade = fromServer('passbackGrade', '// A failure the sweep should stop retrying', {
+    getClassroomClient: () => ({ courses: { courseWork: { studentSubmissions: {
+      list: async () => ({ data: { studentSubmissions: [{ id: 's1', ...sub }] } }),
+      patch: async (p) => { sent.push(p.requestBody.assignedGrade) },
+      return: async () => {},
+    } } } }),
+    withGoogleRetry: gc.withGoogleRetry, classifyGoogleError: gc.classifyGoogleError, teacherSetGrade: gc.teacherSetGrade,
+  })
+  const result = await passbackGrade('t', { google_course_id: 'c', google_coursework_id: 'w', google_max_points: points }, 'x@example.com', lastSent)
+  return { result, sent }
+}
+
+checkAsync('a grade the teacher lowered is kept, and reported as success', async () => {
+  for (const lastSent of [100, null, undefined]) {
+    const { result, sent } = await passback({ assignedGrade: 80, state: 'RETURNED' }, { lastSent })
+    eq(sent.length, 0)
+    eq(result.graded, true)
+    eq(result.kept, true)
+  }
+  // 0 is a grade too.
+  eq((await passback({ assignedGrade: 0, state: 'RETURNED' }, { lastSent: 100 })).sent.length, 0)
+})
+
+checkAsync('a first grade, and a correction to one we sent, still go through', async () => {
+  eq((await passback({ state: 'TURNED_IN' })).sent[0], 100)
+  // The teacher changed the points from 100 to 10 after we sent 100.
+  eq((await passback({ assignedGrade: 100, state: 'RETURNED' }, { points: 10, lastSent: 100 })).sent[0], 10)
+  const same = await passback({ assignedGrade: 100, state: 'RETURNED' }, { lastSent: 100 })
+  eq(same.sent.length, 0)
+  eq(same.result.unchanged, true)
+})
+
+checkAsync("a kept grade is never recorded as one we sent", async () => {
+  const patches = []
+  const chain = { update: (p) => { patches.push(p); return chain }, eq: () => chain, then: (r) => r({ error: null }) }
+  const record = fromServer('recordGradeOutcome', '// Re-read the coursework from Google', {
+    supabase: { from: () => chain }, hasGradeRetryCols: async () => true,
+  })
+  await record('a', 'u', { graded: true, points: 80, kept: true })
+  await record('a', 'u', { graded: true, points: 100 })
+  ok(patches[0].google_grade_sent_at && !('google_assigned_grade' in patches[0]), 'kept grade recorded as ours')
+  eq(patches[1].google_assigned_grade, 100)
+})
+
+// ─── Column probes ───────────────────────────────────────────────────────────
+checkAsync('a database hiccup is not remembered as a missing column', async () => {
+  const errors = [{ code: '57014', message: 'timeout' }, null, { code: '42703', message: 'no column' }]
+  let queries = 0
+  const query = { select: () => query, limit: async () => ({ error: errors[queries++] ?? null }) }
+  const warn = console.warn
+  console.warn = () => {}
+  try {
+    const hasColumn = fromServer('hasColumn', 'const hasGoogleHealthCols', {
+      supabase: { from: () => query }, columnProbes: new Map(), isMissingColumnError: gc.isMissingColumnError,
+    })
+    eq(await hasColumn('t', 'a', 'm.sql'), true)   // failed probe: assumed there, not cached
+    eq(await hasColumn('t', 'a', 'm.sql'), true)   // asked again, and cached this time
+    eq(await hasColumn('t', 'a', 'm.sql'), true)
+    eq(queries, 2)
+    eq(await hasColumn('t', 'b', 'm.sql'), false)  // really missing: cached
+    eq(await hasColumn('t', 'b', 'm.sql'), false)
+    eq(queries, 3)
+  } finally { console.warn = warn }
+  ok(gc.isMissingColumnError({ code: 'PGRST204' }) && !gc.isMissingColumnError({ code: '' }) && !gc.isMissingColumnError(null))
 })
 
 // ─── Run + report ────────────────────────────────────────────────────────────

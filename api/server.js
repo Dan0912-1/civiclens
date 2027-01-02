@@ -19,11 +19,12 @@ import { Resend } from 'resend'
 import { GoogleAuth } from 'google-auth-library'
 import { billUpdateEmail } from './emailTemplates.js'
 import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts, classifyTopics } from './billSync.js'
-import { runRanker } from './billRanker.js'
+import { runRanker, CEREMONIAL_TITLE_PATTERNS } from './billRanker.js'
+import { firstBeat, scheduleJobRecovery, startHeartbeat } from './jobRecovery.js'
 import { runSessionRepair, shouldRunRepair } from './sessionRepair.js'
 import {
   legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, legiscanBackgroundAllowed,
-  startLegiscanUsage, flushLegiscanUsage, LEGISCAN_MIN_INTERVAL_MS,
+  startLegiscanUsage, flushLegiscanUsage, runForVisitor, legiscanVisitorUsage, LEGISCAN_MIN_INTERVAL_MS,
 } from './legiscanClient.js'
 import { supabaseUsageStore } from './legiscanBudget.js'
 import { pickBillContent, extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale, textIsWholeSubstitute } from './billExcerpt.js'
@@ -39,6 +40,8 @@ import {
   createAskTimings, formatServerTiming, formatAskTimingLog, settleWithin,
 } from './askLatency.js'
 import { verifyAccessToken } from './authVerify.js'
+import { clientIp, edgeSecretConfigured } from './clientIp.js'
+import { catchAsyncErrors, answerWithError } from './asyncRoutes.js'
 import { registerSitemapRoutes } from './sitemap.js'
 import { registerBillRenderRoutes, createFederalBillCheck } from './billRenderer.js'
 import { registerTopicRoutes } from './topics.js'
@@ -84,11 +87,11 @@ import {
   stripReplacedPreamble,
 } from './billQuestions.js'
 import { civicsLinkFor } from './stateLegislatures.js'
-import { assignedBillIds, isTeacherPreview, planCompletionMerge, MIN_STUDENTS_FOR_TOPICS } from './classroomRules.js'
+import { assignedBillIds, isTeacherPreview, planCompletionMerge, MIN_STUDENTS_FOR_TOPICS, isRemovableMember, completionOwner } from './classroomRules.js'
 import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
 import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits, chamberFromBillType } from './billSearch.js'
-import { searchLocalBills } from './billBrowse.js'
+import { searchLocalBills, topUpStateFeed } from './billBrowse.js'
 import { groqIsUsable, llmCallBlocked } from './llmAvailability.js'
 import { buildTrustedBill, explanationDedupKey, explanationIsProvisional, explanationIsShareable, storedBillMeta, unsharedExplanationKey } from './trustedBill.js'
 import { validateFundingClaims } from './personalizationValidation.js'
@@ -102,7 +105,7 @@ import { IOS_APP_STORE_UPDATE_URL } from '../src/lib/appStore.js'
 import {
   googleConfigured,
   buildConsentUrl,
-  exchangeCodeForTokens,
+  finishGoogleConnect,
   signState,
   verifyState,
   encryptSecret,
@@ -121,6 +124,8 @@ import {
   withGoogleRetry,
   listAllTeacherCourses,
   courseWorkExists,
+  teacherSetGrade,
+  isMissingColumnError,
 } from './googleClassroom.js'
 import compression from 'compression'
 import { readFileSync } from 'fs'
@@ -262,6 +267,7 @@ function validatePersonalizeShape(parsed) {
 }
 
 const app = express()
+catchAsyncErrors(app)
 
 // Trust Railway's reverse proxy so express-rate-limit reads the real client IP
 app.set('trust proxy', 1)
@@ -306,7 +312,12 @@ app.use(compression())
 // _localText per bill from /api/legislation) tripped 413s. Clients now strip
 // _localText before posting to /personalize-batch (see stripBillForPersonalize),
 // but the higher ceiling absorbs any caller that hasn't been updated.
-app.use(express.json({ limit: '8mb' }))
+// Nothing of ours sends compressed bodies, so they're refused (415), not unpacked.
+app.use(express.json({ limit: '8mb', inflate: false }))
+
+// LegiScan calls made from here on belong to a visitor's request, and count
+// toward the visitors' daily allowance (legiscanClient.js).
+app.use((req, res, next) => runForVisitor(next))
 
 // ─── Rate limiting ───────────────────────────────────────────────────────────
 // Protects expensive endpoints from abuse (AI personalization, LegiScan proxy)
@@ -320,8 +331,21 @@ app.use(express.json({ limit: '8mb' }))
 // users from the same school still get separate buckets (different `sub`
 // per Supabase user), and an attacker rotating fake `sub` values is still
 // pinned to their IP.
+//
+// That last part fails while the address is Vercel's (clientIp.js) and a fresh
+// `sub` is a fresh bucket. So once the edge secret is set, the token has to
+// verify (local crypto, see authVerify.js) or the address is the key.
+function ipKey(req) {
+  return ipKeyGenerator(clientIp(req))
+}
+async function verifiedUserOrIpKey(req) {
+  const token = req.headers.authorization?.replace('Bearer ', '')
+  const verdict = token ? await verifyAccessToken(token, SUPABASE_URL) : null
+  return verdict?.ok ? `u-${verdict.user.id}` : ipKey(req)
+}
 function userOrIpKey(req, res) {
-  const ipBucket = ipKeyGenerator(req.ip)
+  if (edgeSecretConfigured()) return verifiedUserOrIpKey(req)
+  const ipBucket = ipKey(req)
   const token = req.headers.authorization?.replace('Bearer ', '')
   if (token) {
     try {
@@ -406,7 +430,7 @@ const authLimiter = rateLimit({
 const feedbackLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 hour
   max: 5,                    // 5 feedback posts per hour per IP
-  keyGenerator: (req) => ipKeyGenerator(req.ip),
+  keyGenerator: ipKey,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many feedback submissions — please try again later.' },
@@ -429,6 +453,7 @@ const billDetailLimiter = rateLimit({
 const featuredLimiter = rateLimit({
   windowMs: 60 * 1000,      // 1 minute
   max: 150,                  // a class loading the home page on one school IP
+  keyGenerator: ipKey,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests — please slow down.' },
@@ -793,7 +818,7 @@ const STATE_ENRICH_DEADLINE_MS = 2000
 // A bill page whose LegiScan call failed: held briefly, so the next views
 // don't each retry the call, and not for the hour a complete page is held.
 const STATE_FALLBACK_CACHE_TTL = 1000 * 60 * 5
-const CACHE_MAX_SIZE = 5000 // ~tens of MB worst case; Railway container has plenty of headroom
+const CACHE_MAX_SIZE = 5000 // entries, not bytes: bill texts in here are large
 
 function getCache(key) {
   const entry = cache.get(key)
@@ -1096,16 +1121,31 @@ async function lookUpBill(legiscanId, knownHash) {
   return data
 }
 
-// Transform LegiScan search result → frontend bill object
-function transformLegiScanBill(hit, searchTerm = '') {
-  const billNum = hit.bill_number || ''
-  // Parse bill type and number from e.g. "HB2275", "SB123", "HJR45"
+// LegiScan ids are whole numbers, about 2 million so far. Anything else in a
+// request isn't one, and must not cost a call to find out.
+function isLegiscanId(id) {
+  return /^[1-9]\d{0,7}$/.test(String(id ?? ''))
+}
+
+// LegiScan type prefixes → Congress.gov style lowercase types
+const LEGISCAN_FEDERAL_TYPES = { HB: 'hr', SB: 's', HR: 'hres', SR: 'sres', HJR: 'hjres', SJR: 'sjres', HCR: 'hconres', SCR: 'sconres' }
+
+// Type and number from LegiScan's "HB2275", "SB123", "HJR45". number is 0
+// when it has some other form.
+function parseLegiscanBillNumber(billNumber, { federal }) {
+  const billNum = billNumber || ''
   const match = billNum.match(/^([A-Z]+?)(\d+)$/)
   const rawType = match ? match[1] : billNum
-  const number = match ? parseInt(match[2], 10) : 0
-  // Map LegiScan type prefixes to Congress.gov style lowercase types
-  const typeMap = { HB: 'hr', SB: 's', HR: 'hres', SR: 'sres', HJR: 'hjres', SJR: 'sjres', HCR: 'hconres', SCR: 'sconres' }
-  const type = typeMap[rawType] || rawType.toLowerCase()
+  return {
+    rawType,
+    type: (federal && LEGISCAN_FEDERAL_TYPES[rawType]) || rawType.toLowerCase(),
+    number: match ? parseInt(match[2], 10) : 0,
+  }
+}
+
+// Transform LegiScan search result → frontend bill object
+function transformLegiScanBill(hit, searchTerm = '') {
+  const { rawType, type, number } = parseLegiscanBillNumber(hit.bill_number, { federal: true })
 
   // Derive chamber from type prefix
   const chamber = rawType.startsWith('S') ? 'Senate' : 'House'
@@ -1134,17 +1174,14 @@ function transformLegiScanBill(hit, searchTerm = '') {
 
 // Transform a LegiScan state bill (CT, NY, etc.) → frontend bill object
 function transformLegiScanStateBill(hit, searchTerm = '') {
-  const billNum = hit.bill_number || ''
-  const match = billNum.match(/^([A-Z]+?)(\d+)$/)
-  const rawType = match ? match[1] : billNum
-  const number = match ? parseInt(match[2], 10) : 0
+  const { rawType, type, number } = parseLegiscanBillNumber(hit.bill_number, { federal: false })
 
   // '' when the type names no chamber (ME's LD, NE's LB).
   const chamber = chamberFromBillType(rawType, hit.state) || ''
 
   return {
     congress: 0, // Not a federal bill
-    type: rawType.toLowerCase(),
+    type,
     number,
     title: hit.title || '',
     originChamber: chamber,
@@ -1238,7 +1275,9 @@ async function pinBillForAssignment(billId, billData) {
     // 30 students don't each trigger a LegiScan fallback on their next load.
     if (!row.full_text && row.legiscan_bill_id && LEGISCAN_KEY) {
       fetchBillTextFromLegiScan(row.legiscan_bill_id).then(async (result) => {
-        if (result?.text) {
+        // A degraded result is only the one-line description, and a stored text
+        // would keep the nightly job from ever fetching the real one.
+        if (result?.text && !result.degraded) {
           await supabase.from('bills').update({
             full_text: result.text,
             text_word_count: result.wordCount || 0,
@@ -1314,7 +1353,8 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
     // up with an empty State tab because the query required feed_eligible=true.
     //
     // Fallback: if the eligible pool returns <3 bills for this state, broaden
-    // to any state bill with full_text + interest overlap, ordered by recency.
+    // to any state bill with full_text + interest overlap, ordered by recency,
+    // and then to bills we hold no text for (topUpStateFeed in billBrowse.js).
     // Quality is slightly lower (no ranker stage/recency scoring) but the tab
     // is never empty when the DB has real state material for this user.
     const wantsState = Boolean(userState && userState !== 'US')
@@ -1340,23 +1380,7 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
 
     let stateBills = []
     if (wantsState) {
-      stateBills = primaryState || []
-
-      if (stateBills.length < 3) {
-        const { data: broadState } = await supabase
-          .from('bills')
-          .select(FEED_BILL_COLUMNS)
-          .eq('jurisdiction', userState)
-          .not('full_text', 'is', null)
-          .gte('text_word_count', 150)
-          .overlaps('topics', interests)
-          .order('latest_action_date', { ascending: false })
-          .limit(20)
-        const seen = new Set(stateBills.map(b => b.id))
-        for (const b of broadState || []) {
-          if (!seen.has(b.id)) { stateBills.push(b); seen.add(b.id) }
-        }
-      }
+      stateBills = await topUpStateFeed(supabase, primaryState || [], { state: userState, interests, columns: FEED_BILL_COLUMNS })
     }
 
     // Transform DB rows into the shape scoring logic expects
@@ -1380,6 +1404,9 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
         isStateBill: isState,
         statusStage: rowStage(row),
         textVersion: row.text_version || null, // "Passed both, versions differ" on the dots
+        // Kept in the response and the shared feed cache, so prefetchBillTexts
+        // skips the bill on every request that serves it.
+        ...(row.textMissing ? { textMissing: true } : {}),
         _isDiscovery: isDiscovery,
         // Normalized app topics, carried so scoring doesn't go looking for
         // them in a volatile per-bill detail cache that only gets populated
@@ -1422,17 +1449,19 @@ registerSitemapRoutes(app, { supabase, getCache, setCache })
 // Serves bots (only) a server-rendered /render/bill/* page with per-bill meta,
 // JSON-LD, and the official summary. A Vercel rewrite routes bot user-agents
 // for /bill/* here; humans stay on the static SPA untouched.
+// The LegiScan bill we already hold, if any. Never a LegiScan call.
+async function heldLegiscanBill(legiscanId) {
+  const key = `bill-ls-${legiscanId}`
+  return (getCache(key) || (await getBillCacheFromSupabase(key))?.bill_data)?.bill
+}
 registerBillRenderRoutes(app, {
   supabase, getCache, setCache,
   resolveFederalSummary: (row, ids) => resolveFederalSummary(row, ids),
   confirmFederalBill: createFederalBillCheck({ apiKey: CONGRESS_API_KEY, getCache, setCache }),
   // The page readers see takes a state bill's description from its LegiScan
   // detail when our row has none. Same source here, but only copies we hold.
-  cachedStateDescription: async (legiscanId) => {
-    const key = `bill-ls-${legiscanId}`
-    const data = getCache(key) || (await getBillCacheFromSupabase(key))?.bill_data
-    return String(data?.bill?.description || '')
-  },
+  cachedStateDescription: async (legiscanId) => String((await heldLegiscanBill(legiscanId))?.description || ''),
+  cachedStateTitle: async (legiscanId) => String((await heldLegiscanBill(legiscanId))?.title || ''),
 })
 
 // ─── SEO: programmatic topic landing pages ──────────────────────────────────
@@ -1445,7 +1474,7 @@ registerTopicRoutes(app, { supabase, getCache, setCache, limiter: browseLimiter 
 // ─── SEO: per-bill Open Graph share-card images ─────────────────────────────
 // Serves /og/bill/* as a branded 1200x630 PNG so shared bill links unfurl
 // visually. The bot-rendered pages above reference this as og:image.
-registerBillOgImageRoutes(app, { supabase, getCache, setCache })
+registerBillOgImageRoutes(app, { supabase, limiter: browseLimiter })
 
 // ─── App version check (force-update mechanism) ─────────────────────────────
 // Native apps check this on launch to see if they need to update.
@@ -1499,7 +1528,7 @@ function validateLegislationBody(body) {
   if (age && !isValidAge(age)) errors.push('Invalid age')
   if (body.state && !US_STATES.includes(body.state)) errors.push('Invalid state')
   if (body.interests && !Array.isArray(body.interests)) errors.push('Interests must be an array')
-  if (body.interests?.some(i => !VALID_INTERESTS.includes(i))) errors.push('Invalid interest value')
+  else if (body.interests && body.interests.some(i => !VALID_INTERESTS.includes(i))) errors.push('Invalid interest value')
   return errors
 }
 
@@ -1568,7 +1597,10 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
   const valErrors = validateLegislationBody(req.body)
   if (valErrors.length) return res.status(400).json({ error: valErrors.join(', ') })
 
-  const { interests = [], age, grade, state, interactionSummary, subInterests = [], career = '' } = req.body
+  const { age, grade, state, interactionSummary } = req.body
+  const interests = req.body.interests || []
+  const subInterests = Array.isArray(req.body.subInterests) ? req.body.subInterests : []
+  const career = typeof req.body.career === 'string' ? req.body.career : ''
   const profileAge = age ?? grade ?? ''
 
   // ── Optional auth: enables server-side interaction scoring ──
@@ -1889,7 +1921,7 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
 // when we store it; keywords go to LegiScan, with our table as the fallback
 // when it finds nothing or is unavailable.
 app.get('/api/search', legislationLimiter, async (req, res) => {
-  const q = (req.query.q || '').trim()
+  const q = String(req.query.q || '').trim()
   if (!q || q.length < 2) return res.status(400).json({ error: 'Search query must be at least 2 characters' })
   if (q.length > 200) return res.status(400).json({ error: 'Search query must be under 200 characters' })
 
@@ -2450,7 +2482,7 @@ async function storedBillByLegiscanId(legiscanId) {
 
 app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res) => {
   const { congress, type, number } = req.params
-  const legiscanId = req.query.legiscan_id
+  const legiscanId = isLegiscanId(req.query.legiscan_id) ? String(req.query.legiscan_id) : null
 
   if (legiscanId) {
     const billCacheKey = `bill-detail-ls-${legiscanId}`
@@ -2482,21 +2514,26 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       }
       const b = data.bill
       const isFederal = b.state === 'US'
+      // The page is kept by LegiScan id alone, so its type and number are
+      // LegiScan's too: one wrong address would mislabel it for everyone.
+      const named = parseLegiscanBillNumber(b.bill_number, { federal: isFederal })
+      const billType = named.number ? named.type : type
+      const billNumber = named.number || parseInt(number, 10)
       const billCongress = isFederal ? federalBillCongress(b, congress) : 0
       const sponsors = mapLegiscanSponsors(b)
       // Transform to a shape the frontend expects
       const result = {
         bill: {
           congress: billCongress,
-          type: type,
-          number: parseInt(number, 10),
+          type: billType,
+          number: billNumber,
           title: b.title,
           description: b.description || '',
-          originChamber: originChamberFromType(type),
+          originChamber: originChamberFromType(billType),
           latestAction: { text: b.status_desc || b.last_action || '', actionDate: b.status_date || b.last_action_date || '' },
           url: b.url || '',
           textUrl: isFederal
-            ? (federalTextUrl(billCongress, type, number) || legiscanTextUrl(b))
+            ? (federalTextUrl(billCongress, billType, billNumber) || legiscanTextUrl(b))
             : legiscanTextUrl(b),
           sponsors,
           cosponsors: { count: sponsors.filter(s => !s.isPrimary).length },
@@ -2505,7 +2542,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
           committees: legiscanCommittees(b),
           state: b.state || 'US',
           legiscan_bill_id: b.bill_id,
-          ...transformBillTimeline(b, { originChamber: originChamberFromType(type) }),
+          ...transformBillTimeline(b, { originChamber: originChamberFromType(billType) }),
         },
       }
 
@@ -2516,7 +2553,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       // resolves for them.
       if (!isFederal && supabase && /^[A-Z]{2}$/.test(String(b.state || ''))) {
         try {
-          const row = await resolveStateBillRow(supabase, { state: b.state, type, number, sessionSlug: '' })
+          const row = await resolveStateBillRow(supabase, { state: b.state, type: billType, number: billNumber, sessionSlug: '' })
           if (row && String(row.legiscan_bill_id || '') === String(b.bill_id)) {
             result.bill.session = row.session
             result.bill.canonicalPath = stateBillPath(row)
@@ -2530,7 +2567,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       // the member's party, state and district — LegiScan's federal sponsor
       // rows carry a numeric state_id we can't render.
       if (isFederal) {
-        const meta = await fetchCongressBillMeta(billCongress, type, number)
+        const meta = await fetchCongressBillMeta(billCongress, billType, billNumber)
         if (meta?.sponsors?.length) {
           result.bill.sponsors = meta.sponsors
           result.bill.cosponsors = { count: meta.cosponsorCount }
@@ -2544,14 +2581,16 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
         if (supabase) {
           try {
             const { data: tv } = await supabase.from('bills').select('text_version')
-              .eq('congress_bill_id', `${billCongress}-${String(type).toLowerCase()}-${number}`).maybeSingle()
+              .eq('congress_bill_id', `${billCongress}-${billType.toLowerCase()}-${billNumber}`).maybeSingle()
             result.bill.textVersion = tv?.text_version || null
           } catch { /* the badge falls back to "Passed both chambers" */ }
         }
-        result.bill.stageNote = endedStatus(result.bill, result.bill.statusStage)?.label || stageBadge(result.bill.statusStage, type, { textVersion: result.bill.textVersion, latestAction: result.bill.latestAction.text }).note || null
+        result.bill.stageNote = endedStatus(result.bill, result.bill.statusStage)?.label || stageBadge(result.bill.statusStage, billType, { textVersion: result.bill.textVersion, latestAction: result.bill.latestAction.text }).note || null
       }
 
-      setCache(billCacheKey, result)
+      // Under the address's own number only when LegiScan's can't be read, and
+      // then not kept for other addresses.
+      if (named.number) setCache(billCacheKey, result)
       res.json(result)
     } catch (err) {
       console.error('LegiScan getBill error:', err.message)
@@ -3618,7 +3657,8 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
 // ─── Batch personalization endpoint ─────────────────────────────────────────
 // Personalizes multiple bills in a single request, parallelizing all Claude calls.
 app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
-  const { bills, profile } = req.body
+  const { profile } = req.body
+  let { bills } = req.body
   if (!Array.isArray(bills) || !bills.length || !profile) {
     return res.status(400).json({ error: 'bills (array) and profile are required' })
   }
@@ -3635,6 +3675,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
       return res.status(400).json({ error: 'each bill must include type and number' })
     }
   }
+  bills = bills.map(b => ({ ...b, type: String(b.type) }))
 
   const norm = normalizeProfile(profile)
   // For the logs only: the reader's group before interests are narrowed per bill.
@@ -3768,7 +3809,9 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
       if (dbBill?.full_text) return withText(dbBill.full_text, 'local')
       const dbCached = textCache.get(stateTextKey(b.bill))
       if (dbCached?.bill_text && !isStaleBillTextCache(dbCached)) return withText(dbCached.bill_text, dbCached.version || '')
-      if (dbBill?.openstates_id) {
+      // A bill the feed listed for want of any text (textMissing) has already
+      // been refused by every source; asking again costs Open States quota.
+      if (dbBill?.openstates_id && !b.bill.textMissing) {
         const text = await fetchBillText(supabase, dbBill, { allowLegiscan: false })
         if (text) return withText(text, 'openstates_html')
       }
@@ -3777,7 +3820,11 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
 
     // Federal bills: our row, then the text cache, then LegiScan. Comes with
     // the stored title and latest action.
-    const billData = await fetchBillContent(b.bill.congress, b.billType, b.bill.number, b.bill.legiscan_bill_id)
+    // One request names up to 20 bills, so LegiScan is asked only about ones
+    // in our table: invented ids would cost two calls each.
+    const isStored = feedTextTags.get(billIdentityKey(b.bill)) !== '0'
+      && (!b.bill.legiscan_bill_id || isLegiscanId(b.bill.legiscan_bill_id))
+    const billData = await fetchBillContent(b.bill.congress, b.billType, b.bill.number, b.bill.legiscan_bill_id, { allowLegiscan: isStored })
     return { ...b, billData }
   })
 
@@ -4209,7 +4256,7 @@ async function loadQuestionBillData(bill, timings = null) {
   }
   if (!bill.isStateBill) {
     const trace = {}
-    const result = await fetchBillContent(bill.congress, billType, bill.number, bill.legiscan_bill_id, trace)
+    const result = await fetchBillContent(bill.congress, billType, bill.number, bill.legiscan_bill_id, { trace })
     return done(trace.source || 'none', result)
   }
   if (!supabase) return done('none', empty)
@@ -4858,6 +4905,9 @@ app.delete('/api/account', authLimiter, async (req, res) => {
       supabase.from('push_tokens').delete().eq('user_id', userId),
       supabase.from('user_profiles').delete().eq('id', userId),
       supabase.from('classroom_assignments').delete().eq('assigned_by', userId),
+      // The stored token goes with the account, so this is the last chance to
+      // remove our access at Google.
+      revokeStoredGoogleToken(userId),
     ])
 
     // Final step: delete the auth user. Service-role key is required.
@@ -5038,7 +5088,7 @@ async function recordJobRun(jobName, fn) {
     try {
       const { data, error } = await supabase
         .from('job_runs')
-        .insert({ job_name: jobName, started_at: startedAt.toISOString(), status: 'started' })
+        .insert({ job_name: jobName, started_at: startedAt.toISOString(), status: 'started', stats: firstBeat() })
         .select('id')
         .single()
       if (error) console.log(`[job-runs] ${jobName}: could not record start (${error.message})`)
@@ -5048,7 +5098,11 @@ async function recordJobRun(jobName, fn) {
     }
   }
 
+  // Shows other servers this job is still running (jobRecovery.js).
+  const stopHeartbeat = runId == null ? () => {} : startHeartbeat(supabase, runId)
+
   const finish = async (status, stats, errorText) => {
+    stopHeartbeat()
     const finishedAt = new Date()
     const row = {
       finished_at: finishedAt.toISOString(),
@@ -5080,7 +5134,7 @@ async function recordJobRun(jobName, fn) {
     await finish('ok', result, null)
     return result
   } catch (err) {
-    await finish('error', null, String(err?.message || err).slice(0, 2000))
+    await finish('error', err?.jobStats || null, String(err?.message || err).slice(0, 2000))
     throw err
   }
 }
@@ -5469,11 +5523,13 @@ if (supabase) {
   })
   console.log('   Bill-update cron: ✓ scheduled (daily 8:00 AM UTC)')
 
+  let rerunNightly = null // set below when the nightly sync has a key to run with
+
   // ── Bill sync cron: populate local bills DB from Congress.gov + Open States ──
   // Runs at 5:00 AM UTC (before bill-update and before school hours)
   const OPENSTATES_KEY = process.env.OPENSTATES_API_KEY
   if (CONGRESS_API_KEY || OPENSTATES_KEY || LEGISCAN_KEY) {
-    cron.schedule('0 5 * * *', async () => {
+    const runNightlySync = async () => {
       try {
         // First, and awaited: the sync's own LegiScan step must not overlap it.
         const repair = await repairSessionOverwritesOnce()
@@ -5496,17 +5552,25 @@ if (supabase) {
           const hotText = await refreshHotBillTexts(supabase, CONGRESS_API_KEY)
           const refreshedAt = Date.now()
           // Re-rank now that ingestion + refresh are done
-          await runRanker(supabase)
+          const ranker = await runRanker(supabase)
+          const stats = { sync, hotText, ranker, phaseMs: { hotText: refreshedAt - syncedAt, ranker: Date.now() - refreshedAt } }
+          const problems = []
           // Everything else ran, but the next night has to list these days again
           // (congressSyncSince reads the last run recorded as ok).
           const federalError = sync.congress?.error || sync.previousCongress?.error
-          if (federalError) throw new Error(`Federal bill list incomplete: ${federalError}`)
-          return { sync, hotText, phaseMs: { hotText: refreshedAt - syncedAt, ranker: Date.now() - refreshedAt } }
+          if (federalError) problems.push(`Federal bill list incomplete: ${federalError}`)
+          // The feed keeps its old bills when ranking fails, so nothing else shows it.
+          if (ranker?.error) problems.push(`Ranking failed: ${ranker.error}`)
+          else if (ranker?.promote_incomplete) problems.push(`Ranking incomplete: ${ranker.promoted} of ${ranker.total} bills written`)
+          if (problems.length) throw Object.assign(new Error(problems.join('; ')), { jobStats: stats })
+          return stats
         })
       } catch (err) {
         console.error('[bill-sync] Unhandled cron error:', err)
       }
-    })
+    }
+    cron.schedule('0 5 * * *', runNightlySync)
+    rerunNightly = runNightlySync
     console.log('   Bill sync cron: ✓ scheduled (daily 5:00 AM UTC)')
     console.log('   Feed ranker:    ✓ runs after each sync')
 
@@ -5522,6 +5586,9 @@ if (supabase) {
   } else {
     console.log('   Bill sync cron: ✗ disabled (no CONGRESS_API_KEY, OPENSTATES_API_KEY or LEGISCAN_API_KEY)')
   }
+
+  // Close runs the last restart cut off, and redo tonight's sync if it was one.
+  scheduleJobRecovery(supabase, { rerunNightly })
 } else {
   console.log('   Bill-update cron: ✗ disabled (no Supabase)')
 }
@@ -6150,6 +6217,7 @@ async function fetchBillPrecomputes(legiscanBillId, congress, type, number, juri
       textVersion: data?.text_version || '',
       crsSummary: data?.crs_summary || null,
       textTag: textTag(data),
+      congressBillId: data?.congress_bill_id || null,
       meta: exact ? storedBillMeta(data) : null,
     }
   } catch (err) {
@@ -6178,15 +6246,17 @@ function reconcileCrsWithText(result, type, label) {
 
 // `trace`, when given, gets trace.source set to where the text came from
 // (memo, full_text, text_cache or live), for Ask's timing log.
-async function fetchBillContent(congress, type, number, legiscanBillId, trace = null) {
+// `allowLegiscan: false` answers as if LegiScan were down.
+async function fetchBillContent(congress, type, number, legiscanBillId, { trace = null, allowLegiscan = true } = {}) {
   const traced = (source, result) => { if (trace) trace.source = source; return result }
+  if (!isLegiscanId(legiscanBillId)) legiscanBillId = null
   // Normalize cache key: always prefer legiscanId when available to prevent
   // the same bill being cached under two different keys
   const canonicalKey = legiscanBillId ? `bt-ls-${legiscanBillId}` : `bt-${congress}-${type}-${number}`
   const alternateKey = legiscanBillId && congress ? `bt-${congress}-${type}-${number}` : null
 
-  // L1: in-memory (check both canonical and alternate keys)
-  const memCached = getCache(canonicalKey) || (alternateKey && getCache(alternateKey))
+  // L1: in-memory
+  const memCached = getCache(canonicalKey)
   if (memCached) return traced('memo', memCached)
 
   // L2: Supabase persistent (check both keys) + precomputes, all in parallel.
@@ -6199,6 +6269,13 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
     alternateKey ? getBillTextFromSupabase(alternateKey, cacheRead) : Promise.resolve(null),
     fetchBillPrecomputes(legiscanBillId, congress, type, number, 'US'),
   ])
+  // The request names the bill twice, by LegiScan id and by number. What's
+  // filed under the number may be used only if our row says both are the same
+  // bill: otherwise one bill was explained from another's text, and the result
+  // was saved for every reader of the first.
+  const sameBill = !!alternateKey && precomputes.congressBillId === `${congress}-${type}-${number}`
+  const memAlternate = sameBill ? getCache(alternateKey) : null
+  if (memAlternate) return traced('memo', memAlternate)
   // L2a: our own bills table wins over bill_text_cache. The precomputes read
   // already happened in the Promise.all above, so preferring it costs nothing
   // — and it keeps provenance honest: text we scraped ourselves stays
@@ -6224,7 +6301,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
     return traced('full_text', result)
   }
 
-  const dbCached = dbCanonical || dbAlternate
+  const dbCached = dbCanonical || (sameBill ? dbAlternate : null)
   if (dbCached && (dbCached.bill_text || dbCached.crs_summary) && !isStaleBillTextCache(dbCached)) {
     const result = {
       text: dbCached.bill_text || null,
@@ -6247,7 +6324,9 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
   // Try to reuse bill data from bill_cache to avoid a redundant getBill call
   let textResult = null
   let fetchFailed = false
-  if (legiscanBillId) {
+  if (!allowLegiscan) {
+    fetchFailed = true
+  } else if (legiscanBillId) {
     // Reads the bill through cachedGetBill, so a changed bill doesn't get the
     // document list of its old version.
     textResult = await fetchBillTextFromLegiScan(legiscanBillId)
@@ -6287,6 +6366,9 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
     // Some source couldn't be read, so missing text may only be missing now.
     lookupFailed: !!(fetchFailed || textResult?.fetchFailed || precomputes.failed || cacheRead.failed),
   }
+
+  // Not kept: the next lookup of this bill may be allowed to ask LegiScan.
+  if (!allowLegiscan) return traced('none', result)
 
   // Only cache GOOD results. A transient LegiScan failure or a degraded
   // "description only" fallback must NOT pin the bill to an empty/bad
@@ -6441,7 +6523,11 @@ function baseContextNote(blocks) {
 // 12 bills × 2-3 LegiScan calls each in parallel and burn through quota.
 // concurrency=1 makes every LegiScan call strictly sequential (prewarm uses
 // this); the on-demand feed path keeps the default of 3.
-async function prefetchBillTexts(bills, { concurrency = 3 } = {}) {
+//
+// Bills marked textMissing are skipped: they're listed because no source gave
+// us their text, and looking again here could spend LegiScan calls.
+async function prefetchBillTexts(allBills, { concurrency = 3 } = {}) {
+  const bills = allBills.filter(b => !b.textMissing)
   const PREFETCH_CONCURRENCY = Math.max(1, concurrency)
   let cursor = 0
   async function worker() {
@@ -7099,6 +7185,9 @@ function featuredCutoff() {
 }
 const FEATURED_CACHE_TTL = 1000 * 60 * 15 // 15 min — scoring is cheap, curated_bills changes slowly
 
+// The types that can become law, unlike hres/sres/hconres/sconres.
+const FEATURED_LAW_TYPES = new Set(['hr', 's', 'hjres', 'sjres'])
+
 // Map curated_bills.interest_category → display topic tag
 const CATEGORY_TO_TOPIC = {
   education: 'Education',
@@ -7191,9 +7280,10 @@ async function buildFeaturedBills() {
 
   // Transform, score, and dedupe by (type, number, congress)
   const seen = new Set()
-  let scored = []
+  const scored = []
   for (const row of data) {
     const bill = transformCuratedBill(row)
+    if (CEREMONIAL_TITLE_PATTERNS.some(p => p.test(bill.title))) continue
     const id = `${bill.congress}-${bill.type}-${bill.number}`
     if (seen.has(id)) continue
     seen.add(id)
@@ -7205,25 +7295,30 @@ async function buildFeaturedBills() {
       dead: !!deriveStatusLabel(bill).dead,
     })
   }
-  // Bills that died with the last Congress only fill slots live ones can't.
   scored.sort((a, b) => a.dead - b.dead || b.civicScore - a.civicScore)
-  const live = scored.filter(item => !item.dead)
-  if (live.length >= 3) scored = live
+  // Each group only fills slots the one before it can't: live bills, bills
+  // that died with the last Congress, then resolutions that can't become law.
+  const canBecomeLaw = item => FEATURED_LAW_TYPES.has(item.bill.type)
+  const groups = [
+    scored.filter(item => canBecomeLaw(item) && !item.dead),
+    scored.filter(item => canBecomeLaw(item) && item.dead),
+    scored.filter(item => !canBecomeLaw(item)),
+  ]
 
-  // Topic diversity: prefer 3 different topics
+  // Topic diversity: within a group, prefer 3 different topics
   const top3 = []
   const topicsUsed = new Set()
-  for (const item of scored) {
-    if (topicsUsed.has(item.topicTag)) continue
-    top3.push(item)
-    topicsUsed.add(item.topicTag)
-    if (top3.length === 3) break
-  }
-  // Backfill if fewer than 3 after diversity filter
-  if (top3.length < 3) {
-    for (const item of scored) {
-      if (!top3.includes(item)) top3.push(item)
+  for (const group of groups) {
+    for (const item of group) {
       if (top3.length === 3) break
+      if (topicsUsed.has(item.topicTag)) continue
+      top3.push(item)
+      topicsUsed.add(item.topicTag)
+    }
+    // Backfill if fewer than 3 after diversity filter
+    for (const item of group) {
+      if (top3.length === 3) break
+      if (!top3.includes(item)) top3.push(item)
     }
   }
 
@@ -7701,11 +7796,25 @@ app.post('/api/classroom/join-anon', classroomLimiter, async (req, res) => {
   }
 })
 
+// Completions hang off assignments, not memberships, so removing a member row
+// leaves them behind and they count against a roster that no longer has them.
+async function deleteClassCompletions(classroomId, { column, value }) {
+  const { data: assignments, error: assignmentsErr } = await supabase.from('classroom_assignments')
+    .select('id').eq('classroom_id', classroomId)
+  if (assignmentsErr) throw assignmentsErr
+  const assignmentIds = (assignments || []).map(a => a.id)
+  if (assignmentIds.length === 0) return
+  const { error } = await supabase.from('assignment_completions')
+    .delete().eq(column, value).in('assignment_id', assignmentIds)
+  if (error) throw error
+}
+
 // Leave classroom (student)
 app.delete('/api/classroom/:id/leave', classroomLimiter, async (req, res) => {
   try {
     const user = await requireAuth(req)
     if (!supabase) return res.status(503).json({ error: 'Service unavailable' })
+    await deleteClassCompletions(req.params.id, completionOwner({ user_id: user.id }))
     await supabase.from('classroom_members')
       .delete().eq('classroom_id', req.params.id).eq('user_id', user.id).eq('role', 'student')
     res.json({ left: true })
@@ -7784,6 +7893,36 @@ app.get('/api/classroom/:id/members', classroomLimiter, async (req, res) => {
     if (err.message === 'Not found' || err.message === 'Forbidden') return res.status(err.message === 'Not found' ? 404 : 403).json({ error: err.message })
     console.error('[classroom] members error:', err.message)
     res.status(500).json({ error: 'Failed to list members' })
+  }
+})
+
+// Remove a student (teacher only). memberId is the classroom_members row id,
+// which covers students with and without accounts.
+app.delete('/api/classroom/:id/members/:memberId', classroomLimiter, async (req, res) => {
+  try {
+    const user = await requireClassroomTeacher(req, req.params.id)
+    const { id, memberId } = req.params
+    if (!ANON_ID_RE.test(memberId)) return res.status(404).json({ error: 'Student not found' })
+
+    const { data: member, error: memberErr } = await supabase.from('classroom_members')
+      .select('id, user_id, anonymous_id, role')
+      .eq('id', memberId).eq('classroom_id', id).maybeSingle()
+    if (memberErr) throw memberErr
+    if (!member) return res.status(404).json({ error: 'Student not found' })
+    if (!isRemovableMember(member, user.id)) return res.status(400).json({ error: 'Only students can be removed' })
+
+    // Completions first: if this fails the student is still listed and the
+    // teacher can try again.
+    await deleteClassCompletions(id, completionOwner(member))
+    const { error } = await supabase.from('classroom_members')
+      .delete().eq('id', member.id).eq('classroom_id', id)
+    if (error) throw error
+    res.json({ removed: true })
+  } catch (err) {
+    if (err.message === 'Unauthorized' || err.message === 'Invalid token') return res.status(401).json({ error: err.message })
+    if (err.message === 'Not found' || err.message === 'Forbidden') return res.status(err.message === 'Not found' ? 404 : 403).json({ error: err.message })
+    console.error('[classroom] remove member error:', err.message)
+    res.status(500).json({ error: 'Failed to remove student' })
   }
 })
 
@@ -8161,7 +8300,7 @@ app.get('/api/classroom/:id/completions', classroomLimiter, async (req, res) => 
     // Get students — both authenticated and anonymous members, in a single
     // list ordered by joined_at so the matrix keeps a stable display order.
     const { data: members } = await supabase.from('classroom_members')
-      .select('user_id, anonymous_id, display_name, joined_at')
+      .select('id, user_id, anonymous_id, display_name, joined_at')
       .eq('classroom_id', req.params.id).eq('role', 'student')
       .order('joined_at', { ascending: true })
     const userIds = (members || []).filter(m => m.user_id).map(m => m.user_id)
@@ -8208,6 +8347,7 @@ app.get('/api/classroom/:id/completions', classroomLimiter, async (req, res) => 
 
     const students = (members || []).map(m => ({
       id: memberKey(m),
+      memberId: m.id,
       name: m.user_id
         ? (nameMap[m.user_id] || 'Student')
         : (m.display_name || 'Anonymous student'),
@@ -8320,10 +8460,11 @@ const googleStudentLimiter = rateLimit({
 })
 
 // Public limiter for the OAuth callback (Google redirects here with no auth
-// header). Default key generator is IP-based and IPv6-safe.
+// header), so it's keyed on the address.
 const googleOAuthLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 30,
+  keyGenerator: ipKey,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests — please slow down.' },
@@ -8331,22 +8472,26 @@ const googleOAuthLimiter = rateLimit({
 
 // Where to send the browser after the OAuth callback. On native we deep-link
 // back into the app via the custom scheme; on web we bounce to the frontend
-// origin. `query` carries google=connected | google=error&reason=...
-function buildGoogleAppRedirect(platform, returnTo, query) {
+// origin. `query` carries google=finish | google=error&reason=...
+// `handoff` is the one-time code and state for src/lib/googleReturn.js. On web
+// it goes after the #, which browsers never send to a server, so it stays out
+// of hosting logs and the service worker's page cache. Not named "code":
+// supabase-js would take it for one of its own sign-in codes.
+function buildGoogleAppRedirect(platform, returnTo, query, handoff = '') {
   const path = (typeof returnTo === 'string' && returnTo.startsWith('/') && !returnTo.startsWith('//'))
-    ? returnTo : '/classroom'
+    ? returnTo.split('#')[0] : '/classroom'
   if (platform === 'native') {
-    return `com.danieljacius.capitolkey://google-connected?${query}&returnTo=${encodeURIComponent(path)}`
+    return `com.danieljacius.capitolkey://google-connected?${query}${handoff && `&${handoff}`}&returnTo=${encodeURIComponent(path)}`
   }
   const base = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '')
   const sep = path.includes('?') ? '&' : '?'
-  return `${base}${path}${sep}${query}`
+  return `${base}${path}${sep}${query}${handoff && `#${handoff}`}`
 }
 
 // Step 1: teacher clicks "Connect Google Classroom". Returns the Google consent
 // URL; the frontend navigates there (web) or opens it in the in-app browser
-// (native). The initiating user's id is bound into a signed, 10-min `state` so
-// the callback (which has no auth header) can attribute the token safely.
+// (native). The initiating user's id is bound into a signed, 10-min `state`,
+// which step 3 checks against whoever is signed in.
 app.get('/api/google/oauth/start', classroomLimiter, async (req, res) => {
   try {
     const user = await requireAuth(req)
@@ -8369,10 +8514,11 @@ app.get('/api/google/oauth/start', classroomLimiter, async (req, res) => {
   }
 })
 
-// Step 2: Google redirects here with ?code & ?state. Exchange the code, store
-// the encrypted refresh token, and redirect back into the app. Always redirects
-// (never returns JSON) so the teacher lands somewhere usable on success or error.
-app.get('/api/google/oauth/callback', googleOAuthLimiter, async (req, res) => {
+// Step 2: Google redirects here with ?code & ?state. Nothing is stored: this
+// request can't tell who is at the browser, so it only hands both back to the
+// app, which finishes in step 3. Always redirects (never returns JSON) so the
+// teacher lands somewhere usable on success or error.
+app.get('/api/google/oauth/callback', googleOAuthLimiter, (req, res) => {
   const fail = (reason, platform = 'web', returnTo = '/classroom') =>
     res.redirect(buildGoogleAppRedirect(platform, returnTo, `google=error&reason=${encodeURIComponent(reason)}`))
   try {
@@ -8383,29 +8529,45 @@ app.get('/api/google/oauth/callback', googleOAuthLimiter, async (req, res) => {
     if (oauthError) return fail(String(oauthError), payload.platform, payload.returnTo)
     if (!code || typeof code !== 'string') return fail('no_code', payload.platform, payload.returnTo)
 
-    const tokens = await exchangeCodeForTokens(code)
-    // prompt=consent should always yield a refresh token; if Google withheld it
-    // (rare), there's nothing to persist for offline passback.
-    if (!tokens.refreshToken) return fail('no_refresh_token', payload.platform, payload.returnTo)
-
-    const { error: upErr } = await supabase.from('google_oauth_tokens').upsert({
-      user_id: payload.uid,
-      google_email: tokens.email,
-      refresh_token_enc: encryptSecret(tokens.refreshToken),
-      access_token_enc: tokens.accessToken ? encryptSecret(tokens.accessToken) : null,
-      access_token_expires_at: tokens.expiryDate,
-      scopes: tokens.scope,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'user_id' })
-    if (upErr) {
-      console.error('[google] token upsert error:', upErr.message)
-      return fail('store_failed', payload.platform, payload.returnTo)
-    }
-
-    res.redirect(buildGoogleAppRedirect(payload.platform, payload.returnTo, 'google=connected'))
+    const handoff = new URLSearchParams({ gauth: code, gstate: state })
+    res.redirect(buildGoogleAppRedirect(payload.platform, payload.returnTo, 'google=finish', handoff.toString()))
   } catch (err) {
     console.error('[google] oauth callback error:', err.message)
     return fail('exception')
+  }
+})
+
+// Step 3: the app sends the code and state back with the teacher's sign-in.
+// Only the account that started the connection can finish it.
+app.post('/api/google/oauth/finish', classroomLimiter, async (req, res) => {
+  try {
+    const user = await requireAuth(req)
+    if (!googleConfigured() || !supabase) return res.status(503).json({ error: 'Google Classroom is not configured', code: 'not_configured' })
+    const { code, state } = req.body || {}
+    const result = await finishGoogleConnect({
+      userId: user.id, code, state,
+      save: async (tokens) => {
+        const { error: upErr } = await supabase.from('google_oauth_tokens').upsert({
+          user_id: user.id,
+          google_email: tokens.email,
+          refresh_token_enc: encryptSecret(tokens.refreshToken),
+          access_token_enc: tokens.accessToken ? encryptSecret(tokens.accessToken) : null,
+          access_token_expires_at: tokens.expiryDate,
+          scopes: tokens.scope,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'user_id' })
+        if (upErr) console.error('[google] token upsert error:', upErr.message)
+        return !upErr
+      },
+    })
+    if (!result.ok) return res.status(result.status).json({ error: 'Could not connect Google Classroom', code: result.reason })
+    // The old token's failure says nothing about this one.
+    await markGoogleHealth(user.id, null)
+    res.json({ connected: true })
+  } catch (err) {
+    if (err.message === 'Unauthorized' || err.message === 'Invalid token') return res.status(401).json({ error: err.message })
+    console.error('[google] oauth finish error:', err.message)
+    res.status(500).json({ error: 'Could not connect Google Classroom' })
   }
 })
 
@@ -8442,22 +8604,39 @@ app.get('/api/google/status', classroomLimiter, async (req, res) => {
   }
 })
 
-// Revoke at Google (best-effort) and delete the stored token.
+// Revoke one stored token at Google. False when Google didn't confirm it; never
+// throws, and gives up after 5 seconds so nobody waits on Google.
+async function revokeStoredToken(refreshTokenEnc) {
+  let timer
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(false), 5000) })
+  try { return await Promise.race([revokeRefreshToken(decryptSecret(refreshTokenEnc)), timeout]) }
+  catch { return false }
+  finally { clearTimeout(timer) }
+}
+
+async function revokeStoredGoogleToken(userId) {
+  const { data: row } = await supabase.from('google_oauth_tokens')
+    .select('refresh_token_enc').eq('user_id', userId).maybeSingle()
+  if (row?.refresh_token_enc) await revokeStoredToken(row.refresh_token_enc)
+}
+
+// Delete the stored token and revoke it at Google. Deleted first, so that a
+// failure there leaves the connection working and safe to disconnect again.
 app.post('/api/google/disconnect', classroomLimiter, async (req, res) => {
   try {
     const user = await requireAuth(req)
     if (!supabase) return res.status(503).json({ error: 'Service unavailable' })
-    const { data: row } = await supabase.from('google_oauth_tokens')
+    const { data: row, error: readErr } = await supabase.from('google_oauth_tokens')
       .select('refresh_token_enc').eq('user_id', user.id).maybeSingle()
-    if (row?.refresh_token_enc) {
-      try { await revokeRefreshToken(decryptSecret(row.refresh_token_enc)) } catch { /* revoke is best-effort */ }
-    }
-    await supabase.from('google_oauth_tokens').delete().eq('user_id', user.id)
-    res.json({ disconnected: true })
+    if (readErr) throw readErr
+    const { error: deleteErr } = await supabase.from('google_oauth_tokens').delete().eq('user_id', user.id)
+    if (deleteErr) throw deleteErr
+    const revoked = row?.refresh_token_enc ? await revokeStoredToken(row.refresh_token_enc) : true
+    res.json({ disconnected: true, revoked })
   } catch (err) {
     if (err.message === 'Unauthorized' || err.message === 'Invalid token') return res.status(401).json({ error: err.message })
     console.error('[google] disconnect error:', err.message)
-    res.status(500).json({ error: 'Failed to disconnect Google' })
+    res.status(500).json({ error: 'Google Classroom was not disconnected. Please try again.' })
   }
 })
 
@@ -8479,37 +8658,30 @@ async function loadGoogleClientForUser(userId) {
 // side of that gap: PostgREST fails the WHOLE select when one column is
 // missing, which would have made /api/google/status report every connected
 // teacher as disconnected until the SQL was run. Probe once, cache, degrade.
-let googleHealthCols = null      // null = not yet probed
-let gradeRetryCols = null
+//
+// Only a definite answer is cached. When the probe itself fails (a database
+// hiccup), the column is taken as present for this one call: a wrong "present"
+// makes that call's own query fail, while a wrong "missing" would skip the
+// nightly sweep or ignore the teacher's "Student submits" setting.
+const columnProbes = new Map()
 
-async function hasGoogleHealthCols() {
+async function hasColumn(table, column, migration) {
   if (!supabase) return false
-  if (googleHealthCols !== null) return googleHealthCols
-  const { error } = await supabase.from('google_oauth_tokens').select('last_error').limit(1)
-  googleHealthCols = !error
-  if (error) console.warn('[google] connection-health columns missing — run supabase/add_google_health_and_grade_retry.sql')
-  return googleHealthCols
+  const key = `${table}.${column}`
+  if (columnProbes.has(key)) return columnProbes.get(key)
+  const { error } = await supabase.from(table).select(column).limit(1)
+  if (error && !isMissingColumnError(error)) {
+    console.warn(`[google] could not check for ${key}:`, error.message)
+    return true
+  }
+  if (error) console.warn(`[google] ${key} missing — run supabase/${migration}`)
+  columnProbes.set(key, !error)
+  return !error
 }
 
-let courseworkOptionCols = null
-
-async function hasCourseworkOptionCols() {
-  if (!supabase) return false
-  if (courseworkOptionCols !== null) return courseworkOptionCols
-  const { error } = await supabase.from('classroom_assignments').select('google_auto_submit').limit(1)
-  courseworkOptionCols = !error
-  if (error) console.warn('[google] coursework-option columns missing — run supabase/add_google_coursework_options.sql')
-  return courseworkOptionCols
-}
-
-async function hasGradeRetryCols() {
-  if (!supabase) return false
-  if (gradeRetryCols !== null) return gradeRetryCols
-  const { error } = await supabase.from('assignment_completions').select('google_grade_attempts').limit(1)
-  gradeRetryCols = !error
-  if (error) console.warn('[google] grade-retry columns missing — run supabase/add_google_health_and_grade_retry.sql')
-  return gradeRetryCols
-}
+const hasGoogleHealthCols = () => hasColumn('google_oauth_tokens', 'last_error', 'add_google_health_and_grade_retry.sql')
+const hasCourseworkOptionCols = () => hasColumn('classroom_assignments', 'google_auto_submit', 'add_google_coursework_options.sql')
+const hasGradeRetryCols = () => hasColumn('assignment_completions', 'google_grade_attempts', 'add_google_health_and_grade_retry.sql')
 
 // Record whether the teacher's Google connection is actually working.
 //
@@ -8543,7 +8715,11 @@ async function markGoogleHealth(userId, reason) {
 //   no_submission  — the coursework is still a DRAFT, or Google hasn't created
 //                    the submission yet. Resolves itself; the sweep retries.
 //   reconnect      — the teacher's token is dead. Only the teacher can fix it.
-async function passbackGrade(teacherRefreshToken, assignment, studentEmail) {
+//
+// `lastSentGrade` is the grade we last sent for this student, if any
+// (google_assigned_grade). It tells our own grade, which may be corrected after
+// a point change, from one the teacher set by hand, which is left alone.
+async function passbackGrade(teacherRefreshToken, assignment, studentEmail, lastSentGrade) {
   const courseId = assignment.google_course_id
   const courseWorkId = assignment.google_coursework_id
   if (!courseId || !courseWorkId) return { graded: false, reason: 'not_linked' }
@@ -8573,6 +8749,10 @@ async function passbackGrade(teacherRefreshToken, assignment, studentEmail) {
       return { graded: false, reason }
     }
     if (!sub) return { graded: false, reason: 'no_submission' }
+
+    if (teacherSetGrade(sub.assignedGrade, lastSentGrade)) {
+      return { graded: true, points: Number(sub.assignedGrade), kept: true }
+    }
 
     // Already graded at full marks and handed back: patching again would burn
     // quota and re-notify the student for nothing.
@@ -8750,6 +8930,7 @@ app.post('/api/google/coursework', classroomLimiter, async (req, res) => {
 
     // Create or reuse the CapitolKey assignment (dedupe by classroom+bill).
     let assignment
+    let reposting = false
     const existingA = await findAssignedBill(classroomId, billId, billData,
       'id, bill_id, bill_data, instructions, due_date, created_at, google_course_id, google_coursework_id, google_alternate_link')
 
@@ -8765,6 +8946,7 @@ app.post('/api/google/coursework', classroomLimiter, async (req, res) => {
         .update({ google_coursework_id: null, google_alternate_link: null })
         .eq('id', existingA.id)
       assignment = existingA
+      reposting = true
     } else if (existingA) {
       assignment = existingA
     } else {
@@ -8821,10 +9003,16 @@ app.post('/api/google/coursework', classroomLimiter, async (req, res) => {
     await markGoogleHealth(user.id, null)
 
     const patch = { google_course_id: courseId, google_coursework_id: cw.data.id, google_alternate_link: cw.data.alternateLink || null, google_max_points: points }
+    // A reused row takes what the teacher just typed. Blank fields clear the old
+    // values only when this replaces a deleted Google post; on a bill assigned
+    // in CapitolKey before, they leave its own due date and instructions alone.
+    const newInstructions = (typeof instructions === 'string' && instructions.slice(0, 500)) || null
+    if (newInstructions || reposting) patch.instructions = newInstructions
+    if (dueDate || reposting) patch.due_date = dueDate || null
     if (await hasCourseworkOptionCols()) {
       patch.google_title = courseworkTitle
       patch.google_auto_submit = autoSubmitFlag
-      if (dueDateTime) patch.due_at = dueDateTime
+      if (dueDateTime || reposting) patch.due_at = dueDateTime || null
     }
     const { data: updated } = await supabase.from('classroom_assignments')
       .update(patch)
@@ -8908,8 +9096,8 @@ app.post('/api/google/coursework/:assignmentId/complete', classroomLimiter, asyn
   try {
     const user = await requireAuth(req)
     if (!supabase) return res.status(503).json({ error: 'Service unavailable' })
-    const { data: assignment, error: assignmentErr } = await supabase.from('classroom_assignments')
-      .select('id, classroom_id, assigned_by, google_course_id, google_coursework_id, google_max_points')
+    let { data: assignment, error: assignmentErr } = await supabase.from('classroom_assignments')
+      .select('id, classroom_id, assigned_by, google_course_id, google_coursework_id, google_max_points, google_alternate_link')
       .eq('id', req.params.assignmentId).maybeSingle()
     if (assignmentErr) throw assignmentErr
     if (!assignment || !assignment.google_coursework_id) return res.status(404).json({ error: 'Assignment not found' })
@@ -8938,7 +9126,12 @@ app.post('/api/google/coursework/:assignmentId/complete', classroomLimiter, asyn
       // The nightly sweep picks up any completion with no grade sent.
       graded = { graded: false, reason: 'lookup_failed' }
     } else if (teacherTok?.refresh_token_enc && user.email) {
-      graded = await passbackGrade(decryptSecret(teacherTok.refresh_token_enc), assignment, user.email)
+      const refresh = decryptSecret(teacherTok.refresh_token_enc)
+      // The teacher may have changed the points in Classroom since.
+      assignment = await refreshCourseworkState(getClassroomClient(refresh), assignment)
+      const { data: sent } = await supabase.from('assignment_completions')
+        .select('google_assigned_grade').eq('assignment_id', assignment.id).eq('user_id', user.id).maybeSingle()
+      graded = await passbackGrade(refresh, assignment, user.email, sent?.google_assigned_grade)
       await recordGradeOutcome(assignment.id, user.id, graded)
       if (graded.reason === 'reconnect') await markGoogleHealth(assignment.assigned_by, 'reconnect')
       else if (graded.graded) await markGoogleHealth(assignment.assigned_by, null)
@@ -8968,7 +9161,10 @@ async function recordGradeOutcome(assignmentId, userId, result) {
   const retryCols = await hasGradeRetryCols()
   try {
     if (result.graded) {
-      const patch = { google_grade_sent_at: new Date().toISOString(), google_assigned_grade: result.points }
+      const patch = { google_grade_sent_at: new Date().toISOString() }
+      // A grade we left alone is the teacher's: recorded as ours, the next
+      // sync would take it for one it may replace.
+      if (!result.kept) patch.google_assigned_grade = result.points
       if (retryCols) { patch.google_grade_error = null; patch.google_grade_error_at = null }
       await supabase.from('assignment_completions')
         .update(patch).eq('assignment_id', assignmentId).eq('user_id', userId)
@@ -9041,7 +9237,7 @@ app.post('/api/google/coursework/:assignmentId/sync-grades', classroomLimiter, a
     assignment = await refreshCourseworkState(getClassroomClient(refresh), assignment)
 
     const { data: completions } = await supabase.from('assignment_completions')
-      .select('user_id').eq('assignment_id', assignment.id).not('user_id', 'is', null)
+      .select('user_id, google_assigned_grade').eq('assignment_id', assignment.id).not('user_id', 'is', null)
     const rows = completions || []
 
     // Resolve every email up front, in parallel. Doing it inside the loop meant
@@ -9054,7 +9250,7 @@ app.post('/api/google/coursework/:assignmentId/sync-grades', classroomLimiter, a
     for (const c of rows) {
       const email = emails.get(c.user_id)
       if (!email) { skipped++; reasons.no_email = (reasons.no_email || 0) + 1; continue }
-      const r = await passbackGrade(refresh, assignment, email)
+      const r = await passbackGrade(refresh, assignment, email, c.google_assigned_grade)
       await recordGradeOutcome(assignment.id, c.user_id, r)
       if (r.graded) { graded++; continue }
       failed++
@@ -9101,7 +9297,7 @@ async function sweepPendingGoogleGrades() {
 
   const byId = new Map(assignments.map(a => [a.id, a]))
   const { data: pending } = await supabase.from('assignment_completions')
-    .select('assignment_id, user_id, google_grade_attempts')
+    .select('assignment_id, user_id, google_grade_attempts, google_assigned_grade')
     .in('assignment_id', [...byId.keys()])
     .is('google_grade_sent_at', null)
     .not('user_id', 'is', null)
@@ -9147,7 +9343,7 @@ async function sweepPendingGoogleGrades() {
       stillPending++
       continue
     }
-    const r = await passbackGrade(refresh, assignment, email)
+    const r = await passbackGrade(refresh, assignment, email, p.google_assigned_grade)
     await recordGradeOutcome(p.assignment_id, p.user_id, r)
     if (r.graded) { graded++; continue }
     stillPending++
@@ -9322,10 +9518,10 @@ app.get('/api/admin/stats', requireAdmin, async (req, res) => {
     // Bill/cache stats
     if (supabase) {
       const [personCache, searchCache, billCache, textCache, curatedBills, billTopics, interactions, interactionCount] = await Promise.all([
-        supabase.from('personalization_cache').select('id', { count: 'exact' }),
-        supabase.from('search_cache').select('id', { count: 'exact' }),
-        supabase.from('bill_cache').select('id', { count: 'exact' }),
-        supabase.from('bill_text_cache').select('id', { count: 'exact' }),
+        supabase.from('personalization_cache').select('cache_key', { count: 'exact', head: true }),
+        supabase.from('search_cache').select('cache_key', { count: 'exact', head: true }),
+        supabase.from('bill_cache').select('cache_key', { count: 'exact', head: true }),
+        supabase.from('bill_text_cache').select('cache_key', { count: 'exact', head: true }),
         supabase.from('curated_bills').select('id, interest_category', { count: 'exact' }),
         supabase.from('bill_topics').select('id', { count: 'exact' }),
         // Newest first: Supabase returns at most about 1,000 rows, so the
@@ -9497,6 +9693,8 @@ app.get('/api/admin/quota', requireAdmin, async (req, res) => {
       // `count` against `limit` is what the budget guard uses. See
       // legiscanMonthlyUsage() for what it covers when persisted=false.
       monthToDate: legiscanMonthlyUsage(),
+      // Calls caused by visitors, against LEGISCAN_VISITOR_DAILY_CAP.
+      visitors: legiscanVisitorUsage(),
       minIntervalMs: LEGISCAN_MIN_INTERVAL_MS,
       // Legacy per-op counters since process start (server.js calls only).
       lsMetrics: { ...lsMetrics, _lastLog: undefined },
@@ -9531,6 +9729,7 @@ app.get('/api/admin/quota', requireAdmin, async (req, res) => {
 // Sentry and re-throws so any following error middleware still runs.
 // Safe to register even when SENTRY_DSN is unset — Sentry is inert then.
 Sentry.setupExpressErrorHandler(app)
+app.use(answerWithError)
 
 const PORT = process.env.PORT || 3001
 const server = app.listen(PORT, '0.0.0.0', async () => {

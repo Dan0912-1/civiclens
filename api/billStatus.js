@@ -48,6 +48,18 @@ const ENACTED_ANYWHERE = /signed\s+by\s+(?:the\s+)?(?:president|governor)|\bappr
 // latest action "Laid on Table, companion bill(s) passed, see CS/HB 1159
 // (Ch. 2026-20)", and that chapter is the companion's.
 const CHAPTER_ACTION = /(?:^|;)\s*(?:\([a-z]\)\s*)?(?:chapter\s*(?:no\.?|number|#)?|ch\.|chap\.)\s*\d/i
+// Signing wordings with none of the above: Arkansas "Notification that SB67 is
+// now Act 147", Indiana "Public Law 157", Colorado "Governor Signed",
+// Pennsylvania "Act No. 66 of 2026", Hawaii "Act 256, 07/14/2026 (...)",
+// Connecticut "Public Act 26-45". All must open the action or a clause, so a
+// companion's or an amended law's number doesn't count, and the number must end
+// there, so "Act 250 review" doesn't either. "Governor Signed" followed by
+// "by ..." or anything about a veto is something else.
+const ACT_NUMBER = String.raw`\d+(?:-\d+)?(?=\s*(?:$|[,.;(]|of\s+\d{4}\b|effective\b))`
+const ACT_ACTION = new RegExp(String.raw`(?:^|;)\s*(?:\([a-z]\)\s*)?(?:`
+  + String.raw`governor\s+signed\b(?!\s+by\b)(?![^;]*(?:\bveto|\bobjection))`
+  + String.raw`|(?:public\s+(?:law|act)|act)\b[\s.]*(?:no\.?\s*)?${ACT_NUMBER}`
+  + String.raw`|notification\s+that\s+\S+\s+is\s+now\s+act\s+${ACT_NUMBER})`, 'i')
 // Legislative steps that read like a signing but leave the bill waiting for the
 // governor. They are cut out of the text before the test above, so a real
 // signing in the same action ("Signed by the President of the Senate; signed by
@@ -71,6 +83,7 @@ export function isEnactedAction(text, state = null) {
   const t = String(text || '')
   return ENACTED_ANYWHERE.test(t.replace(presidentSignedPattern(state), ' ').replace(ENACTMENT_VOTE, ' '))
     || CHAPTER_ACTION.test(t)
+    || ACT_ACTION.test(t)
 }
 
 // A state bill's introduced date when nothing better is known (no LegiScan
@@ -302,8 +315,11 @@ export function stageBadge(stage, originChamber, versions = null) {
 // above a latest action of "Signed by the Governor · 2026-05-07". When the
 // history has the action itself, its date wins.
 const ENACTED_OUTCOME_EXTRA = /\b(?:public\s+(?:act|law)\s+(?:no|number)|veto\s+overridden)/i
+// A bare "Public Act 26-45" says it is law but not when it was signed:
+// Connecticut's can be listed days before the governor's signature.
+const UNDATED_ACT = /^\s*public\s+act\b(?!\s+(?:no|number))/i
 const OUTCOME_ACTION_RE = {
-  enacted: { test: (t) => isEnactedAction(t) || ENACTED_OUTCOME_EXTRA.test(t) },
+  enacted: { test: (t) => (isEnactedAction(t) && !UNDATED_ACT.test(t)) || ENACTED_OUTCOME_EXTRA.test(t) },
   vetoed: /\bvetoed\b/i,
 }
 const EVENT_OUTCOME = { 5: 'vetoed', 7: 'enacted', 8: 'enacted' }

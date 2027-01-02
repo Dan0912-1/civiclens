@@ -28,6 +28,7 @@
 
 import { ordinal } from '../src/lib/ordinal.js'
 import { SITE_URL } from './seoConfig.js'
+import { cleanSummaryText } from '../src/lib/billSummary.js'
 import { deriveStage } from './billStatus.js'
 import { stageDisplayLabel, endedCongressStatus, amendedStage, amendedStageSentence } from '../src/lib/billStage.js'
 import { resolveSummary } from './crsFreshness.js'
@@ -109,9 +110,15 @@ function congressOrdinal(congress) {
 }
 
 // Build the bot-facing HTML for one bill. `bill` may be null (unknown bill).
-export function renderBillHtml({ congress, type, number, bill }) {
+// `legiscanId` is set for a LegiScan-only link (/bill/0/...?legiscan_id=): the
+// address without the id opens nothing, so there is no canonical to give.
+export function renderBillHtml({ congress, type, number, bill, legiscanId = null }) {
   const lcType = String(type).toLowerCase()
-  const canonical = `${SITE_URL}/bill/${congress}/${lcType}/${number}`
+  const legacy = legiscanId !== null
+  const canonical = `${SITE_URL}/bill/${congress}/${lcType}/${number}${legiscanId ? `?legiscan_id=${legiscanId}` : ''}`
+  // A bill that isn't in our table: the app can't open it the way it opens
+  // ours, so search engines are asked to leave the page out.
+  const robots = legacy || bill?.outsideTable ? '<meta name="robots" content="noindex" />\n' : ''
   const label = billLabel(type, number)
   const ordinal = congressOrdinal(congress)
   const rawTitle = (bill?.title || '').trim()
@@ -123,23 +130,26 @@ export function renderBillHtml({ congress, type, number, bill }) {
 
   // `summary` is set by lookupFederalBill: never a CRS summary of replaced
   // text (api/crsFreshness.js). Rows built without it fall back to the check.
-  const summary = String(bill?.summary ?? resolveSummary({ crsSummary: bill?.crs_summary, description: bill?.description, text: bill?.full_text, billType: type }).summary).trim()
+  const summary = cleanSummaryText(bill?.summary ?? resolveSummary({ crsSummary: bill?.crs_summary, description: bill?.description, text: bill?.full_text, billType: type }).summary)
   // Same stage as the app shows (api/billStatus.js), not the raw stored one.
-  const { label: stageLabel, note: stageNote } = bill
+  // Outside our table there is no stored stage, so with no latest action
+  // either, nothing is known: defaulting to "introduced" would call an old law
+  // dead.
+  const { label: stageLabel, note: stageNote } = bill && (!bill.outsideTable || bill.latest_action)
     ? statusLines(deriveStage({ storedStage: bill.status_stage, lastAction: bill.latest_action, originChamber: bill.origin_chamber || type }), bill, { congress, type })
     : { label: '', note: null }
   const metaDesc = summary
     ? clamp(summary, 155)
     : `${label}${ordinal ? `, ${ordinal},` : ''} explained in plain language: what it does, where it stands, and how it could affect you. Nonpartisan and free to read.`
 
-  const ogImage = `${SITE_URL}/og/bill/${congress}/${lcType}/${number}`
+  const ogImage = legacy ? `${SITE_URL}/og-image.png` : `${SITE_URL}/og/bill/${congress}/${lcType}/${number}`
 
   const legislation = {
     '@type': 'Legislation',
     name: rawTitle || label,
     legislationIdentifier: label,
     legislationType: 'Bill',
-    legislationJurisdiction: 'United States',
+    ...(legacy ? {} : { legislationJurisdiction: 'United States' }),
     url: canonical,
   }
   const legislationDate = pastActionDate(bill?.latest_action, bill?.latest_action_date)
@@ -178,8 +188,7 @@ export function renderBillHtml({ congress, type, number, bill }) {
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>${htmlEscape(pageTitle)}</title>
 <meta name="description" content="${htmlEscape(metaDesc)}" />
-<link rel="canonical" href="${canonical}" />
-<meta property="og:type" content="article" />
+${robots}${legacy ? '' : `<link rel="canonical" href="${canonical}" />\n`}<meta property="og:type" content="article" />
 <meta property="og:site_name" content="CapitolKey" />
 <meta property="og:title" content="${htmlEscape(titleText)}" />
 <meta property="og:description" content="${htmlEscape(metaDesc)}" />
@@ -233,7 +242,8 @@ const CONFIRM_MAX_PER_HOUR = 300   // Congress.gov allows 5,000/h, shared with t
 
 /**
  * Asks Congress.gov whether a federal bill our database lacks exists.
- * Resolves to { exists: true, title } | { exists: false } | { exists: null },
+ * Resolves to { exists: true, title, latestAction, actionDate } |
+ * { exists: false } | { exists: null },
  * null being "couldn't tell" (no key, a timeout, rate limiting, any answer
  * that isn't Congress.gov's own "no such bill").
  */
@@ -256,7 +266,10 @@ export function createFederalBillCheck({ apiKey, getCache, setCache, fetchImpl =
       let answer = { exists: null }
       if (resp.ok) {
         const bill = (await resp.json())?.bill
-        if (bill) answer = { exists: true, title: bill.title || '' }
+        if (bill) {
+          const { text = '', actionDate = '' } = bill.latestAction || {}
+          answer = { exists: true, title: bill.title || '', latestAction: text, actionDate }
+        }
       } else if (resp.status === 404) {
         // Only Congress.gov's own wording counts, not any proxy's 404.
         const { error } = await resp.json().catch(() => ({}))
@@ -320,7 +333,7 @@ export function renderStateBillHtml({ state, session, type, number, row }) {
   const titleText = rawTitle ? `${longLabel}: ${clamp(rawTitle, 60)}` : longLabel
   const pageTitle = `${titleText} | CapitolKey`
 
-  const summary = (row?.crs_summary || row?.description || '').trim()
+  const summary = cleanSummaryText(row?.crs_summary || row?.description)
   const { label: stageLabel, note: stageNote } = row
     ? statusLines(deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.origin_chamber || type, state: code }), row)
     : { label: '', note: null }
@@ -404,10 +417,12 @@ ${body.join('\n')}
 //                         detail we already hold, or ''. It must never call
 //                         LegiScan: crawlers visit far more bills than the
 //                         monthly quota allows.
+//   cachedStateTitle(legiscanId)  the title from the same held copy
 export function registerBillRenderRoutes(app, {
   supabase, getCache, setCache, resolveFederalSummary = null,
   confirmFederalBill = async () => ({ exists: null }),
   cachedStateDescription = async () => '',
+  cachedStateTitle = async () => '',
 }) {
   if (!app) return
 
@@ -427,25 +442,33 @@ export function registerBillRenderRoutes(app, {
       return sendMissing(res)
     }
 
-    const cacheKey = `render-bill-${congress}-${type.toLowerCase()}-${number}`
+    // '' for a LegiScan-only link without a usable id.
+    const asked = String(req.query.legiscan_id || '')
+    const legiscanId = legacyId ? (/^\d+$/.test(asked) ? asked : '') : null
+    const cacheKey = `render-bill-${congress}-${type.toLowerCase()}-${number}${legiscanId ? `-ls${legiscanId}` : ''}`
     try {
       let html = getCache(cacheKey)
       if (!html) {
         let bill = await lookupFederalBill(supabase, congress, type, number, resolveFederalSummary)
         if (!bill && !legacyId) {
-          const { exists, title } = await confirmFederalBill(congress, type, number)
+          const { exists, title, latestAction, actionDate } = await confirmFederalBill(congress, type, number)
           if (exists === false) return sendMissing(res)
           if (exists !== true) return sendTryLater(res, renderBillHtml({ congress, type, number, bill: null }))
-          bill = { title }
+          bill = { title, latest_action: latestAction, latest_action_date: actionDate, outsideTable: true }
         }
-        html = renderBillHtml({ congress, type, number, bill })
-        setCache(cacheKey, html, RENDER_TTL)
+        if (!bill && legiscanId) {
+          const title = await cachedStateTitle(legiscanId).catch(() => '')
+          if (title) bill = { title, outsideTable: true }
+        }
+        html = renderBillHtml({ congress, type, number, bill, legiscanId })
+        // A title we don't hold yet can arrive once someone opens the bill.
+        setCache(cacheKey, html, legiscanId && !bill ? CONFIRM_TTL : RENDER_TTL)
       }
       res.set('Cache-Control', 'public, max-age=3600, s-maxage=21600')
       res.send(html)
     } catch (e) {
       console.error('[render] error:', e.message)
-      sendTryLater(res, renderBillHtml({ congress, type, number, bill: null }))
+      sendTryLater(res, renderBillHtml({ congress, type, number, bill: null, legiscanId }))
     }
   })
 

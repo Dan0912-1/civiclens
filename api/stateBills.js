@@ -24,7 +24,7 @@
 // and imported elsewhere (imports are ignored by the scan). Notably the name is
 // US_STATE_NAMES, not STATE_NAMES, because billSync.js already owns STATE_NAMES.
 
-import { formatSessionYears } from '../src/lib/sessionLabel.js'
+import { readableSession } from '../src/lib/sessionLabel.js'
 
 // Jurisdictions we do NOT sitemap. NH blocks scraping, so its rows are thin and
 // we keep them out of the indexable surface. (They still render if hit directly;
@@ -103,9 +103,10 @@ export function stateBillTypeLabel(type) {
 
 // A readable session phrase for prose, e.g. meta descriptions. Keeps
 // already-descriptive labels ("2025 Regular Session") as-is and appends
-// "session" to bare years/ranges ("2025-2026" -> "2025-2026 session").
+// "session" to bare years/ranges ("2025-2026" -> "2025-2026 session"). Bare
+// legislature codes ("891") are left out.
 export function sessionPhrase(session) {
-  const s = formatSessionYears(session).trim()
+  const s = readableSession(session)
   if (!s) return ''
   if (/session|assembly|legislature|regular|special/i.test(s)) return s
   return `${s} session`
@@ -159,12 +160,16 @@ export function pickRequestedStateBillRow(rows, { legiscanBillId, sessionSlug } 
   const sameSession = wantSession ? possible.filter(r => slugifySession(r.session) === wantSession) : []
   if (sameSession.length) return mostRecentlyActed(sameSession)
   if (all.length !== 1 || possible.length !== 1) return null
-  // Spellings differ by source ("2025" vs "2025-2026"), so the lone row may
-  // still be the requested session. Not when the two name different years.
+  return mayBeSameSession(wantSession, possible[0].session) ? possible[0] : null
+}
+
+// Spellings differ by source ("2025" vs "2025-2026"), so a row from a
+// differently named session may still be the requested one. Not when the two
+// name different years.
+function mayBeSameSession(wantSession, storedSession) {
   const wanted = sessionYears(wantSession)
-  const stored = sessionYears(possible[0].session)
-  if (wanted.length && stored.length && !wanted.some(y => stored.includes(y))) return null
-  return possible[0]
+  const stored = sessionYears(storedSession)
+  return !wanted.length || !stored.length || wanted.some(y => stored.includes(y))
 }
 
 function sessionYears(session) {
@@ -182,7 +187,8 @@ const STATE_ROW_COLUMNS = 'id, legiscan_bill_id, openstates_id, title, descripti
 // Resolve a single bills row from the clean-URL params. State bill numbers repeat
 // across sessions, so a (jurisdiction, type, number) lookup can return several
 // rows; we disambiguate by matching the session slug, and fall back to the most
-// recently-acted row when the slug doesn't match (e.g. a stale shared link).
+// recently-acted row when the slug doesn't match (e.g. a stale shared link),
+// but never to one from other years.
 // `strict` returns null instead of that fallback (pickRequestedStateBillRow).
 // `extraColumns` adds to the select; the text columns are large, so only the
 // callers that need them ask.
@@ -206,11 +212,10 @@ export async function resolveStateBillRow(supabase, { state, type, number, sessi
   const rows = data || []
   if (rows.length === 0) return null
   if (strict) return pickRequestedStateBillRow(rows, { legiscanBillId, sessionSlug })
-  if (rows.length === 1) return rows[0]
 
   const want = slugifySession(sessionSlug)
   const matches = rows.filter(r => slugifySession(r.session) === want)
-  const pool = matches.length ? matches : rows
+  const pool = matches.length ? matches : rows.filter(r => mayBeSameSession(want, r.session))
   // Most recent action wins on a tie (or when the session slug doesn't match any).
-  return mostRecentlyActed(pool)
+  return pool.length ? mostRecentlyActed(pool) : null
 }

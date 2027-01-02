@@ -37,15 +37,21 @@ export const DAILY_SAVED_REFRESHES = 30 // saved bills, in the nightly update jo
  * allow(id) → may this bill be fetched again now? At most `max` yeses in any
  * 24 hours and, with `oncePerBill`, one per bill. A yes is spent even if the
  * fetch then fails. In memory: a restart starts the count again.
+ * allow.count() → how many were spent in the last 24 hours.
  */
 export function createRefreshLimiter({ max, oncePerBill = false, now = Date.now }) {
   let spent = [] // [{ id, at }]
-  return function allow(id) {
+  const count = () => {
     const at = now()
     spent = spent.filter(s => at - s.at < DAY_MS)
-    if (spent.length >= max) return false
+    return spent.length
+  }
+  function allow(id) {
+    if (count() >= max) return false
     if (oncePerBill && spent.some(s => s.id === String(id))) return false
-    spent.push({ id: String(id), at })
+    spent.push({ id: String(id), at: now() })
     return true
   }
+  allow.count = count
+  return allow
 }

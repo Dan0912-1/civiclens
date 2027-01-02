@@ -2,7 +2,8 @@ import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { getMyClassrooms, getJoinedClassrooms } from '../lib/classroom'
-import { getGoogleStatus, getGoogleConnectUrl, disconnectGoogle, googleErrorMessage } from '../lib/googleClassroom'
+import { getGoogleStatus, getGoogleConnectUrl, finishGoogleConnect, disconnectGoogle, googleErrorMessage } from '../lib/googleClassroom'
+import { parseGoogleReturn, takeGoogleReturn } from '../lib/googleReturn'
 import { haptic } from '../lib/haptics'
 import { setReturnTo, setSignupReturnTo, clearReturnTo } from '../lib/returnTo'
 import AuthModal from '../components/AuthModal.jsx'
@@ -129,10 +130,14 @@ export default function TeacherDashboard() {
   // Status for logged-in users (teachers connect; students just won't bother).
   useEffect(() => {
     if (!user) { setGoogleStatus(null); return }
-    refreshGoogleStatus()
+    // Back from Google's consent page: finish connecting first.
+    const googleReturn = takeGoogleReturn()
+    if (googleReturn) finishConnect(googleReturn)
+    else refreshGoogleStatus()
   }, [user])
 
-  // Surface the OAuth return on web (?google=connected | ?google=error&reason=).
+  // Surface a failed OAuth return on web (?google=error&reason=), and
+  // ?google=connected from a server that hasn't been updated yet.
   // Native is handled by the deep-link listener below.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -152,13 +157,30 @@ export default function TeacherDashboard() {
       if (!url.includes('google-connected')) return
       try { await Browser.close() } catch {}
       const params = new URLSearchParams(url.split('?')[1] || '')
-      const g = params.get('google')
-      if (g === 'connected') setGoogleNotice({ type: 'success', msg: 'Google Classroom connected.' })
-      else setGoogleNotice({ type: 'error', msg: googleErrorMessage(params.get('reason')) })
+      const googleReturn = parseGoogleReturn(params)
+      if (googleReturn) { finishConnect(googleReturn); return }
+      setGoogleNotice({ type: 'error', msg: googleErrorMessage(params.get('reason')) })
       refreshGoogleStatus()
     }).then(h => { handle = h })
     return () => { handle?.remove() }
   }, [])
+
+  async function finishConnect(googleReturn) {
+    setGoogleBusy(true)
+    try {
+      const token = await getToken()
+      if (!token) {
+        setGoogleNotice({ type: 'error', msg: 'Please sign in first.' })
+      } else {
+        await finishGoogleConnect(token, googleReturn)
+        setGoogleNotice({ type: 'success', msg: 'Google Classroom connected.' })
+      }
+    } catch (err) {
+      setGoogleNotice({ type: 'error', msg: googleErrorMessage(err.code) })
+    }
+    await refreshGoogleStatus()
+    setGoogleBusy(false)
+  }
 
   async function refreshGoogleStatus() {
     try {
@@ -197,8 +219,10 @@ export default function TeacherDashboard() {
     try {
       const token = await getToken()
       if (token) {
-        await disconnectGoogle(token)
-        setGoogleNotice({ type: 'success', msg: 'Google Classroom disconnected.' })
+        const { revoked } = await disconnectGoogle(token)
+        setGoogleNotice(revoked === false
+          ? { type: 'error', msg: 'CapitolKey deleted its connection, but Google did not confirm that our access ended. To finish, remove CapitolKey at myaccount.google.com/permissions.' }
+          : { type: 'success', msg: 'Google Classroom disconnected.' })
       }
       await refreshGoogleStatus()
     } catch (err) {

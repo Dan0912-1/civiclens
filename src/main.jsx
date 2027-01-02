@@ -1,5 +1,7 @@
 // Must stay the first import: fills browser gaps before any other module runs.
 import './lib/polyfills'
+// Next: takes Google's one-time code out of the address before analytics load.
+import './lib/googleReturn'
 import React, { useEffect } from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'

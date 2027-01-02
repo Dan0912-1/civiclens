@@ -191,6 +191,25 @@ check('normalizeStatus: Florida chapter and approval actions are enacted', () =>
   assert.equal(normalizeStatus('', 'Referred to Community Affairs; Appropriations; Rules'), 'in_committee')
   assert.equal(normalizeStatus('', 'Amends chapter 163, F.S.; referred to Rules'), 'in_committee')
 })
+check('normalizeStatus: act and public-law numbers, "Governor Signed" are enacted', () => {
+  for (const [state, text] of [
+    ['AR', 'Notification that SB67 is now Act 147'], ['AR', 'Notification that HB1023 is now Act 12 '],
+    ['IN', 'Public Law 157'], ['CO', 'Governor Signed'], ['PA', 'Act No. 66 of 2026'],
+    ['HI', 'Act 256, 07/14/2026 (Gov. Msg. No. 1358).'], ['CT', 'Public Act 26-45'],
+    ['IL', 'Public Act . . . . . . . . . 104-0123'], ['SC', 'Act No. 120'],
+  ]) {
+    assert.equal(normalizeStatus('', text, null, state), 'enacted', text)
+    assert.equal(deriveStage({ storedStage: 'introduced', lastAction: text, originChamber: 'hb', state }), 'enacted', text)
+  }
+  for (const text of [
+    'Laid on Table, companion bill(s) passed (Act 12)', 'Governor Vetoed', 'Governor signed veto message',
+    'Governor signed with line item veto', 'Governor signed objections to the bill',
+    'Enrolled and presented to Governor signed by the Speaker', 'Governor signed by the Speaker',
+    'Referred to Committee on Public Law', 'Referred to Committee on Act 250 review', 'Act 250 review scheduled',
+    'Students performed act 1 of the play', 'Amends Act 1949 P.L.30', 'Sent to the Governor',
+    'Public Law Committee hearing',
+  ]) assert.notEqual(normalizeStatus('', text), 'enacted', text)
+})
 // Review 2, #14: steps before the governor's desk read "Signed into law".
 check('normalizeStatus: waiting for the governor is not enacted', () => {
   for (const [text, stage] of [

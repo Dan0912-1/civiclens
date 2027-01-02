@@ -638,6 +638,18 @@
   }
 }
 
+.studentCell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.studentCell .removeBtn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
 .completionCell {
   cursor: default;
   font-size: var(--text-md);
@@ -660,6 +672,8 @@
   .header { flex-direction: column; }
   .headerMeta { align-items: flex-start; }
   .kpiRow { grid-template-columns: 1fr; }
+  .studentCell { flex-direction: column; align-items: flex-start; gap: 0; }
+  .studentCell .removeBtn { margin-left: 0; padding-left: 0; text-align: left; }
   .topicName { min-width: 70px; font-size: var(--text-xs); }
 }
 

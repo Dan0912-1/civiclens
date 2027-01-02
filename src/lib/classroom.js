@@ -149,6 +149,14 @@ export async function leaveClassroom(token, id) {
   if (!resp.ok) await readError(resp, 'Failed to leave classroom')
 }
 
+export async function removeStudent(token, classroomId, memberId) {
+  const resp = await apiFetch(`${API}/api/classroom/${classroomId}/members/${memberId}`, {
+    method: 'DELETE',
+    headers: await authHeaders(token),
+  })
+  if (!resp.ok) await readError(resp, 'Failed to remove student')
+}
+
 export async function getMembers(token, id) {
   try {
     const resp = await apiFetch(`${API}/api/classroom/${id}/members`, { headers: await authHeaders(token) })

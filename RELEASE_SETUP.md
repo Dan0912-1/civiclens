@@ -5,7 +5,8 @@ GitHub Actions workflow instead of doing it by hand in Xcode.
 
 **What it does:** builds the web app, copies it into the Capacitor iOS project, signs the
 app, and uploads it to TestFlight. If you pick `app_store`, it also submits the build for
-App Store review (you still press "Release" after Apple approves it).
+App Store review, and the update goes live by itself once Apple approves it (unless you set
+`release_mode = manual`).
 
 **What it does not do:** it cannot skip Apple review, and it never commits to your repo.
 
@@ -72,7 +73,7 @@ Create each of these names exactly:
 
 | Secret | Value |
 | --- | --- |
-| `VITE_API_BASE_URL` | The backend URL the app must call, with no trailing slash. Copy it from Vercel's environment variables. If Vercel leaves it blank (same-origin `/api`), use `https://capitolkey.org`, because the iOS app has no Vercel rewrites. |
+| `VITE_API_BASE_URL` | The backend URL the app must call, with no trailing slash. The iOS app has no Vercel rewrites, so it needs a full address: `https://capitolkey.org` (Vercel forwards its `/api` to the backend) or the Railway URL. Both are allowed by `connect-src` in `index.html`; a host that is not listed there is blocked in the app. |
 | `VITE_SUPABASE_URL` | Same value as in Vercel |
 | `VITE_SUPABASE_ANON_KEY` | Same value as in Vercel (the public anon key, not the service key) |
 
@@ -101,19 +102,22 @@ App Store Connect -> TestFlight. Don't submit to review until this works end to 
 ## How to run a release
 
 1. GitHub -> **Actions** -> **iOS Release** -> **Run workflow** (or
-   `gh workflow run ios-release.yml -f marketing_version=1.2.0 -f build_number=auto -f destination=testflight`).
+   `gh workflow run ios-release.yml -f marketing_version=1.2.1 -f build_number=auto -f destination=testflight`).
 2. Fill in:
-   - **marketing_version**: the public version, e.g. `1.2.0`. Must be higher than the live
-     App Store version (currently 1.1.0; the repo is already at 1.1.1, which never shipped).
+   - **marketing_version**: the public version, e.g. `1.2.1`. Must be higher than the last
+     version released on the App Store. The repo is at 1.2.0, so a new release after that one
+     needs a higher number.
    - **build_number**: a whole number, or `auto` (default) to use the latest TestFlight build
      for that version + 1. A build number can never be reused for the same version.
    - **destination**: `testflight` (upload only) or `app_store` (upload and submit for review).
+   - **release_mode**: `auto` (default) or `manual`. Only matters when submitting for review.
    - **whats_new**: release notes. Required for `app_store`.
 3. Wait. Typical time: 15-30 minutes (longer for `app_store` because it waits for Apple to
    process the build). The run's Summary tab shows the result. Apple emails you when
    processing finishes or if something is wrong.
-4. For `app_store`: Apple reviews it (usually 24-48 hours). After approval, press **Release
-   this version** in App Store Connect (it is set to manual release on purpose).
+4. For `app_store`: Apple reviews it (usually 24-48 hours). After approval it goes live
+   automatically. With `release_mode = manual`, press **Release this version** in App Store
+   Connect (or run the workflow with `destination = release` and that version and build number).
 5. The workflow does not commit anything. To keep the repo in step, download the
    `version-bump.patch` artifact and apply/commit it (`git apply version-bump.patch`).
 

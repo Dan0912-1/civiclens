@@ -216,8 +216,8 @@ export default function TopicPage() {
   const where = levelPhrase(level)
   const stateName = level !== 'US' ? stateNameFor(level) : ''
   const scopeSentence = level === 'US'
-    ? 'Here is what is moving in Congress right now, explained in plain language.'
-    : `Here is what is moving in the ${stateName} legislature right now, explained in plain language.`
+    ? 'Here are bills from Congress on this topic, explained in plain language.'
+    : `Here are bills from the ${stateName} legislature on this topic, explained in plain language.`
   const introText = `${introBody(topic.intro)} ${scopeSentence}`
   const visibleStages = BROWSE_STAGES.filter((s) => !s.stateOnly || level !== 'US')
   const filtersActive = sort !== 'important' || stage !== 'all'

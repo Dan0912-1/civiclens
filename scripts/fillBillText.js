@@ -8,7 +8,7 @@
  *
  * Fills full_text for every bill missing it, prioritizing the cheapest source:
  *   1. Federal via Congress.gov (unlimited) — runs until done
- *   2. State via URL synthesizer (zero quota for 42 states) + Open States
+ *   2. State via URL synthesizer (zero quota where a state has one) + Open States
  *      hybrid fallback (~500-3000/day quota for bills synth can't hit).
  *
  * State pass picks up ALL missing-text state bills regardless of source —
@@ -21,8 +21,6 @@
 
 import { createClient } from '@supabase/supabase-js'
 import { fetchBillText } from '../api/billSync.js'
-import { startLegiscanUsage, flushLegiscanUsage } from '../api/legiscanClient.js'
-import { supabaseUsageStore } from '../api/legiscanBudget.js'
 
 const SUPABASE_URL = process.env.SUPABASE_URL
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY
@@ -37,10 +35,6 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
 const mode = process.argv[2] || '--all'
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-// fetchBillText can fall back to LegiScan: count those calls in the shared
-// monthly total, including the unsaved ones when stopped with Ctrl-C.
-process.once('SIGINT', () => flushLegiscanUsage().finally(() => process.exit(130)))
 
 // ─── Federal (Congress.gov — unlimited) ──────────────────────────────────────
 async function fillFederalText() {
@@ -136,7 +130,7 @@ async function fillFederalText() {
 // ─── State (synth + Open States hybrid) ──────────────────────────────────────
 // Picks up every missing-text state bill regardless of source — LegiScan-only
 // rows with no openstates_id are still fillable via URL synthesizer for the
-// 42 synth-covered states. Runs 5 workers in parallel; fetchBillText is
+// states that have one. Runs 5 workers in parallel; fetchBillText is
 // stateless per-bill and synth-state scraping has no quota limit.
 //
 // Cooldown: skips bills that have failed >= 5 times within the last 14 days
@@ -154,7 +148,7 @@ async function fillStateText() {
   for (let from = 0; ; from += PAGE) {
     const { data: page, error } = await supabase
       .from('bills')
-      .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, legiscan_bill_id, text_fetch_attempts, text_fetch_last_at')
+      .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, title, subjects, topics, text_fetch_attempts, text_fetch_last_at')
       .neq('jurisdiction', 'US')
       .is('full_text', null)
       .range(from, from + PAGE - 1)
@@ -190,7 +184,8 @@ async function fillStateText() {
       if (!bill) return
       attempted++
       try {
-        const text = await fetchBillText(supabase, bill)
+        // The LegiScan fallback costs two calls a bill and would use up the month.
+        const text = await fetchBillText(supabase, bill, { allowLegiscan: false })
         if (text) filled++
       } catch (err) {
         console.error(`[state w${id}] ${bill.jurisdiction} ${bill.bill_type}${bill.bill_number}:`, err.message)
@@ -217,7 +212,6 @@ async function fillStateText() {
 ;(async () => {
   const startedAt = Date.now()
   console.log(`[fill] Starting at ${new Date().toISOString()}, mode=${mode}`)
-  await startLegiscanUsage(supabaseUsageStore(supabase))
 
   const { count: before } = await supabase
     .from('bills')
@@ -235,10 +229,8 @@ async function fillStateText() {
 
   const elapsed = ((Date.now() - startedAt) / 1000 / 60).toFixed(1)
   console.log(`[fill] Done in ${elapsed} min. Bills with text: ${before} → ${after} (+${after - before})`)
-  await flushLegiscanUsage()
   process.exit(0)
-})().catch(async (err) => {
+})().catch((err) => {
   console.error('[fill] Fatal:', err)
-  await flushLegiscanUsage()
   process.exit(1)
 })

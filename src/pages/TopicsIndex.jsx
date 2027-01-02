@@ -32,8 +32,8 @@ export default function TopicsIndex() {
         <header className={`${styles.hero} ${styles.heroPlain}`}>
           <h1>Bills by topic</h1>
           <p className={styles.intro}>
-            Pick a topic to see the legislation moving in Congress right now,
-            explained in plain language. Every page is nonpartisan and free to read.
+            Pick a topic to see bills from Congress about it, explained in plain
+            language. Every page is nonpartisan and free to read.
           </p>
         </header>
 

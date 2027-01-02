@@ -111,7 +111,7 @@ function renderTopicHtml(payload) {
   body.push(`<h1>${topicEscapeHtml(topic.title)}</h1>`)
   body.push(`<p>${topicEscapeHtml(topic.intro)}</p>`)
   if (bills.length) {
-    body.push(`<h2>Current bills</h2>`)
+    body.push(`<h2>Bills</h2>`)
     body.push('<ul>')
     for (const b of bills) {
       const meta = [b.billLabel, b.congressLabel, b.statusLabel].filter(Boolean).join(' · ')
@@ -119,7 +119,7 @@ function renderTopicHtml(payload) {
     }
     body.push('</ul>')
   } else {
-    body.push(`<p>No current bills are tagged for this topic yet. <a href="${SITE_URL}/search">Browse all bills</a>.</p>`)
+    body.push(`<p>No bills are tagged for this topic yet. <a href="${SITE_URL}/search">Browse all bills</a>.</p>`)
   }
   body.push(`<p><a href="${canonical}">See ${topicEscapeHtml(topic.navLabel)} bills on CapitolKey</a> &middot; <a href="${SITE_URL}/topics">All topics</a> &middot; <a href="${SITE_URL}/">CapitolKey home</a></p>`)
 
@@ -157,7 +157,7 @@ ${body.join('\n')}
 function renderUnknownTopicHtml(slug) {
   const canonical = `${SITE_URL}/topics`
   const title = 'Browse Bills by Topic | CapitolKey'
-  const desc = 'Explore current U.S. legislation by topic, explained in plain language. Education, healthcare, economy, climate, and more.'
+  const desc = 'Explore U.S. legislation by topic, explained in plain language. Education, healthcare, economy, climate, and more.'
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

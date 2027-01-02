@@ -12,6 +12,13 @@ export function parseMonthlyBudget(raw) {
   return Number.isInteger(n) && n > 0 ? n : DEFAULT_MONTHLY_BUDGET
 }
 
+export const DEFAULT_VISITOR_DAILY_CAP = 250
+
+export function parseVisitorDailyCap(raw) {
+  const n = Number(raw)
+  return Number.isInteger(n) && n > 0 ? n : DEFAULT_VISITOR_DAILY_CAP
+}
+
 // Calendar month in UTC, 'YYYY-MM'.
 export function monthKey(d) {
   return d.toISOString().slice(0, 7)

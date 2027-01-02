@@ -135,6 +135,18 @@ for (const ua of [GOOGLEBOT, SLACK]) {
   })
 }
 
+// Apps whose name was once in the crawler list also have in-app browsers, and
+// the people using them get the app.
+test('in-app browsers get the app, their crawlers the renderer', () => {
+  const phone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148'
+  for (const app of ['[Pinterest/iOS]', 'Flipboard/4.3', 'Tumblr/35.0']) {
+    assert.equal(resolve('/bill/119/hr/1', { userAgent: `${phone} ${app}` }).proxy, undefined, app)
+  }
+  for (const userAgent of ['Pinterestbot/1.0', 'FlipboardProxy/1.1']) {
+    assert.equal(new URL(resolve('/bill/119/hr/1', { userAgent }).proxy).pathname, '/render/bill/119/hr/1')
+  }
+})
+
 // ── Everything else is a 404 ────────────────────────────────────────────────
 
 for (const url of [

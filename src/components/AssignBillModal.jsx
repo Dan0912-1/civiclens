@@ -7,36 +7,9 @@ import styles from './AssignBillModal.module.css'
 import { haptic } from '../lib/haptics'
 import { formatBillNumber } from '../lib/pageMeta'
 import { shownUnderChamber } from '../lib/chamber'
+import { US_STATES } from '../lib/usStates'
 
 const API = getApiBase()
-
-const US_STATES = [
-  { code: 'AL', name: 'Alabama' }, { code: 'AK', name: 'Alaska' },
-  { code: 'AZ', name: 'Arizona' }, { code: 'AR', name: 'Arkansas' },
-  { code: 'CA', name: 'California' }, { code: 'CO', name: 'Colorado' },
-  { code: 'CT', name: 'Connecticut' }, { code: 'DE', name: 'Delaware' },
-  { code: 'FL', name: 'Florida' }, { code: 'GA', name: 'Georgia' },
-  { code: 'HI', name: 'Hawaii' }, { code: 'ID', name: 'Idaho' },
-  { code: 'IL', name: 'Illinois' }, { code: 'IN', name: 'Indiana' },
-  { code: 'IA', name: 'Iowa' }, { code: 'KS', name: 'Kansas' },
-  { code: 'KY', name: 'Kentucky' }, { code: 'LA', name: 'Louisiana' },
-  { code: 'ME', name: 'Maine' }, { code: 'MD', name: 'Maryland' },
-  { code: 'MA', name: 'Massachusetts' }, { code: 'MI', name: 'Michigan' },
-  { code: 'MN', name: 'Minnesota' }, { code: 'MS', name: 'Mississippi' },
-  { code: 'MO', name: 'Missouri' }, { code: 'MT', name: 'Montana' },
-  { code: 'NE', name: 'Nebraska' }, { code: 'NV', name: 'Nevada' },
-  { code: 'NJ', name: 'New Jersey' },
-  { code: 'NM', name: 'New Mexico' }, { code: 'NY', name: 'New York' },
-  { code: 'NC', name: 'North Carolina' }, { code: 'ND', name: 'North Dakota' },
-  { code: 'OH', name: 'Ohio' }, { code: 'OK', name: 'Oklahoma' },
-  { code: 'OR', name: 'Oregon' }, { code: 'PA', name: 'Pennsylvania' },
-  { code: 'RI', name: 'Rhode Island' }, { code: 'SC', name: 'South Carolina' },
-  { code: 'SD', name: 'South Dakota' }, { code: 'TN', name: 'Tennessee' },
-  { code: 'TX', name: 'Texas' }, { code: 'UT', name: 'Utah' },
-  { code: 'VT', name: 'Vermont' }, { code: 'VA', name: 'Virginia' },
-  { code: 'WA', name: 'Washington' }, { code: 'WV', name: 'West Virginia' },
-  { code: 'WI', name: 'Wisconsin' }, { code: 'WY', name: 'Wyoming' },
-]
 
 const TOPIC_CHIPS = [
   'Education', 'Healthcare', 'Climate', 'Immigration', 'Gun Policy', 'Student Loans',
@@ -59,6 +32,8 @@ export default function AssignBillModal({ classroomId, onClose, onAssigned }) {
   const [tab, setTab] = useState('federal')
   const [selectedState, setSelectedState] = useState('')
   const [chamberFilter, setChamberFilter] = useState('All')
+
+  const needsState = tab === 'state' && !selectedState
 
   const searchInputRef = useRef(null)
   const modalRef = useRef(null)
@@ -86,7 +61,15 @@ export default function AssignBillModal({ classroomId, onClose, onAssigned }) {
     return () => modal.removeEventListener('keydown', handleKeyDown)
   }, [onClose])
 
-  async function doSearch(q, jurisdiction, stateCode) {
+  async function doSearch(q, jurisdiction, stateCode = selectedState) {
+    // A state search with no state would return Congress's bills.
+    if (jurisdiction === 'state' && !stateCode) {
+      abortRef.current?.abort()
+      setResults([])
+      setHasSearched(false)
+      setSearching(false)
+      return
+    }
     const trimmed = (q || query).trim()
     if (!trimmed) return
     setSearching(true)
@@ -97,7 +80,7 @@ export default function AssignBillModal({ classroomId, onClose, onAssigned }) {
       if (abortRef.current) abortRef.current.abort()
       const controller = new AbortController()
       abortRef.current = controller
-      const stateParam = jurisdiction === 'state' ? (stateCode || selectedState || 'US') : 'US'
+      const stateParam = jurisdiction === 'state' ? stateCode : 'US'
       const resp = await fetch(`${API}/api/search?q=${encodeURIComponent(trimmed)}&state=${stateParam}`, { signal: controller.signal })
       if (!resp.ok) throw new Error('Search failed')
       const data = await resp.json()
@@ -118,13 +101,13 @@ export default function AssignBillModal({ classroomId, onClose, onAssigned }) {
     if (newTab !== tab) haptic.selection()
     setTab(newTab)
     setChamberFilter('All')
-    if (query.trim()) doSearch(query, newTab, selectedState)
+    doSearch(query, newTab, selectedState)
   }
 
   function handleStateChange(code) {
     setSelectedState(code)
     setChamberFilter('All')
-    if (query.trim()) doSearch(query, 'state', code)
+    doSearch(query, 'state', code)
   }
 
   function handleChipClick(topic) {
@@ -244,6 +227,10 @@ export default function AssignBillModal({ classroomId, onClose, onAssigned }) {
                 ))}
               </div>
             </div>
+
+            {needsState && (
+              <p className={styles.noResults} role="status">Pick a state first.</p>
+            )}
 
             {/* Topic chips — show before first search */}
             {!hasSearched && (

@@ -224,8 +224,10 @@ function cleanGpoPdfArtifacts(source) {
     // initial back on only when the result is a word the document uses. That
     // keeps "COMPETITIVE W AGE" and "P ART C" whole while leaving the real
     // subpart letter in "PART D OF IDEA" alone.
-    .replace(/(?<=\b[A-Z]{2,}\s|[“‘"]|\)\s|[.;:]\s)([A-Z])\s+([A-Z]{2,})\b/g, (whole, initial, rest) => (
-      isKnownWord(initial + rest, words) ? initial + rest : whole
+    .replace(/([A-Z])\s+([A-Z]{2,})\b/g, (whole, initial, rest, offset, source) => (
+      SMALL_CAPS_LEAD.test(source.slice(Math.max(0, offset - 64), offset)) && isKnownWord(initial + rest, words)
+        ? initial + rest
+        : whole
     ))
 }
 
@@ -329,6 +331,12 @@ function skipsAheadOfCount(value, last, upcoming) {
 }
 
 // How many numbers past a candidate skipsAheadOfCount looks at.
+// What has to sit straight before a stray small-caps initial. Tested against
+// the text ahead of each match rather than written as a lookbehind, which
+// Safari before 16.4 cannot parse (no lookbehind anywhere in src/: see
+// scripts/check-no-lookbehind.mjs).
+const SMALL_CAPS_LEAD = /(?:\b[A-Z]{2,}\s|[“‘"]|\)\s|[.;:]\s)$/
+
 const LOOKAHEAD = 6
 
 /** The longest ascending count of margin numbers on one printed page. */
@@ -338,21 +346,24 @@ function findMarginRun(text, compounds = new Set()) {
   // keeps its space optional: the extraction sets "institu-22 tional" tight and
   // "sec- 2 ondary" loose, page by page, with no pattern to either.
   // The broken half can be a figure as well as a word: "the 5- 11 cent coin".
-  const CANDIDATE = /([A-Za-z]+|\d{1,4})-\s*(\d{1,2})\s+(?=[A-Za-z])|(?<=^|\s)(\d{1,2})(?=\s|$)/g
+  // The bare form captures the space ahead of it (group 3) instead of looking
+  // behind for it; `at` below steps back over that space.
+  const CANDIDATE = /([A-Za-z]+|\d{1,4})-\s*(\d{1,2})\s+(?=[A-Za-z])|(^|\s)(\d{1,2})(?=\s|$)/g
   const tokens = text.split(' ')
   const hits = []
   for (const match of text.matchAll(CANDIDATE)) {
     const wrapped = match[2] !== undefined
+    const at = match.index + (wrapped ? 0 : match[3].length)
     // A wrapped number is part of a broken word and can never be a citation.
     // A bare one can be, and a citation is excluded from the count entirely
     // rather than merely spared: "section 5 of the College Trans-5 parency
     // Act" holds both a citation and the real margin number, and the count
     // has to reach past the first to find the second.
-    if (!wrapped && isCitedNumber(tokens, text.slice(0, match.index).split(' ').length - 1)) continue
+    if (!wrapped && isCitedNumber(tokens, text.slice(0, at).split(' ').length - 1)) continue
     hits.push({
-      start: match.index,
+      start: at,
       end: match.index + match[0].length,
-      value: Number(wrapped ? match[2] : match[3]),
+      value: Number(wrapped ? match[2] : match[4]),
       // A wrapped number leaves the two halves of its word to be rejoined,
       // with the hyphen only if the document uses it away from a line break.
       replacement: wrapped ? match[1] + (joinsHyphenated(match, text, compounds) ? '-' : '') : '',
@@ -731,7 +742,7 @@ export function formatBillText(text = '') {
     // States print the same label in mixed case. Requiring both a sentence
     // boundary before it and a period straight after the number keeps ordinary
     // cross-references ("in section 12-81 of the general statutes") intact.
-    .replace(/(?<=[.,:;”’")\]])\s+(?=(?:Section|Sec\.)\s+\d+[a-z]?\.)/g, '\n')
+    .replace(/([.,:;”’")\]])\s+(?=(?:Section|Sec\.)\s+\d+[a-z]?\.)/g, '$1\n')
     .replace(/\s+(?=(?:TITLE|SUBTITLE|CHAPTER|SUBCHAPTER|PART|SUBPART|DIVISION)\s+[IVXLCDM\d]+\b)/g, '\n')
     // \x60 is the backtick GPO doubles to open a quotation; writing it escaped
     // keeps the pair from closing this template literal.
@@ -742,7 +753,7 @@ export function formatBillText(text = '') {
     // bracket can sit between the two. The conjunction that closes a list item
     // stays with the item it closes: whether a list reads "and" or "or" decides
     // whether every condition binds or any one of them does.
-    .replace(new RegExp(String.raw`(?<=[—:;.])(\s+(?:and|or))?\s+(?=\[?\((?:${ENUM})\)\s+)`, 'g'), '$1\n')
+    .replace(new RegExp(String.raw`([—:;.])(\s+(?:and|or))?\s+(?=\[?\((?:${ENUM})\)\s+)`, 'g'), '$1$2\n')
     .replace(new RegExp(String.raw`\s+(?=\[?\((?:${ENUM})\)\s+[A-Z])`, 'g'), '\n')
     .replace(/\s+(?=(?:IN THE (?:SENATE|HOUSE)|A BILL\b|AN ACT\b|Be it enacted\b))/g, '\n')
 

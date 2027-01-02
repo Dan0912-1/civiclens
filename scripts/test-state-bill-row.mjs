@@ -48,7 +48,12 @@ const fakeDb = rows => {
 }
 const ids = { state: 'va', type: 'SB', number: '811' }
 assert.equal((await resolveStateBillRow(fakeDb(both), { ...ids, sessionSlug: '' })).id, 'b')
-assert.equal((await resolveStateBillRow(fakeDb(both), { ...ids, sessionSlug: '2024' })).id, 'b')
+// A session from other years is another bill, not a near miss.
+assert.equal(await resolveStateBillRow(fakeDb(both), { ...ids, sessionSlug: '2024' }), null)
+assert.equal(await resolveStateBillRow(fakeDb([va2027]), { ...ids, sessionSlug: '1987' }), null)
+assert.equal((await resolveStateBillRow(fakeDb(both), { ...ids, sessionSlug: '2025-2026' })).id, 'a')
+assert.equal((await resolveStateBillRow(fakeDb(both), { ...ids, sessionSlug: '90r' })).id, 'b')
+assert.equal((await resolveStateBillRow(fakeDb([{ ...va2027, session: '891' }]), { ...ids, sessionSlug: '2025' })).id, 'b')
 assert.equal((await resolveStateBillRow(fakeDb(both), { ...ids, sessionSlug: '2026-regular-session' })).id, 'a')
 assert.ok(selects.every(c => !c.includes('full_text')), 'page lookups must not pull bill text')
 assert.equal(await resolveStateBillRow(fakeDb(both), { ...ids, sessionSlug: '', strict: true }), null)
@@ -70,12 +75,21 @@ assert.equal(new Set([hb, { ...hb, state: 'MI' }, { ...hb, session: '2027' }].ma
 assert.equal(formatSessionYears('20252026'), '2025–2026')
 assert.equal(formatSessionYears('20252026 Special Session 1'), '2025–2026 Special Session 1')
 assert.equal(formatSessionYears('20252026-special-session-1'), '2025–2026-special-session-1')
+// The character ahead of the run is kept, and a longer digit run is left alone.
+assert.equal(formatSessionYears('Session 20252026'), 'Session 2025–2026')
+assert.equal(formatSessionYears('19992000,20012002'), '1999–2000,2001–2002')
+assert.equal(formatSessionYears('120252026'), '120252026')
 for (const same of ['20252027', '20262025', '2025-2026', '2026 Regular Session', '114', '202520261', '']) {
   assert.equal(formatSessionYears(same), same)
 }
 assert.equal(formatSessionYears(null), '')
 assert.equal(sessionPhrase('20252026'), '2025–2026 session')
 assert.equal(slugifySession('20252026'), '20252026') // URLs unchanged
+// A bare legislature code means nothing to a reader, so it is left out.
+for (const code of ['891', '114', '90r', '', null]) assert.equal(sessionPhrase(code), '', String(code))
+assert.equal(sessionPhrase('2025 Regular Session'), '2025 Regular Session')
+assert.equal(sessionPhrase('1st Special Session'), '1st Special Session')
+assert.equal(sessionPhrase('114th General Assembly'), '114th General Assembly')
 
 // Bill-update email: state bills have no Congress.
 const row = bill => billUpdateEmail('', [{ type: 'hb', number: 1, title: 't', oldAction: 'a', newAction: 'b', ...bill }]).html

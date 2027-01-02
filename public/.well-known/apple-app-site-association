@@ -6,6 +6,8 @@
         "appIDs": ["S6AS72Z2CF.com.danieljacius.capitolkey"],
         "components": [
           { "/": "/bill/*", "comment": "Bill detail pages" },
+          { "/": "/states/*", "comment": "State bill pages" },
+          { "/": "/topics/*", "comment": "Topic pages" },
           { "/": "/bookmarks", "comment": "Saved bills" },
           { "/": "/bookmarks/*" },
           { "/": "/results", "comment": "Personalized feed" },

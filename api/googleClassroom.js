@@ -84,8 +84,8 @@ export function decryptSecret(blob) {
 // ─── Signed OAuth `state` ────────────────────────────────────────────────────
 // The callback is a top-level browser redirect from Google with no Authorization
 // header, so it can't run requireAuth. We bind the initiating user's id into an
-// HMAC-signed, short-lived `state` instead. The client secret doubles as the
-// HMAC key — a high-entropy server-only value, no extra secret to manage.
+// HMAC-signed, short-lived `state`, which finishGoogleConnect below compares
+// with whoever is signed in. The client secret doubles as the HMAC key — a high-entropy server-only value, no extra secret to manage.
 function stateSecret() {
   return CLIENT_SECRET || 'unconfigured'
 }
@@ -145,6 +145,36 @@ export async function exchangeCodeForTokens(code) {
   }
 }
 
+// Turn the code Google sent back into a stored connection, for `userId` only.
+//
+// A signed state is not enough by itself: anyone with an account can get one
+// and send the Google link to a teacher, whose approval would then connect the
+// teacher's classes to the sender's account. So the person signed in here must
+// be the one who started the connection, checked before the code is spent.
+//
+// `save(tokens)` stores the tokens and returns false when it could not.
+// Returns { ok: true } or { ok: false, status, reason }.
+export async function finishGoogleConnect({ userId, code, state, save, exchange = exchangeCodeForTokens }) {
+  const payload = verifyState(state)
+  if (!payload) return { ok: false, status: 400, reason: 'bad_state' }
+  if (!userId || payload.uid !== userId) return { ok: false, status: 403, reason: 'wrong_account' }
+  if (!code || typeof code !== 'string') return { ok: false, status: 400, reason: 'no_code' }
+
+  let tokens
+  try {
+    tokens = await exchange(code)
+  } catch (err) {
+    // Google accepts each code once, for a few minutes.
+    if (/invalid_grant/.test(`${err?.response?.data?.error} ${err?.message}`)) return { ok: false, status: 400, reason: 'bad_code' }
+    throw err
+  }
+  // prompt=consent should always yield a refresh token; if Google withheld it
+  // (rare), there's nothing to persist for offline passback.
+  if (!tokens.refreshToken) return { ok: false, status: 400, reason: 'no_refresh_token' }
+  if (!(await save(tokens))) return { ok: false, status: 500, reason: 'store_failed' }
+  return { ok: true }
+}
+
 // Build an authed client from a stored refresh token. googleapis auto-refreshes
 // the access token as needed for each API call. Used by Phase 2/3.
 export function getAuthedClient(refreshToken) {
@@ -174,9 +204,23 @@ export async function revokeRefreshToken(refreshToken) {
   try {
     await makeOAuthClient().revokeToken(refreshToken)
     return true
-  } catch {
-    return false
+  } catch (err) {
+    // Google no longer knows the token: the teacher already removed our access.
+    return err?.response?.data?.error === 'invalid_token'
   }
+}
+
+// Did the teacher change this grade in Google Classroom? True when the
+// submission holds a grade that is not the last one we sent ourselves.
+export function teacherSetGrade(assignedGrade, lastSentGrade) {
+  if (assignedGrade == null) return false
+  return lastSentGrade == null || Number(assignedGrade) !== Number(lastSentGrade)
+}
+
+// A column that isn't there (Postgres, PostgREST), as opposed to a query that
+// failed for some passing reason.
+export function isMissingColumnError(error) {
+  return error?.code === '42703' || error?.code === 'PGRST204'
 }
 
 export function hasRequiredScopes(grantedScopeStr) {

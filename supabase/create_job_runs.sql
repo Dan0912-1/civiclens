@@ -16,7 +16,10 @@
 -- process issued while the job ran).
 --
 -- A row stuck at status='started' with no finished_at means the process died
--- mid-run (redeploy, OOM, crash).
+-- mid-run (redeploy, OOM, crash). While a job runs, its stats hold a
+-- heartbeatAt stamped every minute; after a restart api/jobRecovery.js turns
+-- rows whose stamps stopped into 'error' ("interrupted by a restart") and runs
+-- an interrupted daily_sync once more the same morning.
 --
 -- Read by GET /api/admin/jobs and GET /api/admin/quota (ADMIN_SECRET).
 -- Run this once in the Supabase SQL editor. Idempotent.
