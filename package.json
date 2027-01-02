@@ -12,6 +12,7 @@
     "cap:sync": "vite build && cap sync",
     "check:backend": "find api -type f -name '*.js' -not -path 'api/node_modules/*' -exec node --check {} +",
     "check:dupes": "node scripts/ci-duplicate-scan.mjs",
+    "check:lookbehind": "node scripts/check-no-lookbehind.mjs",
     "lint:css": "node scripts/lint-css.mjs",
     "smoke:backend": "node scripts/ci-boot-smoke.mjs",
     "test:links": "node scripts/test-civic-links.mjs",
@@ -43,7 +44,7 @@
     "test:session-repair": "node scripts/test-session-repair.mjs",
     "test:text-backfill": "node scripts/test-text-backfill.mjs",
     "check:sessions": "node scripts/check-session-freshness.mjs",
-    "verify": "npm run lint:css && npm run check:backend && npm run check:dupes && npm run test:links && npm run test:search && npm run test:personalization && npm run test:google && npm run test:auth && npm run test:sentry && npm run test:action-date && npm run test:freshness && npm run test:questions && npm run test:ask-latency && npm run test:bill-summary && npm run test:catalog && npm run test:congress && npm run test:assignment-href && npm run test:state-row && npm run test:sessions && npm run test:bill-id && npm run test:classroom && npm run test:share-cache-reader && npm run test:legiscan-budget && npm run test:feed-sharing && npm run test:bookmark-updates && npm run test:session-repair && npm run test:text-backfill && npm run check:sessions && npm run smoke:backend && npm run test:renderer && npm run build && npm run test:routes",
+    "verify": "npm run lint:css && npm run check:backend && npm run check:dupes && npm run check:lookbehind && npm run test:links && npm run test:search && npm run test:personalization && npm run test:google && npm run test:auth && npm run test:sentry && npm run test:action-date && npm run test:freshness && npm run test:questions && npm run test:ask-latency && npm run test:bill-summary && npm run test:catalog && npm run test:congress && npm run test:assignment-href && npm run test:state-row && npm run test:sessions && npm run test:bill-id && npm run test:classroom && npm run test:share-cache-reader && npm run test:legiscan-budget && npm run test:feed-sharing && npm run test:bookmark-updates && npm run test:session-repair && npm run test:text-backfill && npm run check:sessions && npm run smoke:backend && npm run test:renderer && npm run build && npm run test:routes",
     "postinstall": "bash scripts/patch-apple-signin.sh"
   },
   "dependencies": {

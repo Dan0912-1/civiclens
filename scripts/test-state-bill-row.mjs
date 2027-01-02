@@ -70,6 +70,10 @@ assert.equal(new Set([hb, { ...hb, state: 'MI' }, { ...hb, session: '2027' }].ma
 assert.equal(formatSessionYears('20252026'), '2025–2026')
 assert.equal(formatSessionYears('20252026 Special Session 1'), '2025–2026 Special Session 1')
 assert.equal(formatSessionYears('20252026-special-session-1'), '2025–2026-special-session-1')
+// The character ahead of the run is kept, and a longer digit run is left alone.
+assert.equal(formatSessionYears('Session 20252026'), 'Session 2025–2026')
+assert.equal(formatSessionYears('19992000,20012002'), '1999–2000,2001–2002')
+assert.equal(formatSessionYears('120252026'), '120252026')
 for (const same of ['20252027', '20262025', '2025-2026', '2026 Regular Session', '114', '202520261', '']) {
   assert.equal(formatSessionYears(same), same)
 }
