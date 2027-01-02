@@ -197,6 +197,7 @@ export function gradeReasonMessage(reason) {
 // seeing a number that didn't move.
 export function syncSummary({ graded = 0, skipped = 0, failed = 0, total = 0, reasons = {} } = {}) {
   if (total === 0) return 'No students have completed this assignment yet.'
+  if (reasons.ungraded) return 'This assignment is ungraded, so there are no grades to send.'
   const parts = [`Synced ${graded} grade${graded === 1 ? '' : 's'} to Google Classroom`]
   const stuck = (reasons.not_in_course || 0) + (reasons.no_email || 0) + skipped
   if (stuck > 0) parts.push(`${stuck} student${stuck === 1 ? '' : 's'} not matched to the class roster`)

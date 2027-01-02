@@ -150,6 +150,10 @@ export default function GoogleAssignModal({ bill, onClose }) {
     return isNaN(d.getTime()) ? null : d
   }
 
+  // 0 is a real choice: Google shows the assignment as ungraded. A cleared
+  // field is not, so it falls back to the default.
+  const pointsValue = points === '' || !Number.isFinite(Number(points)) ? 100 : Number(points)
+
   async function handlePush() {
     if (!courseId) { setError('Pick a class.'); return }
     if (!title.trim()) { setError('Give the assignment a title.'); return }
@@ -172,7 +176,7 @@ export default function GoogleAssignModal({ bill, onClose }) {
         instructions: instructions.trim() || undefined,
         dueDate: dueDay || undefined,
         dueDateTime: due ? due.toISOString() : undefined,
-        maxPoints: Number(points) || 100,
+        maxPoints: pointsValue,
         publish,
         autoSubmit,
       })
@@ -297,7 +301,7 @@ export default function GoogleAssignModal({ bill, onClose }) {
               </div>
               <div className={styles.col}>
                 <label className={styles.label} htmlFor="gc-points">Points</label>
-                <input id="gc-points" type="number" min="1" max="1000" className={styles.input} value={points} onChange={e => setPoints(e.target.value)} />
+                <input id="gc-points" type="number" min="0" max="1000" className={styles.input} value={points} onChange={e => setPoints(e.target.value)} />
               </div>
             </div>
             <p className={styles.hint}>{duePreview()}</p>
@@ -313,7 +317,9 @@ export default function GoogleAssignModal({ bill, onClose }) {
             </div>
             <p className={styles.hint}>
               {autoSubmit
-                ? `Students get all ${Number(points) || 100} points as soon as they finish reading the bill.`
+                ? pointsValue > 0
+                  ? `Students get all ${pointsValue} points as soon as they finish reading the bill.`
+                  : 'The assignment is ungraded. It is marked complete as soon as students finish reading the bill.'
                 : 'Students read the bill, then click Submit for credit themselves.'}
             </p>
             <p className={styles.note}>

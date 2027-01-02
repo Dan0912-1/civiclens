@@ -8851,6 +8851,7 @@ app.post('/api/google/coursework', classroomLimiter, async (req, res) => {
 
     // Create or reuse the CapitolKey assignment (dedupe by classroom+bill).
     let assignment
+    let reposting = false
     const existingA = await findAssignedBill(classroomId, billId, billData,
       'id, bill_id, bill_data, instructions, due_date, created_at, google_course_id, google_coursework_id, google_alternate_link')
 
@@ -8866,6 +8867,7 @@ app.post('/api/google/coursework', classroomLimiter, async (req, res) => {
         .update({ google_coursework_id: null, google_alternate_link: null })
         .eq('id', existingA.id)
       assignment = existingA
+      reposting = true
     } else if (existingA) {
       assignment = existingA
     } else {
@@ -8922,10 +8924,16 @@ app.post('/api/google/coursework', classroomLimiter, async (req, res) => {
     await markGoogleHealth(user.id, null)
 
     const patch = { google_course_id: courseId, google_coursework_id: cw.data.id, google_alternate_link: cw.data.alternateLink || null, google_max_points: points }
+    // A reused row takes what the teacher just typed. Blank fields clear the old
+    // values only when this replaces a deleted Google post; on a bill assigned
+    // in CapitolKey before, they leave its own due date and instructions alone.
+    const newInstructions = (typeof instructions === 'string' && instructions.slice(0, 500)) || null
+    if (newInstructions || reposting) patch.instructions = newInstructions
+    if (dueDate || reposting) patch.due_date = dueDate || null
     if (await hasCourseworkOptionCols()) {
       patch.google_title = courseworkTitle
       patch.google_auto_submit = autoSubmitFlag
-      if (dueDateTime) patch.due_at = dueDateTime
+      if (dueDateTime || reposting) patch.due_at = dueDateTime || null
     }
     const { data: updated } = await supabase.from('classroom_assignments')
       .update(patch)
