@@ -8,7 +8,7 @@
  *
  * Fills full_text for every bill missing it, prioritizing the cheapest source:
  *   1. Federal via Congress.gov (unlimited) — runs until done
- *   2. State via URL synthesizer (zero quota for 42 states) + Open States
+ *   2. State via URL synthesizer (zero quota where a state has one) + Open States
  *      hybrid fallback (~500-3000/day quota for bills synth can't hit).
  *
  * State pass picks up ALL missing-text state bills regardless of source —
@@ -136,7 +136,7 @@ async function fillFederalText() {
 // ─── State (synth + Open States hybrid) ──────────────────────────────────────
 // Picks up every missing-text state bill regardless of source — LegiScan-only
 // rows with no openstates_id are still fillable via URL synthesizer for the
-// 42 synth-covered states. Runs 5 workers in parallel; fetchBillText is
+// states that have one. Runs 5 workers in parallel; fetchBillText is
 // stateless per-bill and synth-state scraping has no quota limit.
 //
 // Cooldown: skips bills that have failed >= 5 times within the last 14 days

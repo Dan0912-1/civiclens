@@ -1654,6 +1654,9 @@ async function walkVersionsAndExtract(versions, label, diag = null, run = null) 
 // OS quota for states where the pattern is deterministic and stable.
 // Each synthesizer returns an array of candidate URLs tried in order; the
 // first one that yields a real PDF wins.
+// Colorado, Kentucky, Louisiana, North Dakota and the Missouri House have none:
+// their bill files are named by document ids we don't store, and the pages we
+// can link to (status page, staff summary, public testimony) are not the bill.
 const URL_SYNTHESIZERS = {
   // Federal: www.govinfo.gov/content/pkg/BILLS-{congress}{type}{num}{version}/pdf/BILLS-{congress}{type}{num}{version}.pdf
   // Static URLs, much faster than Congress.gov's 2-API-call-per-bill text fetch.
@@ -1744,19 +1747,6 @@ const URL_SYNTHESIZERS = {
       `https://www.ilga.gov/documents/legislation/${ga}/${type}/PDF/${ga}00${filecode}${num}.pdf`,
       `https://www.ilga.gov/documents/legislation/${ga}/${type}/PDF/${ga}00${filecode}${num}lv.pdf`,
     ]
-  },
-
-  // North Dakota: ndlegis.gov/files/resource/{assembly}-{year}/library/{type}{num}.pdf
-  // Assembly # maps from the odd start-year: 69th = 2025. Covers hb/sb/hcr/scr;
-  // hr/hm/sjr don't follow this pattern and will 404 (tolerable ~4% miss).
-  ND: (b) => {
-    const type = (b.bill_type || '').toLowerCase()
-    if (!type || !b.session) return []
-    const yr = String(b.session).match(/^(\d{4})/)?.[1]
-    if (!yr) return []
-    const oddYr = parseInt(yr, 10) % 2 === 1 ? parseInt(yr, 10) : parseInt(yr, 10) - 1
-    const assembly = Math.floor((oddYr - 1889) / 2) + 1
-    return [`https://ndlegis.gov/files/resource/${assembly}-${oddYr}/library/${type}${b.bill_number}.pdf`]
   },
 
   // Nebraska: nebraskalegislature.gov/FloorDocs/{GA}/PDF/{Intro|Final}/{TYPE}{num}.pdf
@@ -1918,30 +1908,6 @@ const URL_SYNTHESIZERS = {
     if (!leg) return []
     const num = String(b.bill_number).padStart(4, '0')
     return [`https://www.akleg.gov/PDF/${leg}/Bills/${type}${num}A.PDF`]
-  },
-
-  // Kentucky: apps.legislature.ky.gov/record/{yy}{rs|ss}/{type|lower}{num}.html
-  // HTML format; extractTextFromHtml handles it. Handles both session shapes:
-  // OS "2026RS" → "26rs" and LegiScan "2026 Regular Session" → "26rs".
-  KY: (b) => {
-    const type = (b.bill_type || '').toLowerCase()
-    if (!type || !b.session) return []
-    const s = String(b.session)
-    const yr = s.match(/^(\d{4})/)?.[1]
-    if (!yr) return []
-    // OS compact format "2026RS" / "2026SS" / "20261SS" → take trailing letters.
-    // LegiScan long format "2026 Regular Session" / "2026 Special Session" →
-    // RS for Regular, SS for Special/Extraordinary.
-    let suffix
-    const compact = s.match(/^\d{4}(\d*)(RS|SS)$/i)
-    if (compact) {
-      suffix = `${compact[1]}${compact[2].toLowerCase()}`
-    } else if (/special|extraordinary/i.test(s)) {
-      suffix = 'ss'
-    } else {
-      suffix = 'rs'
-    }
-    return [`https://apps.legislature.ky.gov/record/${yr.slice(-2)}${suffix}/${type}${b.bill_number}.html`]
   },
 
   // Arkansas: www.arkleg.state.ar.us/Bills/FTPDocument?path=/Bills/{session}/Public/{TYPE}{num}.pdf
@@ -2170,28 +2136,16 @@ const URL_SYNTHESIZERS = {
     return [`https://www.wvlegislature.gov/Bill_Text_HTML/${yr}_Sessions/RS/bills/${type}${b.bill_number}%20INTR.htm`]
   },
 
-// Louisiana: legis.la.gov/legis/BillInfo.aspx?s={yy}{RS|ES}&b={TYPE}{num}
-  // HTML landing page; extractTextFromHtml pulls the bill text content.
-  // Session "2026 Regular Session" → 26RS. "2026 Extraordinary Session" → 26ES.
-  LA: (b) => {
-    const type = (b.bill_type || '').toUpperCase()
-    if (!type || !b.session) return []
-    const s = String(b.session)
-    const yr = s.match(/^(\d{4})/)?.[1]
-    if (!yr) return []
-    const code = /extraordinary|special/i.test(s) ? 'ES' : 'RS'
-    return [`https://www.legis.la.gov/legis/BillInfo.aspx?s=${yr.slice(-2)}${code}&b=${type}${b.bill_number}`]
-  },
-
-  // Utah: le.utah.gov/~{year}/bills/static/{TYPE}{num:04}.html
-  // HTML, not PDF. Year = first year of session ("2026" for 2026 Regular).
+  // Utah: le.utah.gov/Session/{year}/bills/introduced/{TYPE}{num:04}.pdf
+  // The /~{year}/bills/static/ page is only a status page without the text.
+  // Year = first year of session ("2026" for 2026 Regular).
   UT: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
     const yr = String(b.session).match(/^(\d{4})/)?.[1]
     if (!yr) return []
     const num = String(b.bill_number).padStart(4, '0')
-    return [`https://le.utah.gov/~${yr}/bills/static/${type}${num}.html`]
+    return [`https://le.utah.gov/Session/${yr}/bills/introduced/${type}${num}.pdf`]
   },
 
   // Vermont: two folder schemes by bill type.
@@ -2259,18 +2213,6 @@ const URL_SYNTHESIZERS = {
     return [`https://legislature.maine.gov/bills/getPDF.asp?paper=${type}${num}&item=1&snum=${leg}`]
   },
 
-  // Colorado: leg.colorado.gov/bills/{type|lower}{yy}-{num:3+}
-  // HTML landing; extractTextFromHtml pulls bill text. Senate pads to 3
-  // digits (sb25-001); House already starts at 1001 so 4-digit is natural.
-  CO: (b) => {
-    const type = (b.bill_type || '').toLowerCase()
-    if (!type || !b.session) return []
-    const yy = String(b.session).match(/^(\d{4})/)?.[1]?.slice(-2)
-    if (!yy) return []
-    const num = String(b.bill_number).padStart(3, '0')
-    return [`https://leg.colorado.gov/bills/${type}${yy}-${num}`]
-  },
-
   // California: leginfo.legislature.ca.gov/faces/billTextClient.xhtml?bill_id={sess}0{TYPE}{num}
   // Returns HTML inline; auto-redirects to the latest version. Session
   // stored as "20252026" (regular) or "20252026 Special Session 1" — take
@@ -2291,27 +2233,14 @@ const URL_SYNTHESIZERS = {
     return [`https://leginfo.legislature.ca.gov/faces/billTextClient.xhtml?bill_id=${s}0${type}${b.bill_number}`]
   },
 
-  // Missouri: two sub-hosts by chamber.
-  //   House → documents.house.mo.gov/billtracking/bills{yy}1/sumpdf/{TYPE}{num}I.pdf
-  //           (summary PDF — not full bill text, but covers title/sponsor/synopsis;
-  //            the full-text URL requires an LR number we don't store)
-  //   Senate → www.senate.mo.gov/{yy}info/pdf-bill/intro/{TYPE}{num}.pdf
-  //           (full introduced bill text)
-  // Session "2026" → yy="26". Resolutions (HCR/SCR/HJR/SJR) follow the same
-  // host split as bills.
+  // Missouri Senate: www.senate.mo.gov/{yy}info/pdf-bill/intro/{TYPE}{num}.pdf
+  // (full introduced bill text). Session "2026" → yy="26".
   MO: (b) => {
     const type = (b.bill_type || '').toUpperCase()
-    if (!type || !b.session || !b.bill_number) return []
+    if (!type.startsWith('S') || !b.session || !b.bill_number) return []
     const yr = String(b.session).match(/^(\d{4})/)?.[1]
     if (!yr) return []
-    const yy = yr.slice(-2)
-    if (type.startsWith('H')) {
-      return [`https://documents.house.mo.gov/billtracking/bills${yy}1/sumpdf/${type}${b.bill_number}I.pdf`]
-    }
-    if (type.startsWith('S')) {
-      return [`https://www.senate.mo.gov/${yy}info/pdf-bill/intro/${type}${b.bill_number}.pdf`]
-    }
-    return []
+    return [`https://www.senate.mo.gov/${yr.slice(-2)}info/pdf-bill/intro/${type}${b.bill_number}.pdf`]
   },
 
   // Ohio: search-prod.lis.state.oh.us/api/v2/general_assembly_{ga}/legislation/{type|lower}{num}/00_IN/pdf/
@@ -2948,8 +2877,8 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
     // Sniff magic bytes to decide which parser to use. Content-type and the
     // caller's `format` hint both lie frequently — gov sites serve PDFs with
     // text/plain content-type, or HTML via .pdf extensions. Magic bytes are
-    // the only signal we can trust. Synthesizers for states like UT/SC/WV/
-    // LA/CO/ME return HTML URLs; forcing PDF-parse on them fails the whole
+    // the only signal we can trust. Synthesizers for states like NY/SC/WV/
+    // MN/CA return HTML URLs; forcing PDF-parse on them fails the whole
     // synth path with "Invalid PDF structure".
     const looksLikePdf = body.slice(0, 5).toString('latin1') === '%PDF-'
     if (looksLikePdf) {
@@ -2971,6 +2900,10 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
     }
     if (diag && (!text || text.length < 100)) {
       diag.last = `${text?.length || 0} chars ${contentType.split(';')[0] || 'no-type'} ${host}`
+    }
+    if (text.length >= 100 && !hasBillWording(text)) {
+      if (diag) diag.last = `not bill text ${host}`
+      return null
     }
     return text
   } catch (err) {
@@ -3032,6 +2965,21 @@ function looksLikeErrorPage(text) {
   const flat = (text || '').replace(/\s+/g, ' ').trim()
   return flat.length < 4000 && ERROR_PAGE.test(flat.slice(0, 300))
 }
+
+// A legislature's page about a bill (status, sponsors, staff summary) is long
+// enough to pass for its text. The bill itself has an enacting or resolving
+// clause or a first section. Small capitals made with tags leave a space after
+// the first letter ("S ECTION 1").
+const BILL_WORDING = new RegExp([
+  /\bb ?e it (?:\w+,? ){0,3}(?:enacted|resolved|ordained)\b/, // Be it (further) enacted
+  /\b(?:do|does|hereby) (?:hereby )?enact(?:s|ed)?\b/, // The people of the State of New York … do enact
+  /\benacts?(?: as follows)? ?:/, // The People of the State of Michigan enact:
+  /\br ?esolved\b/,
+  /\bs ?ec(?:tion|\.)? ?1\b/,
+  /§ ?1\b/,
+].map(r => r.source).join('|'), 'i')
+
+const hasBillWording = text => BILL_WORDING.test(text.replace(/\s+/g, ' '))
 
 /**
  * Strips HTML tags and extracts readable text from a legislature page.
@@ -3509,6 +3457,7 @@ export {
   refreshHotBillTexts,
   extractTextFromHtml,
   looksLikeErrorPage,
+  hasBillWording,
   classifyTopics,
   normalizeStatus,
   laterStage,

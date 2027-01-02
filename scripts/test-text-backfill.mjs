@@ -5,7 +5,7 @@
 // (one case talks to a server on 127.0.0.1).
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { backfillStateTexts, copyTextFromTwin, fetchBillText, looksLikeErrorPage, runDailySync, URL_SYNTHESIZERS } from '../api/billSync.js'
+import { backfillStateTexts, copyTextFromTwin, fetchBillText, hasBillWording, looksLikeErrorPage, runDailySync, URL_SYNTHESIZERS } from '../api/billSync.js'
 
 process.env.OPENSTATES_API_KEY = 'test-key'
 delete process.env.LEGISCAN_API_KEY
@@ -510,6 +510,43 @@ const TN_NOT_FOUND = "Page Not Found \r\n \r\n \r\n Sorry! We can't seem to find
   const twins = pair({}, { full_text: TN_NOT_FOUND })
   assert.equal(await copyTextFromTwin(fakeDb(twins), twins[0]), null)
   assert.equal(twins[0].full_text, null)
+}
+
+// A page about a bill is not the bill. Openings as stored in production, where
+// the six links that produced them are gone.
+const LA_PAGE = 'HB1 HB1 2026 Regular Session Current Status: Signed by the Governor Provides for the ordinary operating expenses of state government Text Amendments Digests Votes History Authors: McFarland'
+const UT_PAGE = 'Home 2027 General Session H.B. 100 Bill Status Bill Text Show Fiscal Actions Sponsor Floor Sponsor Drafting Attorney Fiscal Analyst Tracking Share Email'
+const KY_PAGE = 'House Bill 1 Last Action signed by Governor Title AN ACT relating to appropriations. Bill Documents Current Introduced Bill Request Number 226 Sponsors Index Headings of Original Version Appropriations Effective Dates, Emergency'
+const CO_PAGE = 'HB26-1001 Concerning housing developments Type Bill Session 2026 Regular Session Subjects Housing Sponsors Bill Summary The act requires a county to allow a development. Find My Legislator How a Bill Becomes a Law'
+const ND_PAGE = '2025 SENATE STANDING COMMITTEE MINUTES State and Local Government Committee HCR 3001 Chairman opened the hearing. Members present. Discussion Topics: recall of elected officials. Testimony in favor was submitted by the following members of the public'
+const MO_PAGE = 'HB 2000 -- EDUCATION SPONSOR: This bill allows for the creation of a grant program for public schools. The Department shall set rules for the program. This bill is similar to HB 500 (2025).'
+{
+  const NY_BILL = 'Javascript must be enabled to properly view this page. Bill No.: Summary Actions Committee&nbspVotes Floor&nbspVotes Memo Text LFIN ' +
+    'A00025 Summary: BILL NO A00025 SPONSOR Magnarelli A00025 Text: STATE OF NEW YORK 25 2027-2028 Regular Sessions IN ASSEMBLY AN ACT to amend the tax law ' +
+    'THE PEOPLE OF THE STATE OF NEW YORK, REPRESENTED IN SENATE AND ASSEMBLY, DO ENACT AS FOLLOWS: Section 1. Article 21 is REPEALED. Go to top'
+  const cases = [
+    ...[LA_PAGE, UT_PAGE, KY_PAGE, CO_PAGE, ND_PAGE, MO_PAGE].map(t => [t, false]),
+    [NY_BILL, true],
+    ['A RESOLUTION honoring the girls soccer team. WHEREAS, the team won; now, therefore, be it Resolved by the Senate that the team is honored.', true],
+    ['A bill to amend 1949 PA 300, entitled "Michigan vehicle code," by amending section 16. The People of the State of Michigan enact: Sec. 16. "Driver" means a person.', true],
+    ['B E IT FURTHER, HEREBY ENACTED by the Legislature of West Virginia: Article 5. School personnel may appeal a decision of the county board to the state.', true],
+    ['The General Assembly of the Commonwealth of Pennsylvania hereby enacts as follows: The act of March 10, 1949, known as the Public School Code, is amended.', true],
+    ['S ECTION 1. Chapter 71 of the General Laws is amended by inserting the following section after section 98, relating to school lunches for all students.', true],
+  ]
+  for (const [text, isBill] of cases) {
+    assert.equal(hasBillWording(text), isBill, text.slice(0, 60))
+    const rows = bills('ZA', 1)
+    stubFetch({ rows, links: () => [html('page.test')], hosts: { 'page.test': () => new Response(`<html><body><p>${text}</p></body></html>`) } })
+    await backfill(rows)
+    assert.equal(rows[0].full_text !== null, isBill, text.slice(0, 60))
+    if (!isBill) assert.match(rows[0].text_fetch_last_error, /not bill text page\.test/)
+  }
+
+  for (const s of ['LA', 'CO', 'KY', 'ND']) assert.equal(URL_SYNTHESIZERS[s], undefined, s)
+  const at = (state, bill_type, bill_number, session) => URL_SYNTHESIZERS[state]({ bill_type, bill_number, session })
+  assert.deepEqual(at('UT', 'hb', 100, '2027 General Session'), ['https://le.utah.gov/Session/2027/bills/introduced/HB0100.pdf'])
+  assert.deepEqual(at('MO', 'hb', 2000, '2027 Regular Session'), [])
+  assert.deepEqual(at('MO', 'sb', 1, '2027 Regular Session'), ['https://www.senate.mo.gov/27info/pdf-bill/intro/SB1.pdf'])
 }
 
 process.stdout.write('text backfill: all checks passed\n')
