@@ -1422,17 +1422,19 @@ registerSitemapRoutes(app, { supabase, getCache, setCache })
 // Serves bots (only) a server-rendered /render/bill/* page with per-bill meta,
 // JSON-LD, and the official summary. A Vercel rewrite routes bot user-agents
 // for /bill/* here; humans stay on the static SPA untouched.
+// The LegiScan bill we already hold, if any. Never a LegiScan call.
+async function heldLegiscanBill(legiscanId) {
+  const key = `bill-ls-${legiscanId}`
+  return (getCache(key) || (await getBillCacheFromSupabase(key))?.bill_data)?.bill
+}
 registerBillRenderRoutes(app, {
   supabase, getCache, setCache,
   resolveFederalSummary: (row, ids) => resolveFederalSummary(row, ids),
   confirmFederalBill: createFederalBillCheck({ apiKey: CONGRESS_API_KEY, getCache, setCache }),
   // The page readers see takes a state bill's description from its LegiScan
   // detail when our row has none. Same source here, but only copies we hold.
-  cachedStateDescription: async (legiscanId) => {
-    const key = `bill-ls-${legiscanId}`
-    const data = getCache(key) || (await getBillCacheFromSupabase(key))?.bill_data
-    return String(data?.bill?.description || '')
-  },
+  cachedStateDescription: async (legiscanId) => String((await heldLegiscanBill(legiscanId))?.description || ''),
+  cachedStateTitle: async (legiscanId) => String((await heldLegiscanBill(legiscanId))?.title || ''),
 })
 
 // ─── SEO: programmatic topic landing pages ──────────────────────────────────

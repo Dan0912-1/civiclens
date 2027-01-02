@@ -124,6 +124,18 @@ await test('LegiScan-only links are never 404', async () => {
   }
 })
 
+await test('LegiScan-only page: noindex, no canonical, standard image, held title', async () => {
+  const deps = { supabase: none, congress: missing, cachedStateTitle: async (id) => (id === '42' ? 'An Act About Parks' : '') }
+  const r = await get('/render/bill/0/hb/123?legiscan_id=42', deps)
+  assert.equal(r.status, 200)
+  assert.match(r.html, /HB 123: An Act About Parks/); assert.match(r.html, /noindex/)
+  assert.doesNotMatch(r.html, /canonical|\/og\/bill|United States/)
+  assert.match(r.html, /og:image" content="https:\/\/capitolkey\.org\/og-image\.png"/)
+  assert.match(r.html, /og:url" content="[^"]*\/bill\/0\/hb\/123\?legiscan_id=42"/)
+  const bare = await get('/render/bill/0/hb/123', deps)
+  assert.match(bare.html, /noindex/); assert.doesNotMatch(bare.html, /canonical|Status:/)
+})
+
 const stateRow = { jurisdiction: 'CT', bill_type: 'hb', bill_number: 5477, session: '2026', title: 'An Act Concerning Tests', legiscan_bill_id: 7 }
 await test('state: description from the cached detail when our row has none', async () => {
   const r = await get('/render/states/ct/2026/hb/5477', { supabase: db({ data: [stateRow], error: null }), description: 'To require more tests.' })

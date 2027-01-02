@@ -110,12 +110,15 @@ function congressOrdinal(congress) {
 }
 
 // Build the bot-facing HTML for one bill. `bill` may be null (unknown bill).
-export function renderBillHtml({ congress, type, number, bill }) {
+// `legiscanId` is set for a LegiScan-only link (/bill/0/...?legiscan_id=): the
+// address without the id opens nothing, so there is no canonical to give.
+export function renderBillHtml({ congress, type, number, bill, legiscanId = null }) {
   const lcType = String(type).toLowerCase()
-  const canonical = `${SITE_URL}/bill/${congress}/${lcType}/${number}`
+  const legacy = legiscanId !== null
+  const canonical = `${SITE_URL}/bill/${congress}/${lcType}/${number}${legiscanId ? `?legiscan_id=${legiscanId}` : ''}`
   // A bill that isn't in our table: the app can't open it the way it opens
   // ours, so search engines are asked to leave the page out.
-  const robots = bill?.outsideTable ? '<meta name="robots" content="noindex" />\n' : ''
+  const robots = legacy || bill?.outsideTable ? '<meta name="robots" content="noindex" />\n' : ''
   const label = billLabel(type, number)
   const ordinal = congressOrdinal(congress)
   const rawTitle = (bill?.title || '').trim()
@@ -139,14 +142,14 @@ export function renderBillHtml({ congress, type, number, bill }) {
     ? clamp(summary, 155)
     : `${label}${ordinal ? `, ${ordinal},` : ''} explained in plain language: what it does, where it stands, and how it could affect you. Nonpartisan and free to read.`
 
-  const ogImage = `${SITE_URL}/og/bill/${congress}/${lcType}/${number}`
+  const ogImage = legacy ? `${SITE_URL}/og-image.png` : `${SITE_URL}/og/bill/${congress}/${lcType}/${number}`
 
   const legislation = {
     '@type': 'Legislation',
     name: rawTitle || label,
     legislationIdentifier: label,
     legislationType: 'Bill',
-    legislationJurisdiction: 'United States',
+    ...(legacy ? {} : { legislationJurisdiction: 'United States' }),
     url: canonical,
   }
   const legislationDate = pastActionDate(bill?.latest_action, bill?.latest_action_date)
@@ -185,8 +188,7 @@ export function renderBillHtml({ congress, type, number, bill }) {
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>${htmlEscape(pageTitle)}</title>
 <meta name="description" content="${htmlEscape(metaDesc)}" />
-${robots}<link rel="canonical" href="${canonical}" />
-<meta property="og:type" content="article" />
+${robots}${legacy ? '' : `<link rel="canonical" href="${canonical}" />\n`}<meta property="og:type" content="article" />
 <meta property="og:site_name" content="CapitolKey" />
 <meta property="og:title" content="${htmlEscape(titleText)}" />
 <meta property="og:description" content="${htmlEscape(metaDesc)}" />
@@ -415,10 +417,12 @@ ${body.join('\n')}
 //                         detail we already hold, or ''. It must never call
 //                         LegiScan: crawlers visit far more bills than the
 //                         monthly quota allows.
+//   cachedStateTitle(legiscanId)  the title from the same held copy
 export function registerBillRenderRoutes(app, {
   supabase, getCache, setCache, resolveFederalSummary = null,
   confirmFederalBill = async () => ({ exists: null }),
   cachedStateDescription = async () => '',
+  cachedStateTitle = async () => '',
 }) {
   if (!app) return
 
@@ -438,7 +442,10 @@ export function registerBillRenderRoutes(app, {
       return sendMissing(res)
     }
 
-    const cacheKey = `render-bill-${congress}-${type.toLowerCase()}-${number}`
+    // '' for a LegiScan-only link without a usable id.
+    const asked = String(req.query.legiscan_id || '')
+    const legiscanId = legacyId ? (/^\d+$/.test(asked) ? asked : '') : null
+    const cacheKey = `render-bill-${congress}-${type.toLowerCase()}-${number}${legiscanId ? `-ls${legiscanId}` : ''}`
     try {
       let html = getCache(cacheKey)
       if (!html) {
@@ -449,14 +456,19 @@ export function registerBillRenderRoutes(app, {
           if (exists !== true) return sendTryLater(res, renderBillHtml({ congress, type, number, bill: null }))
           bill = { title, latest_action: latestAction, latest_action_date: actionDate, outsideTable: true }
         }
-        html = renderBillHtml({ congress, type, number, bill })
-        setCache(cacheKey, html, RENDER_TTL)
+        if (!bill && legiscanId) {
+          const title = await cachedStateTitle(legiscanId).catch(() => '')
+          if (title) bill = { title, outsideTable: true }
+        }
+        html = renderBillHtml({ congress, type, number, bill, legiscanId })
+        // A title we don't hold yet can arrive once someone opens the bill.
+        setCache(cacheKey, html, legiscanId && !bill ? CONFIRM_TTL : RENDER_TTL)
       }
       res.set('Cache-Control', 'public, max-age=3600, s-maxage=21600')
       res.send(html)
     } catch (e) {
       console.error('[render] error:', e.message)
-      sendTryLater(res, renderBillHtml({ congress, type, number, bill: null }))
+      sendTryLater(res, renderBillHtml({ congress, type, number, bill: null, legiscanId }))
     }
   })
 
