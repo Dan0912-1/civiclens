@@ -179,6 +179,8 @@ const NOT_PLURALS = new Set(['news', 'aids'])
 // Longer stems stay substrings, so "care" still finds "healthcare".
 const WHOLE_WORD_MAX = 2
 const WORD_START_MAX = 3
+// Compound words a word-start match misses: "gun" also means "handgun".
+const COMPOUND_PREFIXES = { gun: '(hand|shot|machine)?' }
 
 // "guns" → "gun", "taxes" → "tax", "women's" → "women". Longer stems match as
 // substrings, so trimming an ending only ever widens them.
@@ -193,7 +195,8 @@ function singular(word) {
 /**
  * The words of a keyword query to match on: { stem, pattern }. `pattern` is
  * null for a plain substring match, else a regular expression body that matches
- * the stem as a whole word (optionally plural) or at the start of a word. It
+ * the stem as a whole word (optionally plural) or at the start of a word (or of
+ * a listed compound). It
  * uses Postgres's \y word boundary; every metacharacter from the query is
  * escaped.
  */
@@ -208,7 +211,7 @@ export function keywordTerms(query) {
     const stem = singular(word)
     if (stem.length > WORD_START_MAX) return { stem, pattern: null }
     const escaped = stem.replace(/[\\^$.*+?()[\]{}|-]/g, '\\$&')
-    if (stem.length > WHOLE_WORD_MAX) return { stem, pattern: `\\y${escaped}` }
+    if (stem.length > WHOLE_WORD_MAX) return { stem, pattern: `\\y${COMPOUND_PREFIXES[stem] || ''}${escaped}` }
     return { stem, pattern: `\\y${escaped}s?\\y` }
   })
 }

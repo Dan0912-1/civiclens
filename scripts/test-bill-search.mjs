@@ -161,7 +161,19 @@ assert.deepEqual(
 // Short words match whole words (plural allowed); long ones as substrings.
 const pg = (q) => keywordTerms(q).map((t) => t.pattern)
 assert.deepEqual(pg('AI'), ['\\yais?\\y'])
-assert.deepEqual(pg('guns'), ['\\ygun'])
+assert.deepEqual(pg('guns'), ['\\y(hand|shot|machine)?gun'])
+// "gun" finds its compounds, and still nothing that merely contains the letters.
+{
+  const [gun] = keywordTerms('gun')
+  const re = new RegExp(gun.pattern.replaceAll('\\y', '\\b'), 'i')
+  for (const hit of ['Gun safety', 'guns', 'gunshot', 'Handgun Permits', 'handguns', 'shotgun', 'machinegun', 'machine gun']) assert.match(hit, re, hit)
+  for (const miss of ['Burgundy', 'begun', 'Shogun', 'firearm']) assert.doesNotMatch(miss, re, miss)
+  assert.equal(termFilter(gun), 'title.imatch."\\\\y(hand|shot|machine)?gun",description.imatch."\\\\y(hand|shot|machine)?gun"')
+}
+assert.deepEqual(
+  [{ title: 'Budget' }, { title: 'Handgun Permits Act' }].sort(compareKeywordHits('gun')).map((b) => b.title),
+  ['Handgun Permits Act', 'Budget'],
+)
 assert.deepEqual(keywordTerms('firearms taxes classes news').map((t) => t.stem), ['firearm', 'tax', 'class', 'news'])
 assert.deepEqual(keywordTerms('the Act of a bill for schools').map((t) => t.stem), ['school'])
 assert.deepEqual(keywordTerms('act').map((t) => t.stem), ['act'], 'only stopwords: still a filter')
@@ -190,6 +202,10 @@ for (const [type, want] of [['s', 'Senate'], ['sf', 'Senate'], ['jrs', 'Senate']
   assert.equal(chamberFromBillType(type, 'VT'), want, type)
 }
 assert.equal(chamberFromBillType('lb', 'NE'), null)
+// The feed uses the same rule for federal rows with no stored chamber.
+for (const [type, want] of [['s', 'Senate'], ['sjres', 'Senate'], ['sconres', 'Senate'], ['hr', 'House'], ['hjres', 'House'], ['hconres', 'House']]) {
+  assert.equal(chamberFromBillType(type, 'US'), want, type)
+}
 const browseCalls = async (raw) => {
   const calls = fakeDb({ data: [], error: null, count: 0 })
   await browseBills(calls, parseBrowseParams(raw).params)

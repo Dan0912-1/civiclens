@@ -1,0 +1,258 @@
+#!/usr/bin/env node
+// The nightly state-text backfill (api/billSync.js) must not wait on the same
+// unreachable legislature host, or ask a spent Open States quota, bill after
+// bill. In-memory bills table and a stubbed fetch: no database, no network
+// (one case talks to a server on 127.0.0.1).
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { backfillStateTexts, fetchBillText, runDailySync, URL_SYNTHESIZERS } from '../api/billSync.js'
+
+process.env.OPENSTATES_API_KEY = 'test-key'
+delete process.env.LEGISCAN_API_KEY
+console.log = () => {}
+console.error = () => {}
+
+// States with no URL synthesizer go straight to Open States.
+for (const s of ['ZA', 'ZB', 'ZC']) assert.equal(URL_SYNTHESIZERS[s], undefined)
+
+// Only the query-builder calls the backfill makes.
+function fakeDb(rows) {
+  const db = { rows }
+  db.from = table => {
+    assert.equal(table, 'bills')
+    const filters = [], orders = []
+    let patch = null, range = null
+    const run = () => {
+      let hit = rows.filter(r => filters.every(f => f(r)))
+      if (patch) for (const r of hit) Object.assign(r, patch)
+      hit = [...hit].sort((a, b) => {
+        for (const [c, asc] of orders) if (a[c] !== b[c]) return (a[c] < b[c] ? -1 : 1) * (asc ? 1 : -1)
+        return 0
+      })
+      if (range) hit = hit.slice(range[0], range[1] + 1)
+      return { data: hit.map(r => ({ ...r })), error: null }
+    }
+    const q = {
+      select() { return q },
+      update(p) { patch = p; return q },
+      eq(c, v) { filters.push(r => r[c] === v); return q },
+      is(c, v) { filters.push(r => (r[c] ?? null) === v); return q },
+      not(c, op, v) { assert.deepEqual([op, v], ['is', null]); filters.push(r => r[c] != null); return q },
+      order(c, { ascending }) { orders.push([c, ascending]); return q },
+      range(a, b) { range = [a, b]; return q },
+      async maybeSingle() { const { data, error } = run(); return { data: data[0] ?? null, error } },
+      then(ok, fail) { return Promise.resolve().then(run).then(ok, fail) },
+    }
+    return q
+  }
+  return db
+}
+
+// Rows come back in the order they are made (updated_at descending).
+let nextId = 1
+const bill = (jurisdiction, over = {}) => {
+  const id = nextId++
+  return {
+    id, openstates_id: `ocd-bill/${id}`, jurisdiction, bill_type: 'hb', bill_number: id, session: '2025',
+    source: 'openstates', title: `Bill ${id}`, subjects: [], topics: ['education'], full_text: null,
+    text_fetch_attempts: 0, text_fetch_last_at: null, updated_at: 1e6 - id, ...over,
+  }
+}
+const bills = (jurisdiction, n) => Array.from({ length: n }, () => bill(jurisdiction))
+const untouched = b => b.full_text === null && b.text_fetch_attempts === 0 && b.text_fetch_last_at === null
+
+const BILL_TEXT = `<html><body><p>${'Be it enacted by the legislature. '.repeat(20)}</p></body></html>`
+const page = () => new Response(BILL_TEXT, { headers: { 'content-type': 'text/html' } })
+const connectTimeout = () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }) }
+const pdf = host => ({ url: `https://${host}/bill.pdf`, mediaType: 'application/pdf' })
+const html = host => ({ url: `https://${host}/bill.htm`, mediaType: 'text/html' })
+
+// links(bill) → one version's links; hosts: host → () => Response or throw.
+// gql / rest override the two Open States answers.
+function stubFetch({ rows, links = () => [], hosts = {}, gql, rest }) {
+  const calls = { gql: 0, rest: 0, restIds: [], host: {} }
+  const versions = id => [{ links: links(rows.find(r => r.openstates_id === id)) }]
+  globalThis.fetch = async (url, opts) => {
+    const u = new URL(url)
+    if (u.host === 'openstates.org') {
+      calls.gql++
+      const id = opts.body.match(/ocd-bill\/\d+/)[0]
+      return gql ? gql(id) : Response.json({ data: { bill: { versions: versions(id) } } })
+    }
+    if (u.host === 'v3.openstates.org') {
+      calls.rest++
+      const id = decodeURIComponent(u.pathname.split('/bills/')[1])
+      calls.restIds.push(id)
+      return rest ? rest(id) : Response.json({ versions: versions(id) })
+    }
+    calls.host[u.host] = (calls.host[u.host] || 0) + 1
+    assert.ok(hosts[u.host], `unexpected fetch: ${url}`)
+    return hosts[u.host](url)
+  }
+  return calls
+}
+const HOSTS = { 'dead.test': connectTimeout, 'ok.test': page }
+const byState = b => [html(b.jurisdiction === 'ZA' ? 'dead.test' : 'ok.test')]
+const backfill = (rows, options = {}) => backfillStateTexts(fakeDb(rows), 'test-key', { limit: 100, pauseMs: 0, ...options })
+
+// Dead host: three failures in all, then the rest of the state costs nothing.
+{
+  const rows = [...bills('ZA', 10), ...bills('ZB', 3)]
+  const calls = stubFetch({ rows, links: byState, hosts: HOSTS })
+  const r = await backfill(rows)
+  assert.equal(calls.host['dead.test'], 3)
+  // Bill 1 tries the link twice (GraphQL, then REST); bill 2 trips the host.
+  assert.equal(calls.gql, 2 + 3)
+  assert.equal(calls.rest, 2)
+  assert.deepEqual(rows.slice(0, 2).map(b => b.text_fetch_attempts), [1, 1])
+  assert.match(rows[0].text_fetch_last_error, /UND_ERR_CONNECT_TIMEOUT dead\.test/)
+  assert.match(rows[1].text_fetch_last_error, /skipped dead\.test \(unreachable this run\)/)
+  assert.ok(rows.slice(2, 10).every(untouched))
+  assert.ok(rows.slice(10).every(b => b.full_text?.includes('Be it enacted')))
+  assert.deepEqual(r, { synced: 3, calls: 5, rateLimited: false, skippedDeadHost: 8, skippedRestSpent: 0, stoppedForTime: false })
+
+  // Nothing is remembered between runs.
+  const again = stubFetch({ rows, links: byState, hosts: HOSTS })
+  await backfill(rows)
+  assert.equal(again.host['dead.test'], 3)
+}
+
+// Skipped bills don't use up the limit; tried ones do.
+{
+  const rows = [...bills('ZA', 10), ...bills('ZB', 5)]
+  stubFetch({ rows, links: byState, hosts: HOSTS })
+  const r = await backfill(rows, { limit: 5 })
+  assert.equal(r.calls, 5)
+  assert.equal(r.synced, 3)
+  assert.equal(r.skippedDeadHost, 8)
+  assert.ok(rows.slice(13).every(untouched))
+}
+
+// An error page is still an answer: it resets the count and never trips a host.
+{
+  const rows = bills('ZA', 4)
+  let n = 0
+  const calls = stubFetch({
+    rows, links: () => [html('flaky.test')],
+    hosts: { 'flaky.test': () => (++n % 3 === 0 ? new Response('no', { status: 503 }) : connectTimeout()) },
+  })
+  const r = await backfill(rows)
+  assert.equal(calls.host['flaky.test'], 8)
+  assert.equal(r.skippedDeadHost, 0)
+  assert.ok(rows.every(b => b.text_fetch_attempts === 1))
+}
+
+// Headers followed by a stalled body is not an answer.
+{
+  const rows = bills('ZA', 5)
+  const stalled = () => new Response(new ReadableStream({ start(c) { c.error(new DOMException('timed out', 'TimeoutError')) } }))
+  const calls = stubFetch({ rows, links: () => [html('stall.test')], hosts: { 'stall.test': stalled } })
+  await backfill(rows)
+  assert.equal(calls.host['stall.test'], 3)
+}
+
+// One dead link among good ones: the state keeps going, without the dead host.
+{
+  const rows = bills('ZA', 6)
+  const calls = stubFetch({ rows, links: () => [pdf('dead.test'), html('ok.test')], hosts: HOSTS })
+  const r = await backfill(rows)
+  assert.equal(r.synced, 6)
+  assert.equal(r.skippedDeadHost, 0)
+  assert.equal(calls.host['dead.test'], 3)
+}
+
+// Loose-TLS retry: an HTTP error is an answer, a refused connection isn't.
+{
+  const certError = () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'CERT_HAS_EXPIRED' } }) }
+  const server = createServer((req, res) => { res.statusCode = 404; res.end() })
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok))
+  const host = `127.0.0.1:${server.address().port}`
+  const links = () => [{ url: `http://${host}/bill.htm`, mediaType: 'text/html' }]
+
+  let rows = bills('ZA', 4)
+  let calls = stubFetch({ rows, links, hosts: { [host]: certError } })
+  await backfill(rows)
+  assert.equal(calls.host[host], 8)
+
+  server.closeAllConnections()
+  await new Promise(ok => server.close(ok))
+  rows = bills('ZA', 4)
+  calls = stubFetch({ rows, links, hosts: { [host]: certError } })
+  await backfill(rows)
+  assert.equal(calls.host[host], 3)
+}
+
+// REST 429: no second REST call, no strike, and states that need REST are skipped.
+{
+  const rows = [...bills('ZA', 4), ...bills('ZC', 3), ...bills('ZB', 3)]
+  const calls = stubFetch({
+    rows, hosts: HOSTS, links: b => (b.jurisdiction === 'ZB' ? [html('ok.test')] : []),
+    rest: () => new Response('', { status: 429 }),
+  })
+  const r = await backfill(rows)
+  assert.deepEqual(calls.restIds, [rows[0].openstates_id])
+  assert.equal(calls.gql, 1 + 1 + 3)
+  assert.equal(r.skippedRestSpent, 3 + 2)
+  assert.equal(r.skippedDeadHost, 0)
+  assert.equal(r.synced, 3)
+  assert.equal(r.rateLimited, false)
+  assert.ok(rows.slice(0, 7).every(untouched))
+}
+
+// GraphQL 429 on top of a spent REST quota still ends the run.
+{
+  const rows = [bill('ZA'), bill('ZB'), bill('ZC')]
+  const calls = stubFetch({
+    rows,
+    gql: id => (id === rows[0].openstates_id ? Response.json({ data: { bill: { versions: [] } } }) : new Response('', { status: 429 })),
+    rest: () => new Response('', { status: 429 }),
+  })
+  const r = await backfill(rows)
+  assert.equal(r.rateLimited, true)
+  assert.equal(calls.rest, 1)
+  assert.equal(calls.gql, 2)
+  assert.ok(rows.every(untouched))
+}
+
+// maxMs stops the loop between bills.
+{
+  const rows = bills('ZB', 20)
+  const calls = stubFetch({
+    rows, links: byState,
+    hosts: { 'ok.test': async () => { await new Promise(ok => setTimeout(ok, 30)); return page() } },
+  })
+  const r = await backfill(rows, { maxMs: 50 })
+  assert.equal(r.stoppedForTime, true)
+  assert.ok(r.synced >= 1 && r.synced < 20, `synced ${r.synced}`)
+  assert.equal(calls.gql, r.synced)
+}
+
+// Without a run context (a student opening a bill) nothing is remembered.
+{
+  const rows = bills('ZA', 5)
+  const calls = stubFetch({ rows, links: byState, hosts: HOSTS })
+  for (const b of rows) assert.equal(await fetchBillText(fakeDb(rows), b, { allowLegiscan: false }), null)
+  assert.equal(calls.host['dead.test'], 10)
+  assert.ok(rows.every(b => b.text_fetch_attempts === 1))
+
+  const spent = stubFetch({ rows, rest: () => new Response('', { status: 429 }) })
+  for (const b of rows) assert.equal(await fetchBillText(fakeDb(rows), b), null)
+  assert.equal(spent.rest, 5)
+  assert.ok(rows.every(b => b.text_fetch_attempts === 1))
+
+  const [good] = bills('ZB', 1)
+  stubFetch({ rows: [good], links: byState, hosts: HOSTS })
+  assert.match(await fetchBillText(fakeDb([good]), good), /Be it enacted/)
+  assert.match(good.full_text, /Be it enacted/)
+}
+
+// The nightly sync reports how long each phase took, even one that fails.
+{
+  globalThis.fetch = async () => new Response('', { status: 500 })
+  const r = await runDailySync({ from() { throw new Error('db down') } }, { openStatesApiKey: 'test-key', states: [] })
+  assert.deepEqual(Object.keys(r.phaseMs), ['openstates', 'stateTexts'])
+  assert.ok(Object.values(r.phaseMs).every(Number.isFinite))
+  assert.deepEqual(r.stateTexts, { error: 'db down' })
+}
+
+process.stdout.write('text backfill: all checks passed\n')

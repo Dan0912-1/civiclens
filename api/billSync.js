@@ -14,6 +14,7 @@ import { extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale 
 import { latestCongressSummary, cleanSummaryText } from './crsFreshness.js'
 import { loadPDFParse } from './pdfLoader.js'
 import { legiscanFetch, legiscanBackgroundAllowed } from './legiscanClient.js'
+import { federalBillUrl } from './civicLinks.js'
 import { shouldPollStateTonight } from './legiscanBudget.js'
 import { normalizeStatus, laterStage } from './billStatus.js'
 
@@ -346,7 +347,7 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
         latest_action: bill.latestAction?.text || null,
         latest_action_date: bill.latestAction?.actionDate || null,
         origin_chamber: bill.originChamber || null,
-        url: bill.url || `https://www.congress.gov/bill/${congress}th-congress/${billType === 's' ? 'senate' : 'house'}-bill/${billNumber}`,
+        url: bill.url || federalBillUrl(congress, billType, billNumber),
         subjects: bill.subjects?.legislativeSubjects?.map(s => s.name) || [],
         topics: classifyTopics(
           [bill.policyArea?.name, ...(bill.subjects?.legislativeSubjects?.map(s => s.name) || [])].filter(Boolean),
@@ -1247,7 +1248,12 @@ async function runDailySync(supabase, config) {
   // when the 120th Congress convenes on 2027-01-03.
   const { congressApiKey, openStatesApiKey, legiscanApiKey, states, congress, previousCongress, alsoPollLegiscanStates = [] } = config
   const startTime = Date.now()
-  const results = {}
+  const results = { phaseMs: {} }
+  // Records how long each phase took (also when it throws), under its result key.
+  const timed = async (phase, work) => {
+    const phaseStart = Date.now()
+    try { return await work } finally { results.phaseMs[phase] = Date.now() - phaseStart }
+  }
 
   console.log('[sync] ═══════════════════════════════════════════════')
   console.log('[sync] Daily bill sync starting at', new Date().toISOString())
@@ -1256,7 +1262,7 @@ async function runDailySync(supabase, config) {
   // Phase 1: Federal metadata + text (Congress.gov — unlimited)
   if (congressApiKey) {
     try {
-      results.congress = await syncCongressGov(supabase, congressApiKey, congress ? { congress } : {})
+      results.congress = await timed('congress', syncCongressGov(supabase, congressApiKey, congress ? { congress } : {}))
     } catch (err) {
       console.error('[sync] Congress.gov sync failed:', err.message)
       results.congress = { error: err.message }
@@ -1266,7 +1272,7 @@ async function runDailySync(supabase, config) {
     // and listing only the new Congress would never revisit them.
     if (previousCongress) {
       try {
-        results.previousCongress = await syncCongressGov(supabase, congressApiKey, { congress: previousCongress, metadataOnly: true })
+        results.previousCongress = await timed('previousCongress', syncCongressGov(supabase, congressApiKey, { congress: previousCongress, metadataOnly: true }))
       } catch (err) {
         console.error('[sync] Previous-Congress sync failed:', err.message)
         results.previousCongress = { error: err.message }
@@ -1277,7 +1283,7 @@ async function runDailySync(supabase, config) {
   // Phase 2: State metadata (Open States)
   if (openStatesApiKey) {
     try {
-      results.openstates = await syncOpenStates(supabase, openStatesApiKey, { states })
+      results.openstates = await timed('openstates', syncOpenStates(supabase, openStatesApiKey, { states }))
     } catch (err) {
       console.error('[sync] Open States sync failed:', err.message)
       results.openstates = { error: err.message }
@@ -1316,7 +1322,7 @@ async function runDailySync(supabase, config) {
         lsStates = all.filter(s => alsoPollLegiscanStates.includes(s) || shouldPollStateTonight(s, now, { backgroundAllowed }))
         console.log(`[legiscan-catalog] Polling ${lsStates.length} of ${all.length} jurisdictions tonight${backgroundAllowed ? '' : ' (budget guard on: in-session states only)'}`)
       }
-      results.legiscanCatalog = await syncLegiScanCatalog(supabase, legiscanApiKey, { states: lsStates })
+      results.legiscanCatalog = await timed('legiscanCatalog', syncLegiScanCatalog(supabase, legiscanApiKey, { states: lsStates }))
     } catch (err) {
       console.error('[sync] LegiScan catalog sync failed:', err.message)
       results.legiscanCatalog = { error: err.message }
@@ -1332,8 +1338,10 @@ async function runDailySync(supabase, config) {
     // Open States returns 429 (see OpenStatesRateLimitError handling) — so
     // on light-Phase-2 days we capture the extra headroom, and on heavy
     // days we stop cleanly without scoring false strikes against bills.
+    // The 2-hour budget keeps slow legislature sites from holding up the
+    // steps that run after this sync.
     try {
-      results.stateTexts = await backfillStateTexts(supabase, openStatesApiKey, { limit: 3000 })
+      results.stateTexts = await timed('stateTexts', backfillStateTexts(supabase, openStatesApiKey, { limit: 3000, maxMs: 2 * 60 * 60 * 1000 }))
     } catch (err) {
       console.error('[sync] State text backfill failed:', err.message)
       results.stateTexts = { error: err.message }
@@ -1430,7 +1438,7 @@ async function fetchVersionsREST(openstatesId, apiKey) {
 // Walk a versions[] array newest-first (OS returns them newest at index 0),
 // try PDF link then HTML for each version, return first extracted text that
 // clears the 100-char minimum. Returns { text, format, url } or null.
-async function walkVersionsAndExtract(versions, label, diag = null) {
+async function walkVersionsAndExtract(versions, label, diag = null, run = null) {
   for (let i = versions.length - 1; i >= 0; i--) {
     const links = versions[i].links || []
     const pdfLink = links.find(l => l.mediaType === 'application/pdf' || l.media_type === 'application/pdf' || /\.pdf(\?|$)/i.test(l.url || ''))
@@ -1441,7 +1449,7 @@ async function walkVersionsAndExtract(versions, label, diag = null) {
       htmlLink ? { url: htmlLink.url, format: 'html' } : null,
     ]) {
       if (!attempt) continue
-      const text = await fetchAndExtract(attempt.url, attempt.format, diag)
+      const text = await fetchAndExtract(attempt.url, attempt.format, diag, run)
       if (text && text.length >= 100) return { text, format: attempt.format, url: attempt.url }
     }
   }
@@ -2194,8 +2202,11 @@ const URL_SYNTHESIZERS = {
 
 // allowLegiscan: false skips the LegiScan API fallback (two metered calls
 // plus a 1.5s pause). Ask passes it, since it fetches on a reader's request.
-async function fetchBillText(supabase, bill, { allowLegiscan = true } = {}) {
+// run: backfillStateTexts' per-run memory (see createTextRun). Nobody else
+// passes one, and without it every host and quota is tried afresh.
+async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null } = {}) {
   if (!bill || bill.full_text) return bill.full_text || null
+  if (run) run.jurisdiction = bill.jurisdiction
 
   // Gate: we can proceed if any of these paths is viable:
   //   - Synthesizer (URL built from metadata — zero external quota)
@@ -2230,7 +2241,7 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true } = {}) {
   if (synthesizer) {
     const synthUrls = synthesizer(bill)
     for (const url of synthUrls) {
-      const text = await fetchAndExtract(url, 'pdf', diag)
+      const text = await fetchAndExtract(url, 'pdf', diag, run)
       if (text && text.length >= 100) {
         const wordCount = text.split(/\s+/).length
         console.log(`[fetchBillText] Extracted ${wordCount} words (pdf, via synth) for ${label}`)
@@ -2355,16 +2366,20 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true } = {}) {
     // Attempt 1: GraphQL
     const gql = await fetchVersionsGraphQL(bill.openstates_id, apiKey)
     if (gql.versions?.length) {
-      result = await walkVersionsAndExtract(gql.versions, label, diag)
+      result = await walkVersionsAndExtract(gql.versions, label, diag, run)
       if (result) usedSource = 'graphql'
     }
 
     // Attempt 2: REST fallback, when GraphQL produced nothing usable
     if (!result) {
       const reason = gql.rateLimited ? '429' : (gql.error || `${gql.versions?.length || 0} versions produced no text`)
-      console.log(`[fetchBillText] GraphQL insufficient for ${label} (${reason}), trying REST`)
-      const rest = await fetchVersionsREST(bill.openstates_id, apiKey)
+      console.log(`[fetchBillText] GraphQL insufficient for ${label} (${reason}), ${run?.restSpent ? 'REST already spent' : 'trying REST'}`)
+      const rest = run?.restSpent ? { rateLimited: true } : await fetchVersionsREST(bill.openstates_id, apiKey)
       if (rest.rateLimited) {
+        if (run) {
+          run.restSpent = true
+          run.restSpentStates.add(bill.jurisdiction)
+        }
         // Both GraphQL and REST rate-limited = both daily quotas spent.
         // Bubble up to stop the backfill loop; today's bill keeps its
         // attempt counter untouched so tomorrow's run picks it up fresh.
@@ -2377,7 +2392,7 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true } = {}) {
         return null
       }
       if (rest.versions?.length) {
-        result = await walkVersionsAndExtract(rest.versions, label, diag)
+        result = await walkVersionsAndExtract(rest.versions, label, diag, run)
         if (result) usedSource = 'rest'
       }
 
@@ -2442,6 +2457,35 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true } = {}) {
   }
 }
 
+// What one backfillStateTexts run has learned, so that it doesn't wait on the
+// same unreachable host, or ask a spent quota, again for every bill.
+const DEAD_HOST_FAILURES = 3
+function createTextRun() {
+  return {
+    jurisdiction: null,         // of the bill being fetched
+    hostFailures: new Map(),    // host → connection failures in a row
+    deadStates: new Set(),      // jurisdictions whose bills point at a dead host
+    restSpent: false,           // Open States REST has answered 429
+    restSpentStates: new Set(), // jurisdictions that need REST
+  }
+}
+
+// Count a fetch that got no usable response from the host (timeout, refused,
+// reset). A host that answers, even with an error, starts again from zero.
+function noteHostResult(run, host, reachable) {
+  if (!run || !host) return
+  if (reachable) {
+    run.hostFailures.delete(host)
+    return
+  }
+  const failures = (run.hostFailures.get(host) || 0) + 1
+  run.hostFailures.set(host, failures)
+  if (failures === DEAD_HOST_FAILURES) {
+    run.deadStates.add(run.jurisdiction)
+    console.log(`[fetchBillText] ${host} unreachable ${failures} times in a row; not trying it again this run`)
+  }
+}
+
 // Fetch a single URL and extract text. Returns null on any failure so the
 // caller can try the next format/version. Falls back to a loose-TLS raw
 // https.get for sites with broken cert chains (CT, MS, etc. — see
@@ -2452,7 +2496,7 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true } = {}) {
 // api.legmt.gov" (a bot-challenge page). Callers fold it into
 // text_fetch_last_error so a host that refuses our server is visible in the
 // DB instead of hiding behind "no parseable version".
-async function fetchAndExtract(url, format, diag = null) {
+async function fetchAndExtract(url, format, diag = null, run = null) {
   // Some legislature hosts serve an obfuscated-JS anti-bot challenge to
   // non-browser clients on the canonical URL, but the older "mirror" host
   // for the same legislature serves the real file directly. Rewrite before
@@ -2465,6 +2509,11 @@ async function fetchAndExtract(url, format, diag = null) {
   )
   let host = ''
   try { host = new URL(url).host } catch { /* malformed link; fetch below fails */ }
+  if (run?.hostFailures.get(host) >= DEAD_HOST_FAILURES) {
+    run.deadStates.add(run.jurisdiction)
+    if (diag) diag.last = `skipped ${host} (unreachable this run)`
+    return null
+  }
   if (diag) diag.last = `no text ${host}`
 
   let body = null
@@ -2482,6 +2531,7 @@ async function fetchAndExtract(url, format, diag = null) {
     })
 
     if (!resp.ok) {
+      noteHostResult(run, host, true)
       console.error(`[fetchBillText] ${format.toUpperCase()} fetch error: ${resp.status} for ${url.slice(0, 100)}`)
       if (diag) diag.last = `HTTP ${resp.status} ${host}`
       return null
@@ -2489,14 +2539,19 @@ async function fetchAndExtract(url, format, diag = null) {
 
     const contentLength = parseInt(resp.headers.get('content-length') || '0', 10)
     if (contentLength && contentLength > MAX_PDF_BYTES) {
+      noteHostResult(run, host, true)
       console.error(`[fetchBillText] ${format.toUpperCase()} too large (${contentLength} bytes) for ${url.slice(0, 100)}`)
       return null
     }
 
     contentType = resp.headers.get('content-type') || ''
     body = Buffer.from(await resp.arrayBuffer())
+    // Only now: a host that sends headers and then stalls is a failure too.
+    noteHostResult(run, host, true)
   } catch (err) {
     if (!isCertError(err)) {
+      // A link fetch can't open at all (ftp:) says nothing about the host.
+      if (/^https?:/i.test(url)) noteHostResult(run, host, false)
       console.error(`[fetchBillText] ${format.toUpperCase()} fetch failed: ${err.message} (${err.cause?.code || 'no-cause'})`)
       if (diag) diag.last = `${err.cause?.code || err.name || 'fetch failed'} ${host}`
       return null
@@ -2508,7 +2563,10 @@ async function fetchAndExtract(url, format, diag = null) {
       const result = await fetchInsecure(url)
       body = result.body
       contentType = result.contentType
+      noteHostResult(run, host, true)
     } catch (innerErr) {
+      // fetchInsecure also rejects on answers it can't use; those aren't outages.
+      noteHostResult(run, host, /^HTTP \d|^response too large/.test(innerErr.message))
       console.error(`[fetchBillText] ${format.toUpperCase()} loose-TLS fallback failed: ${innerErr.message}`)
       return null
     }
@@ -2796,10 +2854,15 @@ async function runStateBackfill(supabase, apiKey, dailyCallBudget = 800) {
 // ─── Batch text fetch for state bills ────────────────────────────────────────
 // Fetches full_text for state bills that don't have it. Runs after daily sync.
 // Limited by Open States API quota.
+//
+// limit counts bills actually tried. Bills skipped because their state's host
+// is unreachable, or needs the spent REST quota, cost nothing: no request, no
+// strike, no timestamp. maxMs (default: none) stops the loop after that long.
 
 async function backfillStateTexts(supabase, apiKey, options = {}) {
-  const { limit: maxBills = 50 } = options
+  const { limit: maxBills = 50, maxMs = null, pauseMs = 500 } = options
   if (!supabase || !apiKey) return { synced: 0, calls: 0 }
+  const startTime = Date.now()
 
   // Cooldown threshold: after 5 consecutive failed attempts, skip the bill
   // for 14 days before trying again. This stops us from burning Open States
@@ -2837,7 +2900,7 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
     const attempts = b.text_fetch_attempts || 0
     if (attempts < COOLDOWN_STRIKES) return true
     return !b.text_fetch_last_at || b.text_fetch_last_at < cooldownCutoff
-  }).slice(0, maxBills)
+  })
 
   if (!needText.length) {
     console.log('[backfill:text] No state bills eligible for text fetch (all in cooldown)')
@@ -2845,18 +2908,45 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
   }
 
   const shelved = candidates.length - needText.length
-  console.log(`[backfill:text] Fetching text for ${needText.length} state bills (${shelved} shelved in cooldown)`)
+  console.log(`[backfill:text] Fetching text for up to ${Math.min(maxBills, needText.length)} of ${needText.length} eligible state bills (${shelved} shelved in cooldown)`)
   let synced = 0
   let calls = 0
   let rateLimited = false
+  let attempted = 0
+  let skippedDeadHost = 0
+  let skippedRestSpent = 0
+  let stoppedForTime = false
+  const run = createTextRun()
+  const loggedSkips = new Set()
 
   for (const bill of needText) {
+    if (attempted >= maxBills) break
+    if (maxMs != null && Date.now() - startTime >= maxMs) {
+      console.log(`[backfill:text] Time budget of ${Math.round(maxMs / 60000)} min used; stopping with ${synced} fetched`)
+      stoppedForTime = true
+      break
+    }
+    const deadHost = run.deadStates.has(bill.jurisdiction)
+    if (deadHost || run.restSpentStates.has(bill.jurisdiction)) {
+      if (deadHost) skippedDeadHost++
+      else skippedRestSpent++
+      if (!loggedSkips.has(bill.jurisdiction)) {
+        loggedSkips.add(bill.jurisdiction)
+        console.log(`[backfill:text] Skipping the rest of ${bill.jurisdiction} this run (${deadHost ? 'host unreachable' : 'needs REST, quota spent'})`)
+      }
+      continue
+    }
+    attempted++
     try {
-      const text = await fetchBillText(supabase, bill)
+      const text = await fetchBillText(supabase, bill, { run })
       calls++ // Each fetchBillText uses 1 Open States API call
-      if (text) synced++
+      if (text) {
+        synced++
+        // The text came from another host, so this state is still worth trying.
+        run.deadStates.delete(bill.jurisdiction)
+      }
       // Rate limit: 500ms between calls (GraphQL limit is 2 req/sec)
-      await sleep(500)
+      await sleep(pauseMs)
     } catch (err) {
       if (err instanceof OpenStatesRateLimitError) {
         // Daily quota exhausted — stop now. Remaining bills keep their
@@ -2869,8 +2959,8 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
     }
   }
 
-  console.log(`[backfill:text] Done: ${synced}/${needText.length} texts fetched, ${calls} API calls${rateLimited ? ' (rate-limited)' : ''}`)
-  return { synced, calls, rateLimited }
+  console.log(`[backfill:text] Done: ${synced}/${attempted} texts fetched, ${calls} API calls, skipped ${skippedDeadHost} (dead host) + ${skippedRestSpent} (REST spent)${rateLimited ? ' (rate-limited)' : ''}`)
+  return { synced, calls, rateLimited, skippedDeadHost, skippedRestSpent, stoppedForTime }
 }
 
 // ─── Change-hash refresh: catch amendments on hot bills ─────────────────────

@@ -21,6 +21,8 @@
 
 import { createClient } from '@supabase/supabase-js'
 import { fetchBillText } from '../api/billSync.js'
+import { startLegiscanUsage, flushLegiscanUsage } from '../api/legiscanClient.js'
+import { supabaseUsageStore } from '../api/legiscanBudget.js'
 
 const SUPABASE_URL = process.env.SUPABASE_URL
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY
@@ -35,6 +37,10 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
 const mode = process.argv[2] || '--all'
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// fetchBillText can fall back to LegiScan: count those calls in the shared
+// monthly total, including the unsaved ones when stopped with Ctrl-C.
+process.once('SIGINT', () => flushLegiscanUsage().finally(() => process.exit(130)))
 
 // ─── Federal (Congress.gov — unlimited) ──────────────────────────────────────
 async function fillFederalText() {
@@ -211,6 +217,7 @@ async function fillStateText() {
 ;(async () => {
   const startedAt = Date.now()
   console.log(`[fill] Starting at ${new Date().toISOString()}, mode=${mode}`)
+  await startLegiscanUsage(supabaseUsageStore(supabase))
 
   const { count: before } = await supabase
     .from('bills')
@@ -228,8 +235,10 @@ async function fillStateText() {
 
   const elapsed = ((Date.now() - startedAt) / 1000 / 60).toFixed(1)
   console.log(`[fill] Done in ${elapsed} min. Bills with text: ${before} → ${after} (+${after - before})`)
+  await flushLegiscanUsage()
   process.exit(0)
-})().catch((err) => {
+})().catch(async (err) => {
   console.error('[fill] Fatal:', err)
+  await flushLegiscanUsage()
   process.exit(1)
 })

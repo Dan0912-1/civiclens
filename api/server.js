@@ -775,9 +775,9 @@ const cache = new Map()
 const CACHE_TTL = 1000 * 60 * 60 // 1 hour (default for bill details, search, etc.)
 const SEARCH_OUTAGE_CACHE_TTL = 1000 * 60 // 1 minute: local answers given while LegiScan is down
 const FEED_CACHE_TTL = 1000 * 60 * 60 * 4 // 4 hours for legislation feeds (bills change slowly)
-// How long a state bill page waits for LegiScan before answering from our row.
+// How long a bill page waits for LegiScan before answering from our row.
 const STATE_ENRICH_DEADLINE_MS = 2000
-// A state bill page whose LegiScan call failed: held briefly, so the next views
+// A bill page whose LegiScan call failed: held briefly, so the next views
 // don't each retry the call, and not for the hour a complete page is held.
 const STATE_FALLBACK_CACHE_TTL = 1000 * 60 * 5
 const CACHE_MAX_SIZE = 5000 // ~tens of MB worst case; Railway container has plenty of headroom
@@ -1344,7 +1344,7 @@ async function fetchBillsFromLocalDB(interests, userState, discoveryTerms, searc
         type: row.bill_type,
         number: row.bill_number,
         title: row.title || '',
-        originChamber: row.origin_chamber || 'House',
+        originChamber: row.origin_chamber || chamberFromBillType(row.bill_type, row.jurisdiction),
         latestAction: row.latest_action || 'No recent action',
         latestActionDate: row.latest_action_date || '',
         url: row.url || '',
@@ -1698,7 +1698,7 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
                 type: row.bill_type,
                 number: row.bill_number,
                 title: row.title || '',
-                originChamber: row.origin_chamber || 'House',
+                originChamber: row.origin_chamber || chamberFromBillType(row.bill_type, row.jurisdiction),
                 latestAction: row.latest_action || 'No recent action',
                 latestActionDate: row.latest_action_date || '',
                 url: row.url || '',
@@ -2296,6 +2296,132 @@ function legiscanTextUrl(b) {
 // Cap on bill.description in the federal detail payload (see below).
 const BILL_DESCRIPTION_MAX_CHARS = 6000
 
+// A federal bill page built from its stored row: the payload both /api/bill
+// paths can answer with when LegiScan has nothing for them yet.
+async function storedFederalBill(row, { congress, type, number }) {
+  const congressBillId = row.congress_bill_id
+  // Never the CRS summary of text a substitute replaced (HR 2347 still
+  // described the old tax bill); a fresh one from Congress.gov when CRS
+  // has caught up, else no blurb.
+  const { summary } = await resolveFederalSummary(row, { congress, type: String(type).toLowerCase(), number })
+
+  // Floor payload built straight from our DB row — always renders content.
+  const bill = {
+    congress: parseInt(congress, 10) || currentFederalCongress(),
+    type,
+    number: parseInt(number, 10),
+    title: row.title || '',
+    description: summary,
+    originChamber: row.origin_chamber || originChamberFromType(type),
+    latestAction: { text: row.latest_action || '', actionDate: row.latest_action_date || '' },
+    url: row.url || '',
+    textUrl: federalTextUrl(congress, type, number),
+    sponsors: [],
+    cosponsors: { count: 0 },
+    policyArea: { name: '' },
+    introducedDate: '',
+    committees: { count: 0 },
+    state: 'US',
+    legiscan_bill_id: row.legiscan_bill_id || null,
+    history: [],
+    progress: [],
+    statusStage: rowStage(row),
+    // bills.text_version, e.g. "Engrossed Amendment Senate": with the
+    // latest action it says whether the chambers passed different
+    // versions (src/lib/billStage.js amendedStage).
+    textVersion: row.text_version || null,
+    stageNote: null,
+  }
+  writeBackStage(row, bill.statusStage, { congress_bill_id: congressBillId })
+  return bill
+}
+
+// Adds what Congress.gov knows (sponsors, committees, dates) and the stage note.
+async function finishFederalBill(bill, row, { congress, type, number }) {
+  // Sponsors, cosponsor count, policy area and the real introduced date,
+  // from the source of record for federal legislation. This is the only
+  // path most federal bills take (our rows rarely carry a legiscan id), and
+  // without it the page rendered no sponsor at all.
+  const meta = await fetchCongressBillMeta(congress, type, number)
+  if (meta) {
+    if (meta.sponsors.length) bill.sponsors = meta.sponsors
+    if (meta.cosponsorCount) bill.cosponsors = { count: meta.cosponsorCount }
+    if (meta.policyArea) bill.policyArea = { name: meta.policyArea }
+    if (meta.committeeCount) bill.committees = { count: meta.committeeCount, names: meta.committeeNames || [] }
+    if (meta.introducedDate) bill.introducedDate = meta.introducedDate
+    if (meta.originChamber) bill.originChamber = meta.originChamber
+    if (!bill.progress?.length && meta.progress?.length) bill.progress = meta.progress
+  }
+  // Last resort so the field is never blank: the earliest date we know of.
+  if (!bill.introducedDate) bill.introducedDate = row.latest_action_date || ''
+  // "Senate amendment pending in the House" needs the long form somewhere.
+  bill.stageNote = endedStatus(bill, bill.statusStage)?.label || stageBadge(bill.statusStage, bill.originChamber || type, { textVersion: bill.textVersion, latestAction: bill.latestAction.text }).note || null
+  // HR 1's official summary is 169,000 characters, and this payload was
+  // ~170 KB for it. The page shows a few sentences (src/lib/billSummary.js)
+  // and links out for the rest, so send the first ~6,000 characters, cut
+  // at a sentence. Only this branch caps it.
+  bill.description = capSummaryAtSentence(bill.description, BILL_DESCRIPTION_MAX_CHARS)
+}
+
+function storedStateBill(row) {
+  // Floor payload built straight from our DB row — always renders content.
+  const bill = {
+    congress: 0,
+    type: row.bill_type,
+    number: row.bill_number,
+    title: row.title || '',
+    description: row.description || '',
+    originChamber: row.origin_chamber || originChamberFromType(row.bill_type),
+    latestAction: { text: row.latest_action || '', actionDate: row.latest_action_date || '' },
+    url: row.url || '',
+    textUrl: null,
+    sponsors: [],
+    cosponsors: { count: 0 },
+    policyArea: { name: '' },
+    introducedDate: introducedDateFallback(row.latest_action, row.latest_action_date),
+    committees: { count: 0 },
+    state: row.jurisdiction,
+    session: row.session,
+    legiscan_bill_id: row.legiscan_bill_id || null,
+    isStateBill: true,
+    history: [],
+    progress: [],
+    statusStage: rowStage(row),
+    textVersion: row.text_version || null,
+  }
+  writeBackStage(row, bill.statusStage, row.id ? { id: row.id } : null)
+  return bill
+}
+
+// The stored page for a LegiScan id, or null when we don't hold that bill (or
+// can't read it), in which case only LegiScan can answer.
+async function storedBillByLegiscanId(legiscanId) {
+  if (!supabase || !/^\d+$/.test(String(legiscanId))) return null
+  try {
+    const { data: row, error } = await supabase
+      .from('bills')
+      .select('id, jurisdiction, session, bill_type, bill_number, congress_bill_id, title, description, crs_summary, origin_chamber, latest_action, latest_action_date, url, status_stage, legiscan_bill_id, text_version')
+      .eq('legiscan_bill_id', Number(legiscanId))
+      .maybeSingle()
+    if (error) throw new Error(error.message)
+    if (!row) return null
+    if (row.jurisdiction !== 'US') {
+      const bill = storedStateBill(row)
+      const canonicalPath = stateBillPath(row)
+      return canonicalPath ? { ...bill, canonicalPath } : bill
+    }
+    const [congress, type, number] = String(row.congress_bill_id || '').split('-')
+    if (!number) return null
+    const ids = { congress, type, number }
+    const bill = await storedFederalBill(row, ids)
+    await finishFederalBill(bill, row, ids)
+    return bill
+  } catch (err) {
+    console.error('[bill] stored lookup by LegiScan id failed:', err.message)
+    return null
+  }
+}
+
 app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res) => {
   const { congress, type, number } = req.params
   const legiscanId = req.query.legiscan_id
@@ -2306,7 +2432,28 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
     if (cached) return res.json(cached)
 
     try {
-      const data = await cachedGetBill(legiscanId)
+      // A LegiScan call can queue behind the rate gate, so the page waits only
+      // briefly when we hold the bill ourselves (as /api/state-bill does).
+      const lookup = cachedGetBill(legiscanId)
+      let { value: data, error, timedOut } = await settleWithin(lookup, STATE_ENRICH_DEADLINE_MS)
+      if (timedOut || error) {
+        const stored = await storedBillByLegiscanId(legiscanId)
+        if (stored && timedOut) {
+          lookup.catch(err => {
+            console.error('[bill] late LegiScan error:', err.message)
+            setCache(billCacheKey, { bill: stored }, STATE_FALLBACK_CACHE_TTL)
+          })
+          // Not cached: the next view should get the full page.
+          return res.json({ bill: { ...stored, detailsPending: true } })
+        }
+        if (stored) {
+          console.error('LegiScan getBill error:', error.message)
+          setCache(billCacheKey, { bill: stored }, STATE_FALLBACK_CACHE_TTL)
+          return res.json({ bill: stored })
+        }
+        if (error) throw error
+        data = await lookup // not stored: LegiScan is the only source
+      }
       const b = data.bill
       const isFederal = b.state === 'US'
       const billCongress = isFederal ? federalBillCongress(b, congress) : 0
@@ -2415,47 +2562,21 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       }
       if (!row) return res.status(404).json({ error: 'Bill not found' })
 
-      // Never the CRS summary of text a substitute replaced (HR 2347 still
-      // described the old tax bill); a fresh one from Congress.gov when CRS
-      // has caught up, else no blurb.
-      const { summary } = await resolveFederalSummary(row, { congress, type: String(type).toLowerCase(), number })
-
-      // Floor payload built straight from our DB row — always renders content.
-      const bill = {
-        congress: parseInt(congress, 10) || currentFederalCongress(),
-        type,
-        number: parseInt(number, 10),
-        title: row.title || '',
-        description: summary,
-        originChamber: row.origin_chamber || originChamberFromType(type),
-        latestAction: { text: row.latest_action || '', actionDate: row.latest_action_date || '' },
-        url: row.url || '',
-        textUrl: federalTextUrl(congress, type, number),
-        sponsors: [],
-        cosponsors: { count: 0 },
-        policyArea: { name: '' },
-        introducedDate: '',
-        committees: { count: 0 },
-        state: 'US',
-        legiscan_bill_id: row.legiscan_bill_id || null,
-        history: [],
-        progress: [],
-        statusStage: rowStage(row),
-        // bills.text_version, e.g. "Engrossed Amendment Senate": with the
-        // latest action it says whether the chambers passed different
-        // versions (src/lib/billStage.js amendedStage).
-        textVersion: row.text_version || null,
-        stageNote: null,
-      }
-      writeBackStage(row, bill.statusStage, { congress_bill_id: congressBillId })
+      const bill = await storedFederalBill(row, { congress, type, number })
 
       // Best-effort enrichment with the full LegiScan detail (cached). Never let
-      // a LegiScan hiccup turn into an empty page — the floor payload renders.
+      // a LegiScan hiccup turn into an empty page — the floor payload renders —
+      // or hold it up: the call carries on and fills the cache for the next view.
+      let pending = null
+      let enrichFailed = false
       if (row.legiscan_bill_id && LEGISCAN_KEY) {
         try {
-          const data = await cachedGetBill(row.legiscan_bill_id)
-          const b = data.bill || {}
-          Object.assign(bill, {
+          const enrichment = cachedGetBill(row.legiscan_bill_id)
+          const { value: data, error, timedOut } = await settleWithin(enrichment, STATE_ENRICH_DEADLINE_MS)
+          if (timedOut) pending = enrichment
+          if (error) throw error
+          const b = data?.bill || {}
+          if (!timedOut) Object.assign(bill, {
             title: b.title || bill.title,
             // Our summary first: LegiScan's description of a federal bill is
             // its title, and the stored CRS was already checked against the
@@ -2474,36 +2595,23 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
             ...transformBillTimeline(b, { storedStage: bill.statusStage, originChamber: bill.originChamber || type }),
           })
         } catch (err) {
+          enrichFailed = true
           console.error('[bill] enrich error:', err.message)
         }
       }
 
-      // Sponsors, cosponsor count, policy area and the real introduced date,
-      // from the source of record for federal legislation. This is the only
-      // path most federal bills take (our rows rarely carry a legiscan id), and
-      // without it the page rendered no sponsor at all.
-      const meta = await fetchCongressBillMeta(congress, type, number)
-      if (meta) {
-        if (meta.sponsors.length) bill.sponsors = meta.sponsors
-        if (meta.cosponsorCount) bill.cosponsors = { count: meta.cosponsorCount }
-        if (meta.policyArea) bill.policyArea = { name: meta.policyArea }
-        if (meta.committeeCount) bill.committees = { count: meta.committeeCount, names: meta.committeeNames || [] }
-        if (meta.introducedDate) bill.introducedDate = meta.introducedDate
-        if (meta.originChamber) bill.originChamber = meta.originChamber
-        if (!bill.progress?.length && meta.progress?.length) bill.progress = meta.progress
-      }
-      // Last resort so the field is never blank: the earliest date we know of.
-      if (!bill.introducedDate) bill.introducedDate = row.latest_action_date || ''
-      // "Senate amendment pending in the House" needs the long form somewhere.
-      bill.stageNote = endedStatus(bill, bill.statusStage)?.label || stageBadge(bill.statusStage, bill.originChamber || type, { textVersion: bill.textVersion, latestAction: bill.latestAction.text }).note || null
-      // HR 1's official summary is 169,000 characters, and this payload was
-      // ~170 KB for it. The page shows a few sentences (src/lib/billSummary.js)
-      // and links out for the rest, so send the first ~6,000 characters, cut
-      // at a sentence. Only this branch caps it.
-      bill.description = capSummaryAtSentence(bill.description, BILL_DESCRIPTION_MAX_CHARS)
+      await finishFederalBill(bill, row, { congress, type, number })
 
       const result = { bill }
-      setCache(cacheKey, result)
+      if (pending) {
+        pending.catch(err => {
+          console.error('[bill] late enrich error:', err.message)
+          setCache(cacheKey, result, STATE_FALLBACK_CACHE_TTL)
+        })
+        // Not cached: the next view should get the full page.
+        return res.json({ bill: { ...bill, detailsPending: true } })
+      }
+      setCache(cacheKey, result, enrichFailed ? STATE_FALLBACK_CACHE_TTL : undefined)
       res.json(result)
     } catch (err) {
       console.error('Bill detail fetch error:', err.message)
@@ -2539,32 +2647,7 @@ app.get('/api/state-bill/:state/:type/:number', billDetailLimiter, async (req, r
     const row = await resolveStateBillRow(supabase, { state, type, number, sessionSlug })
     if (!row) return res.status(404).json({ error: 'Bill not found' })
 
-    // Floor payload built straight from our DB row — always renders content.
-    const bill = {
-      congress: 0,
-      type: row.bill_type,
-      number: row.bill_number,
-      title: row.title || '',
-      description: row.description || '',
-      originChamber: row.origin_chamber || originChamberFromType(row.bill_type),
-      latestAction: { text: row.latest_action || '', actionDate: row.latest_action_date || '' },
-      url: row.url || '',
-      textUrl: null,
-      sponsors: [],
-      cosponsors: { count: 0 },
-      policyArea: { name: '' },
-      introducedDate: introducedDateFallback(row.latest_action, row.latest_action_date),
-      committees: { count: 0 },
-      state: row.jurisdiction,
-      session: row.session,
-      legiscan_bill_id: row.legiscan_bill_id || null,
-      isStateBill: true,
-      history: [],
-      progress: [],
-      statusStage: rowStage(row),
-      textVersion: row.text_version || null,
-    }
-    writeBackStage(row, bill.statusStage, row.id ? { id: row.id } : null)
+    const bill = storedStateBill(row)
 
     // Best-effort enrichment with the full LegiScan detail (cached). Never let a
     // LegiScan hiccup turn into an empty page — the floor payload already renders.
@@ -3569,6 +3652,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         .from('personalization_cache')
         .select('cache_key, response')
         .in('cache_key', cacheKeys)
+        .gt('expires_at', new Date().toISOString()) // as getSupabaseCache does
       if (data) cachedResults = new Map(data.map(d => [d.cache_key, d.response]))
     } catch {}
   }
@@ -5001,19 +5085,27 @@ async function checkBillUpdates() {
   console.log('[cron] Starting daily bill-update check...')
 
   // 1. Fetch bookmarks with user info. Bound by limit so the cron can't OOM
-  // the container as the table grows.
+  // the container as the table grows. Supabase returns at most 1,000 rows per
+  // query, so read in pages.
   const BOOKMARKS_SCAN_LIMIT = parseInt(process.env.BOOKMARKS_SCAN_LIMIT, 10) || 5000
-  const { data: bookmarks, error: bmErr } = await supabase
-    .from('bookmarks')
-    .select('id, user_id, bill_id, bill_data, last_known_action, change_hash')
-    .order('created_at', { ascending: false })
-    .limit(BOOKMARKS_SCAN_LIMIT)
-
-  if (bmErr) {
-    // Surface as a failed run in job_runs rather than a silent "ok".
-    throw new Error(`bookmarks query failed: ${bmErr.message}`)
+  const BOOKMARKS_PAGE_SIZE = 1000
+  const bookmarks = []
+  for (let from = 0; from < BOOKMARKS_SCAN_LIMIT; from += BOOKMARKS_PAGE_SIZE) {
+    const to = Math.min(from + BOOKMARKS_PAGE_SIZE, BOOKMARKS_SCAN_LIMIT) - 1
+    const { data, error: bmErr } = await supabase
+      .from('bookmarks')
+      .select('id, user_id, bill_id, bill_data, last_known_action, change_hash')
+      .order('created_at', { ascending: false })
+      .order('id') // a stable order, so no row is skipped between pages
+      .range(from, to)
+    if (bmErr) {
+      // Surface as a failed run in job_runs rather than a silent "ok".
+      throw new Error(`bookmarks query failed: ${bmErr.message}`)
+    }
+    bookmarks.push(...(data || []))
+    if ((data?.length || 0) < to - from + 1) break
   }
-  if (!bookmarks?.length) {
+  if (!bookmarks.length) {
     console.log('[cron] No bookmarks to check')
     return { bookmarksChecked: 0 }
   }
@@ -5235,12 +5327,14 @@ async function checkBillUpdates() {
         siteUrl,
       )
 
-      await resend.emails.send({
+      // Resend reports a rejected send in `error` rather than throwing.
+      const { error: sendErr } = await resend.emails.send({
         from: RESEND_FROM,
         to: user.email,
         subject,
         html,
       })
+      if (sendErr) throw new Error(sendErr.message)
       emailsSent++
     } catch (err) {
       emailsFailed++
@@ -5325,8 +5419,8 @@ async function checkBillUpdates() {
     }
   }
 
-  console.log(`[cron] Bill check complete. ${bookmarkUpdates.length} bookmarks updated, ${emailsSent} emails sent, ${pushSent} push notifications sent.`)
-  return { bookmarksChecked: bookmarks.length, bookmarksUpdated: bookmarkUpdates.length, federal, emailsSent, pushSent }
+  console.log(`[cron] Bill check complete. ${bookmarkUpdates.length} bookmarks updated, ${emailsSent} emails sent, ${emailsFailed} emails failed, ${pushSent} push notifications sent.`)
+  return { bookmarksChecked: bookmarks.length, bookmarksUpdated: bookmarkUpdates.length, federal, emailsSent, emailsFailed, pushSent }
 }
 
 // One-time repair of state bills an old sync overwrote (api/sessionRepair.js).
@@ -5383,11 +5477,13 @@ if (supabase) {
             // scrapers re-run on amended/substituted bills.
             legiscanApiKey: LEGISCAN_KEY,
           })
+          const syncedAt = Date.now()
           // Refresh text for pinned + top-active federal bills (catches amendments)
           const hotText = await refreshHotBillTexts(supabase, CONGRESS_API_KEY)
+          const refreshedAt = Date.now()
           // Re-rank now that ingestion + refresh are done
           await runRanker(supabase)
-          return { sync, hotText }
+          return { sync, hotText, phaseMs: { hotText: refreshedAt - syncedAt, ranker: Date.now() - refreshedAt } }
         })
       } catch (err) {
         console.error('[bill-sync] Unhandled cron error:', err)
