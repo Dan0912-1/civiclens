@@ -1245,7 +1245,7 @@ async function runDailySync(supabase, config) {
   // congress: server.js passes currentFederalCongress(). Without it,
   // syncCongressGov falls back to its hard-coded default, which goes stale
   // when the 120th Congress convenes on 2027-01-03.
-  const { congressApiKey, openStatesApiKey, legiscanApiKey, states, congress, previousCongress } = config
+  const { congressApiKey, openStatesApiKey, legiscanApiKey, states, congress, previousCongress, alsoPollLegiscanStates = [] } = config
   const startTime = Date.now()
   const results = {}
 
@@ -1313,7 +1313,7 @@ async function runDailySync(supabase, config) {
         const all = Object.keys(STATE_NAMES)
         const now = new Date()
         const backgroundAllowed = await legiscanBackgroundAllowed()
-        lsStates = all.filter(s => shouldPollStateTonight(s, now, { backgroundAllowed }))
+        lsStates = all.filter(s => alsoPollLegiscanStates.includes(s) || shouldPollStateTonight(s, now, { backgroundAllowed }))
         console.log(`[legiscan-catalog] Polling ${lsStates.length} of ${all.length} jurisdictions tonight${backgroundAllowed ? '' : ' (budget guard on: in-session states only)'}`)
       }
       results.legiscanCatalog = await syncLegiScanCatalog(supabase, legiscanApiKey, { states: lsStates })

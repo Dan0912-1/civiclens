@@ -20,6 +20,7 @@ import { GoogleAuth } from 'google-auth-library'
 import { billUpdateEmail } from './emailTemplates.js'
 import { runDailySync, runBackfill, fetchBillText, backfillStateTexts, refreshHotBillTexts, classifyTopics } from './billSync.js'
 import { runRanker } from './billRanker.js'
+import { runSessionRepair, shouldRunRepair } from './sessionRepair.js'
 import {
   legiscanFetch, legiscanCallCount, legiscanMonthlyUsage, legiscanBackgroundAllowed,
   startLegiscanUsage, flushLegiscanUsage, LEGISCAN_MIN_INTERVAL_MS,
@@ -5328,6 +5329,31 @@ async function checkBillUpdates() {
   return { bookmarksChecked: bookmarks.length, bookmarksUpdated: bookmarkUpdates.length, federal, emailsSent, pushSent }
 }
 
+// One-time repair of state bills an old sync overwrote (api/sessionRepair.js).
+// The job_runs ledger is what makes it once, so an unreadable ledger means no
+// run. Never throws: the nightly sync that follows matters more.
+async function repairSessionOverwritesOnce() {
+  if (!supabase || !LEGISCAN_KEY) return null
+  try {
+    const { data, error } = await supabase.from('job_runs').select('status, stats').eq('job_name', 'repair_session_overwrites')
+    if (error) {
+      console.error(`[session-repair] Skipped, can't read job_runs: ${error.message}`)
+      return null
+    }
+    if (!shouldRunRepair(data)) return null
+    if (!(await legiscanBackgroundAllowed())) {
+      console.log('[session-repair] Skipped tonight: LegiScan budget guard is on')
+      return null
+    }
+    let stats = null
+    await recordJobRun('repair_session_overwrites', async () => (stats = await runSessionRepair(supabase, { apiKey: LEGISCAN_KEY })))
+    return stats
+  } catch (err) {
+    console.error('[session-repair] Failed, continuing with the nightly sync:', err)
+    return null
+  }
+}
+
 // Schedule: daily at 8:00 AM UTC (needs Supabase; Resend and FCM are optional)
 if (supabase) {
   cron.schedule('0 8 * * *', () => {
@@ -5341,8 +5367,12 @@ if (supabase) {
   if (CONGRESS_API_KEY || OPENSTATES_KEY || LEGISCAN_KEY) {
     cron.schedule('0 5 * * *', async () => {
       try {
+        // First, and awaited: the sync's own LegiScan step must not overlap it.
+        const repair = await repairSessionOverwritesOnce()
         await recordJobRun('daily_sync', async () => {
           const sync = await runDailySync(supabase, {
+            // Repaired states get their newer bills back tonight, in session or not.
+            alsoPollLegiscanStates: repair?.states || [],
             congressApiKey: CONGRESS_API_KEY,
             congress: currentFederalCongress(),
             previousCongress: previousCongressToSync(),

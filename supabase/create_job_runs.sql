@@ -10,6 +10,7 @@
 --   curated_bills  0 6 * * *     refreshCuratedBills ("Moving this week")
 --   bill_updates   0 8 * * *     checkBillUpdates (bookmark email/push)
 --   prewarm        0 11 * * 1-5  prewarmFeedCache (LegiScan searches)
+--   repair_session_overwrites    once, just before daily_sync (api/sessionRepair.js)
 --
 -- stats always includes durationMs and legiscanCalls (LegiScan requests the
 -- process issued while the job ran).

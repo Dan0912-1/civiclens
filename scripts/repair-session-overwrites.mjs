@@ -13,6 +13,11 @@
 // RUN --apply ONLY AFTER createCatalogMatcher (api/billSync.js) IS DEPLOYED.
 // The old number-only match would overwrite the repaired rows the next night.
 //
+// PRODUCTION RUNS THIS BY ITSELF, ONCE: repairSessionOverwritesOnce in
+// api/server.js, just before the nightly sync, for every row and with no
+// snapshot file (the log has each row's old and new LegiScan id). The logic for
+// both is in api/sessionRepair.js.
+//
 // What a damaged row looks like
 //   New bill's: legiscan_bill_id, title, status, latest_action(_date), url,
 //               change_hash.
@@ -42,17 +47,20 @@
 //   bookmarked and assigned. The old session's LegiScan masterlist supplies
 //   the lost fields, including the old legiscan_bill_id that saved bookmarks
 //   carry. Text and everything derived from it is cleared, because it may be
-//   the new bill's; the nightly text pass refetches it.
+//   the new bill's. The nightly text pass refetches it for rows that came
+//   from Open States; the rest get text when someone next opens the bill.
 //
-//   Trade-off: the new bill is missing from our table until the next nightly
-//   catalog sync inserts it under its own session and URL. Anyone who saved
+//   Trade-off: the new bill is missing from our table until a nightly catalog
+//   sync that polls its state inserts it under its own session and URL (the
+//   production run has that night's sync poll every repaired state). Anyone who saved
 //   the old URL while it showed the new bill will see the old bill again.
 //   The alternative, relabelling the row with the new session, needs no API
 //   calls but loses the old bill for good and breaks every old link to it.
 //
 //   Not done: inserting the new bill, touching bookmarks or assignments, or
 //   changing status_stage/topics. A row with no single clear match in the old
-//   session's masterlist is reported and left alone.
+//   session's masterlist, or whose match has a LegiScan URL from another
+//   state or outside the row's session years, is reported and left alone.
 //
 // Cost: one getSessionList per state and one getMasterList per old session,
 // so never more than 2 calls per repaired row and usually far fewer. Calls go
@@ -61,42 +69,9 @@
 import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { createClient } from '@supabase/supabase-js'
-import {
-  isSameSession,
-  normalizeLegiScanSession,
-  parseLegiScanBillNumber,
-  parseSessionString,
-  sanitizeLegiScanDate,
-} from '../api/billSync.js'
-import { legiscanFetch, legiscanCallCount } from '../api/legiscanClient.js'
-
-// Two-year legislatures that begin in even years; the rest begin in odd ones.
-const EVEN_YEAR_TERMS = new Set(['NJ', 'VA'])
-
-/** 'overwritten' | 'possible' | 'unreadable' | 'ok', from stored columns only. */
-export function overwriteVerdict(row) {
-  const m = String(row.url || '').match(/^https?:\/\/(?:www\.)?legiscan\.com\/([a-z]{2})\/bill\/[^/]+\/(\d{4})(?:\/[^/]+)?\/?$/i) // specials add a suffix
-  if (!m || m[1].toUpperCase() !== row.jurisdiction || row.legiscan_bill_id == null) return 'ok'
-  const urlYear = Number(m[2])
-  const span = parseSessionString(row.session, row.jurisdiction)
-  if (!span) return 'unreadable'
-  if (urlYear <= span.end) return 'ok'
-  const beginsTerm = (span.end % 2 === 0) === EVEN_YEAR_TERMS.has(row.jurisdiction)
-  return span.start === span.end && beginsTerm && urlYear === span.end + 1 ? 'possible' : 'overwritten'
-}
-
-const label = r => `${r.jurisdiction} ${r.bill_type.toUpperCase()} ${r.bill_number} [${r.session}]`
-
-async function legiscan(op, params) {
-  const qs = new URLSearchParams({ key: process.env.LEGISCAN_API_KEY, op, ...params })
-  const resp = await legiscanFetch(`https://api.legiscan.com/?${qs}`, { signal: AbortSignal.timeout(30000) })
-  if (!resp.ok) throw new Error(`${op}: HTTP ${resp.status}`)
-  const json = await resp.json()
-  if (json.status !== 'OK') throw new Error(`${op}: ${JSON.stringify(json).slice(0, 200)}`)
-  return json
-}
+import { applyRepairs, createLegiscanCaller, findOverwrittenRows, planRepairs, rowLabel } from '../api/sessionRepair.js'
+import { legiscanCallCount } from '../api/legiscanClient.js'
 
 async function main() {
   const args = process.argv.slice(2)
@@ -122,18 +97,12 @@ async function main() {
   }
   const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY)
 
-  const COLS = 'id, jurisdiction, session, bill_type, bill_number, legiscan_bill_id, title, status, latest_action, latest_action_date, url, change_hash'
-  const found = { overwritten: [], possible: [], unreadable: [], ok: [] }
-  for (let from = 0; ; from += 1000) {
-    let q = sb.from('bills').select(COLS)
-      .neq('jurisdiction', 'US')
-      .not('legiscan_bill_id', 'is', null)
-      .ilike('url', '%legiscan.com/%')
-    if (state) q = q.eq('jurisdiction', state)
-    const { data, error } = await q.order('id').range(from, from + 999)
-    if (error) { console.error(error.message); process.exit(1) }
-    for (const r of data) found[overwriteVerdict(r)].push(r)
-    if (data.length < 1000) break
+  let found
+  try {
+    found = await findOverwrittenRows(sb, { state })
+  } catch (err) {
+    console.error(err.message)
+    process.exit(1)
   }
   const tally = rows => {
     const t = {}
@@ -146,7 +115,7 @@ async function main() {
 
   const batch = found.overwritten.slice(0, limit)
   console.log(`\n${batch.length} selected (--limit ${limit}):`)
-  for (const r of batch) console.log(`  ${label(r)} now holds ${r.url} (last action ${r.latest_action_date || 'undated'}) "${String(r.title).slice(0, 70)}"`)
+  for (const r of batch) console.log(`  ${rowLabel(r)} now holds ${r.url} (last action ${r.latest_action_date || 'undated'}) "${String(r.title).slice(0, 70)}"`)
   if (!apply) {
     const calls = new Set(batch.map(r => r.jurisdiction)).size + new Set(batch.map(r => `${r.jurisdiction}|${r.session}`)).size
     console.log(`\nDry run. --apply would make at most ${calls} LegiScan calls for these rows.`)
@@ -155,92 +124,19 @@ async function main() {
   if (!batch.length) return
 
   // Plan everything first, so the snapshot is on disk before any write.
-  const groups = new Map()
-  for (const r of batch) {
-    const key = `${r.jurisdiction}|${r.session}`
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key).push(r)
-  }
-  const sessionLists = new Map()
-  const plans = []
-  for (const rows of groups.values()) {
-    const { jurisdiction, session } = rows[0]
-    try {
-      if (!sessionLists.has(jurisdiction)) {
-        // Stored before the call, so a failing state isn't asked again.
-        sessionLists.set(jurisdiction, [])
-        sessionLists.set(jurisdiction, (await legiscan('getSessionList', { state: jurisdiction })).sessions || [])
-      }
-      const sessions = sessionLists.get(jurisdiction).filter(s => isSameSession(session, s, jurisdiction))
-      const named = sessions.filter(s => normalizeLegiScanSession(s, jurisdiction) === session)
-      const old = sessions.length === 1 ? sessions[0] : named.length === 1 ? named[0] : null
-      if (!old) {
-        console.log(`  skip ${jurisdiction} ${session}: ${sessions.length} LegiScan sessions match (${rows.length} rows)`)
-        continue
-      }
-      const { masterlist = {} } = await legiscan('getMasterList', { id: String(old.session_id) })
-      const byNumber = new Map()
-      for (const [key, b] of Object.entries(masterlist)) {
-        if (key === 'session' || !b?.bill_id) continue
-        const { type, number } = parseLegiScanBillNumber(b.number)
-        if (!type || !number) continue
-        const nat = `${type}-${number}`
-        byNumber.set(nat, byNumber.has(nat) ? null : b) // null: ambiguous
-      }
-      for (const r of rows) {
-        const b = byNumber.get(`${r.bill_type}-${r.bill_number}`)
-        if (!b?.title || Number(b.bill_id) === Number(r.legiscan_bill_id)) {
-          console.log(`  skip ${label(r)}: no single clear match in LegiScan's "${old.session_name}"`)
-          continue
-        }
-        // Another row may already be this old bill (the two sources each had
-        // one). legiscan_bill_id is unique, so that row keeps the id.
-        const { data: holder, error } = await sb.from('bills').select('id').eq('legiscan_bill_id', b.bill_id).maybeSingle()
-        if (error) throw new Error(error.message)
-        plans.push({
-          before: r,
-          after: {
-            legiscan_bill_id: holder ? null : b.bill_id,
-            title: b.title,
-            status: b.status != null ? String(b.status) : null,
-            latest_action: b.last_action || null,
-            latest_action_date: sanitizeLegiScanDate(b.last_action_date),
-            url: b.url || null,
-            change_hash: b.change_hash || null,
-            full_text: null,
-            text_word_count: 0,
-            text_version: null,
-            structured_excerpt: null,
-            section_topic_scores: null,
-            text_fetch_attempts: 0,
-            synced_at: null,
-          },
-        })
-      }
-    } catch (err) {
-      console.error(`  skip ${jurisdiction} ${session}: ${err.message}`)
-    }
-  }
+  const legiscan = createLegiscanCaller(process.env.LEGISCAN_API_KEY)
+  const { plans } = await planRepairs(sb, batch, { legiscan, log: console.log, logError: console.error })
 
   const file = join(tmpdir(), `repair-session-overwrites-${Date.now()}.json`)
   writeFileSync(file, JSON.stringify(plans, null, 2))
   console.log(`\nSnapshot (before/after, without bill text): ${file}`)
 
-  let written = 0
-  for (const { before, after } of plans) {
-    // The id check makes this a no-op if the row changed since it was read.
-    const { data, error } = await sb.from('bills').update(after)
-      .eq('id', before.id)
-      .eq('legiscan_bill_id', before.legiscan_bill_id)
-      .select('id')
-    if (error) console.error(`  ${label(before)}: ${error.message}`)
-    else if (!data.length) console.log(`  ${label(before)}: changed since it was read, left alone`)
-    else {
-      written++
-      console.log(`  restored ${label(before)}: "${after.title.slice(0, 70)}"${after.legiscan_bill_id ? '' : ' (another row holds its LegiScan id)'}`)
-    }
-  }
+  const { written } = await applyRepairs(sb, plans, {
+    log: console.log,
+    logError: console.error,
+    restoredLine: ({ before, after }) => `  restored ${rowLabel(before)}: "${after.title.slice(0, 70)}"${after.legiscan_bill_id ? '' : ' (another row holds its LegiScan id)'}`,
+  })
   console.log(`\nRestored ${written} of ${batch.length} rows with ${legiscanCallCount()} LegiScan calls. ${found.overwritten.length - written} overwritten rows remain. The next nightly catalog sync inserts the newer bills.`)
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main()
+await main()
