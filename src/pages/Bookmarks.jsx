@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { getBookmarks, removeBookmark, getNotificationPrefs, setNotificationPrefs } from '../lib/userProfile'
@@ -83,6 +83,12 @@ export default function Bookmarks() {
   const [showAuth, setShowAuth] = useState(false)
   const [emailNotif, setEmailNotif] = useState(false)
   const [pushNotif, setPushNotif] = useState(false)
+  // The push switch is locked while a change is being made. Turning it on can
+  // take several seconds (permission prompt, device registration), and a tap
+  // in that time used to show Off and then be saved as On when the
+  // registration finished. The ref stops a second tap before the re-render.
+  const [pushBusy, setPushBusy] = useState(false)
+  const pushBusyRef = useRef(false)
   // Why the push switch went back to off (blocked on the device, or the
   // device could not be registered).
   const [pushNote, setPushNote] = useState('')
@@ -140,7 +146,18 @@ export default function Bookmarks() {
   }
 
   async function togglePushNotif() {
-    const next = !pushNotif
+    if (pushBusyRef.current) return
+    pushBusyRef.current = true
+    setPushBusy(true)
+    try {
+      await changePushNotif(!pushNotif)
+    } finally {
+      pushBusyRef.current = false
+      setPushBusy(false)
+    }
+  }
+
+  async function changePushNotif(next) {
     setPushNotif(next)
     setPushNote('')
     if (supabase) {
@@ -244,6 +261,8 @@ export default function Bookmarks() {
               className={styles.toggle}
               data-on={pushNotif}
               onClick={togglePushNotif}
+              disabled={pushBusy}
+              aria-busy={pushBusy}
               role="switch"
               aria-checked={pushNotif}
               aria-label="Push notifications"
