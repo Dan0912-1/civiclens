@@ -53,6 +53,10 @@ function RelevanceMeter({ score }) {
 // origin is capacitor://localhost, not a shareable URL). Falls back to the
 // current origin on web.
 const WEB_ORIGIN = 'https://capitolkey.org'
+// The app's own origin is capacitor://localhost on iPhone and https://localhost
+// on Android; neither is a link anyone else can open.
+const isNativeApp = () =>
+  Boolean(window.Capacitor?.isNativePlatform?.()) || window.location.origin.startsWith('capacitor://')
 
 // Resolves true only when the link was actually copied to the clipboard (no
 // Web Share API), so the caller can confirm the copy with a success haptic.
@@ -61,7 +65,7 @@ function shareBill(bill, analysis) {
   const text = `${bill.title}: ${analysis?.headline || ''}`
   // Always use the production web URL so shared links work for recipients.
   // billHref emits the clean /states/... canonical for state bills, /bill/... for federal.
-  const origin = window.location.origin.startsWith('capacitor://') ? WEB_ORIGIN : window.location.origin
+  const origin = isNativeApp() ? WEB_ORIGIN : window.location.origin
   const url = `${origin}${billHref(bill, { canonical: true })}`
   if (navigator.share) {
     navigator.share({ title: bill.title, text, url }).catch(() => {})
