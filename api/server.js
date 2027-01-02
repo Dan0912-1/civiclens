@@ -5084,19 +5084,27 @@ async function checkBillUpdates() {
   console.log('[cron] Starting daily bill-update check...')
 
   // 1. Fetch bookmarks with user info. Bound by limit so the cron can't OOM
-  // the container as the table grows.
+  // the container as the table grows. Supabase returns at most 1,000 rows per
+  // query, so read in pages.
   const BOOKMARKS_SCAN_LIMIT = parseInt(process.env.BOOKMARKS_SCAN_LIMIT, 10) || 5000
-  const { data: bookmarks, error: bmErr } = await supabase
-    .from('bookmarks')
-    .select('id, user_id, bill_id, bill_data, last_known_action, change_hash')
-    .order('created_at', { ascending: false })
-    .limit(BOOKMARKS_SCAN_LIMIT)
-
-  if (bmErr) {
-    // Surface as a failed run in job_runs rather than a silent "ok".
-    throw new Error(`bookmarks query failed: ${bmErr.message}`)
+  const BOOKMARKS_PAGE_SIZE = 1000
+  const bookmarks = []
+  for (let from = 0; from < BOOKMARKS_SCAN_LIMIT; from += BOOKMARKS_PAGE_SIZE) {
+    const to = Math.min(from + BOOKMARKS_PAGE_SIZE, BOOKMARKS_SCAN_LIMIT) - 1
+    const { data, error: bmErr } = await supabase
+      .from('bookmarks')
+      .select('id, user_id, bill_id, bill_data, last_known_action, change_hash')
+      .order('created_at', { ascending: false })
+      .order('id') // a stable order, so no row is skipped between pages
+      .range(from, to)
+    if (bmErr) {
+      // Surface as a failed run in job_runs rather than a silent "ok".
+      throw new Error(`bookmarks query failed: ${bmErr.message}`)
+    }
+    bookmarks.push(...(data || []))
+    if ((data?.length || 0) < to - from + 1) break
   }
-  if (!bookmarks?.length) {
+  if (!bookmarks.length) {
     console.log('[cron] No bookmarks to check')
     return { bookmarksChecked: 0 }
   }
@@ -5318,12 +5326,14 @@ async function checkBillUpdates() {
         siteUrl,
       )
 
-      await resend.emails.send({
+      // Resend reports a rejected send in `error` rather than throwing.
+      const { error: sendErr } = await resend.emails.send({
         from: RESEND_FROM,
         to: user.email,
         subject,
         html,
       })
+      if (sendErr) throw new Error(sendErr.message)
       emailsSent++
     } catch (err) {
       emailsFailed++
@@ -5408,8 +5418,8 @@ async function checkBillUpdates() {
     }
   }
 
-  console.log(`[cron] Bill check complete. ${bookmarkUpdates.length} bookmarks updated, ${emailsSent} emails sent, ${pushSent} push notifications sent.`)
-  return { bookmarksChecked: bookmarks.length, bookmarksUpdated: bookmarkUpdates.length, federal, emailsSent, pushSent }
+  console.log(`[cron] Bill check complete. ${bookmarkUpdates.length} bookmarks updated, ${emailsSent} emails sent, ${emailsFailed} emails failed, ${pushSent} push notifications sent.`)
+  return { bookmarksChecked: bookmarks.length, bookmarksUpdated: bookmarkUpdates.length, federal, emailsSent, emailsFailed, pushSent }
 }
 
 // One-time repair of state bills an old sync overwrote (api/sessionRepair.js).
