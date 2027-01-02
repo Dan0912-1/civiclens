@@ -205,10 +205,8 @@ async function lookupBillForCard(supabase, congress, type, number) {
     .select('title, status_stage, latest_action, origin_chamber, text_version')
     .eq('congress_bill_id', congressBillId)
     .maybeSingle()
-  if (error) {
-    console.error('[og] bill lookup error:', error.message)
-    return null
-  }
+  // Thrown, not null: a failed read must not be cached as a bill we don't have.
+  if (error) throw new Error(`bill lookup failed: ${error.message}`)
   return data || null
 }
 
