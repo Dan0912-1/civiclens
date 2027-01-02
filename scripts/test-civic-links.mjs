@@ -789,6 +789,19 @@ test('a ZIP narrows the House to one member, and marks it exact', async () => {
   assert.equal(r.delegationSize, 5, 'the state still has five seats')
 })
 
+// The ZIP file is for the 119th Congress; these states vote in new districts.
+test('a ZIP names nobody in a state whose districts were redrawn', async () => {
+  for (const [state, zip] of [['TX', '78701'], ['CA', '94102'], ['OH', '43215'], ['UT', '84101']]) {
+    const r = await representativesFor({ state, chamber: 'house', zip })
+    assert.equal(r.exact, false, state)
+    assert.equal(r.fromZip, false, state)
+    assert.equal(r.reason, 'districts_redrawn', state)
+    assert.equal(r.members.length, r.delegationSize, `${state}: the whole delegation`)
+  }
+  const senate = await representativesFor({ state: 'TX', chamber: 'senate', zip: '78701' })
+  assert.equal(senate.exact, true, 'senators are unaffected')
+})
+
 test('a split ZIP narrows without claiming to be exact', async () => {
   const r = await representativesFor({ state: 'CT', chamber: 'house', zip: '06001' })
   assert.equal(r.members.length, 2)

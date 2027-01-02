@@ -190,6 +190,15 @@ const FIPS_TO_STATE = {
   '55': 'WI', '56': 'WY', '60': 'AS', '66': 'GU', '69': 'MP', '72': 'PR', '78': 'VI',
 }
 
+// States whose House districts were redrawn between the 2024 and 2026
+// elections. The ZIP file above describes the 119th Congress's districts, and
+// the members are the 120th's from 3 January 2027, so in these states a ZIP
+// would be matched to the old district number and could name the wrong member
+// with full confidence. They get the whole delegation and the official finder
+// until the Census Bureau's file for the 120th Congress is published and
+// scripts/build-zip-districts.mjs is run against it; then empty this set.
+const REDRAWN_SINCE_ZIP_FILE = new Set(['AL', 'CA', 'FL', 'LA', 'NC', 'OH', 'TN', 'TX', 'UT'])
+
 let zipMap = null
 
 function loadZipDistricts() {
@@ -284,7 +293,8 @@ export async function representativesFor({ state, chamber, zip }) {
   // state-wide, so a ZIP tells us nothing there that the state code didn't.
   let members = delegation
   let zipDistricts = []
-  if (ch === 'house' && zip) {
+  const redrawn = ch === 'house' && REDRAWN_SINCE_ZIP_FILE.has(st) && delegation.length > 1
+  if (ch === 'house' && zip && !redrawn) {
     zipDistricts = districtsForZip(zip).filter(d => !st || d.state === st)
     if (zipDistricts.length) {
       const wanted = zipDistricts.map(d => `${d.state}-${d.district}`)
@@ -310,7 +320,7 @@ export async function representativesFor({ state, chamber, zip }) {
   let reason = null
   if (!members.length) reason = 'no_members'
   else if (ch === 'house' && members.length > 1) {
-    reason = zipDistricts.length > 1 ? 'zip_spans_districts' : 'district_unknown'
+    reason = redrawn ? 'districts_redrawn' : zipDistricts.length > 1 ? 'zip_spans_districts' : 'district_unknown'
   }
 
   return {
