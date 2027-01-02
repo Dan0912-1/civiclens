@@ -24,6 +24,7 @@ process.env.GOOGLE_TOKEN_ENC_KEY = Buffer.alloc(32, 7).toString('base64')
 process.env.FRONTEND_URL = 'https://capitolkey.org'
 
 const gc = await import('../api/googleClassroom.js')
+const { readFileSync } = await import('node:fs')
 
 let passed = 0
 const failures = []
@@ -527,6 +528,64 @@ checkAsync('googleReturn leaves every other address alone', async () => {
     eq(shown, href)
     eq(mod.takeGoogleReturn(), null)
   }
+})
+
+// ─── Grades: never replace one the teacher set by hand ───────────────────────
+// The real functions from api/server.js, which can't be imported without
+// starting the server.
+const serverSource = readFileSync(new URL('../api/server.js', import.meta.url), 'utf8')
+function fromServer(name, endMarker, deps) {
+  const start = serverSource.indexOf(`function ${name}`)
+  const end = serverSource.indexOf(endMarker, start)
+  if (start < 0 || end < 0) throw new Error(`${name} not found in api/server.js`)
+  const body = serverSource.slice(serverSource.lastIndexOf('\n', start) + 1, end)
+  return new Function(...Object.keys(deps), `${body}\nreturn ${name}`)(...Object.values(deps))
+}
+
+async function passback(sub, { points = 100, lastSent } = {}) {
+  const sent = []
+  const passbackGrade = fromServer('passbackGrade', '// A failure the sweep should stop retrying', {
+    getClassroomClient: () => ({ courses: { courseWork: { studentSubmissions: {
+      list: async () => ({ data: { studentSubmissions: [{ id: 's1', ...sub }] } }),
+      patch: async (p) => { sent.push(p.requestBody.assignedGrade) },
+      return: async () => {},
+    } } } }),
+    withGoogleRetry: gc.withGoogleRetry, classifyGoogleError: gc.classifyGoogleError, teacherSetGrade: gc.teacherSetGrade,
+  })
+  const result = await passbackGrade('t', { google_course_id: 'c', google_coursework_id: 'w', google_max_points: points }, 'x@example.com', lastSent)
+  return { result, sent }
+}
+
+checkAsync('a grade the teacher lowered is kept, and reported as success', async () => {
+  for (const lastSent of [100, null, undefined]) {
+    const { result, sent } = await passback({ assignedGrade: 80, state: 'RETURNED' }, { lastSent })
+    eq(sent.length, 0)
+    eq(result.graded, true)
+    eq(result.kept, true)
+  }
+  // 0 is a grade too.
+  eq((await passback({ assignedGrade: 0, state: 'RETURNED' }, { lastSent: 100 })).sent.length, 0)
+})
+
+checkAsync('a first grade, and a correction to one we sent, still go through', async () => {
+  eq((await passback({ state: 'TURNED_IN' })).sent[0], 100)
+  // The teacher changed the points from 100 to 10 after we sent 100.
+  eq((await passback({ assignedGrade: 100, state: 'RETURNED' }, { points: 10, lastSent: 100 })).sent[0], 10)
+  const same = await passback({ assignedGrade: 100, state: 'RETURNED' }, { lastSent: 100 })
+  eq(same.sent.length, 0)
+  eq(same.result.unchanged, true)
+})
+
+checkAsync("a kept grade is never recorded as one we sent", async () => {
+  const patches = []
+  const chain = { update: (p) => { patches.push(p); return chain }, eq: () => chain, then: (r) => r({ error: null }) }
+  const record = fromServer('recordGradeOutcome', '// Re-read the coursework from Google', {
+    supabase: { from: () => chain }, hasGradeRetryCols: async () => true,
+  })
+  await record('a', 'u', { graded: true, points: 80, kept: true })
+  await record('a', 'u', { graded: true, points: 100 })
+  ok(patches[0].google_grade_sent_at && !('google_assigned_grade' in patches[0]), 'kept grade recorded as ours')
+  eq(patches[1].google_assigned_grade, 100)
 })
 
 // ─── Run + report ────────────────────────────────────────────────────────────

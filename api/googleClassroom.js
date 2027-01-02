@@ -209,6 +209,13 @@ export async function revokeRefreshToken(refreshToken) {
   }
 }
 
+// Did the teacher change this grade in Google Classroom? True when the
+// submission holds a grade that is not the last one we sent ourselves.
+export function teacherSetGrade(assignedGrade, lastSentGrade) {
+  if (assignedGrade == null) return false
+  return lastSentGrade == null || Number(assignedGrade) !== Number(lastSentGrade)
+}
+
 export function hasRequiredScopes(grantedScopeStr) {
   const granted = new Set((grantedScopeStr || '').split(/\s+/).filter(Boolean))
   return REQUIRED_CLASSROOM_SCOPES.every((s) => granted.has(s))

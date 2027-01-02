@@ -122,6 +122,7 @@ import {
   withGoogleRetry,
   listAllTeacherCourses,
   courseWorkExists,
+  teacherSetGrade,
 } from './googleClassroom.js'
 import compression from 'compression'
 import { readFileSync } from 'fs'
@@ -8621,7 +8622,11 @@ async function markGoogleHealth(userId, reason) {
 //   no_submission  — the coursework is still a DRAFT, or Google hasn't created
 //                    the submission yet. Resolves itself; the sweep retries.
 //   reconnect      — the teacher's token is dead. Only the teacher can fix it.
-async function passbackGrade(teacherRefreshToken, assignment, studentEmail) {
+//
+// `lastSentGrade` is the grade we last sent for this student, if any
+// (google_assigned_grade). It tells our own grade, which may be corrected after
+// a point change, from one the teacher set by hand, which is left alone.
+async function passbackGrade(teacherRefreshToken, assignment, studentEmail, lastSentGrade) {
   const courseId = assignment.google_course_id
   const courseWorkId = assignment.google_coursework_id
   if (!courseId || !courseWorkId) return { graded: false, reason: 'not_linked' }
@@ -8651,6 +8656,10 @@ async function passbackGrade(teacherRefreshToken, assignment, studentEmail) {
       return { graded: false, reason }
     }
     if (!sub) return { graded: false, reason: 'no_submission' }
+
+    if (teacherSetGrade(sub.assignedGrade, lastSentGrade)) {
+      return { graded: true, points: Number(sub.assignedGrade), kept: true }
+    }
 
     // Already graded at full marks and handed back: patching again would burn
     // quota and re-notify the student for nothing.
@@ -8986,8 +8995,8 @@ app.post('/api/google/coursework/:assignmentId/complete', classroomLimiter, asyn
   try {
     const user = await requireAuth(req)
     if (!supabase) return res.status(503).json({ error: 'Service unavailable' })
-    const { data: assignment, error: assignmentErr } = await supabase.from('classroom_assignments')
-      .select('id, classroom_id, assigned_by, google_course_id, google_coursework_id, google_max_points')
+    let { data: assignment, error: assignmentErr } = await supabase.from('classroom_assignments')
+      .select('id, classroom_id, assigned_by, google_course_id, google_coursework_id, google_max_points, google_alternate_link')
       .eq('id', req.params.assignmentId).maybeSingle()
     if (assignmentErr) throw assignmentErr
     if (!assignment || !assignment.google_coursework_id) return res.status(404).json({ error: 'Assignment not found' })
@@ -9016,7 +9025,12 @@ app.post('/api/google/coursework/:assignmentId/complete', classroomLimiter, asyn
       // The nightly sweep picks up any completion with no grade sent.
       graded = { graded: false, reason: 'lookup_failed' }
     } else if (teacherTok?.refresh_token_enc && user.email) {
-      graded = await passbackGrade(decryptSecret(teacherTok.refresh_token_enc), assignment, user.email)
+      const refresh = decryptSecret(teacherTok.refresh_token_enc)
+      // The teacher may have changed the points in Classroom since.
+      assignment = await refreshCourseworkState(getClassroomClient(refresh), assignment)
+      const { data: sent } = await supabase.from('assignment_completions')
+        .select('google_assigned_grade').eq('assignment_id', assignment.id).eq('user_id', user.id).maybeSingle()
+      graded = await passbackGrade(refresh, assignment, user.email, sent?.google_assigned_grade)
       await recordGradeOutcome(assignment.id, user.id, graded)
       if (graded.reason === 'reconnect') await markGoogleHealth(assignment.assigned_by, 'reconnect')
       else if (graded.graded) await markGoogleHealth(assignment.assigned_by, null)
@@ -9046,7 +9060,10 @@ async function recordGradeOutcome(assignmentId, userId, result) {
   const retryCols = await hasGradeRetryCols()
   try {
     if (result.graded) {
-      const patch = { google_grade_sent_at: new Date().toISOString(), google_assigned_grade: result.points }
+      const patch = { google_grade_sent_at: new Date().toISOString() }
+      // A grade we left alone is the teacher's: recorded as ours, the next
+      // sync would take it for one it may replace.
+      if (!result.kept) patch.google_assigned_grade = result.points
       if (retryCols) { patch.google_grade_error = null; patch.google_grade_error_at = null }
       await supabase.from('assignment_completions')
         .update(patch).eq('assignment_id', assignmentId).eq('user_id', userId)
@@ -9119,7 +9136,7 @@ app.post('/api/google/coursework/:assignmentId/sync-grades', classroomLimiter, a
     assignment = await refreshCourseworkState(getClassroomClient(refresh), assignment)
 
     const { data: completions } = await supabase.from('assignment_completions')
-      .select('user_id').eq('assignment_id', assignment.id).not('user_id', 'is', null)
+      .select('user_id, google_assigned_grade').eq('assignment_id', assignment.id).not('user_id', 'is', null)
     const rows = completions || []
 
     // Resolve every email up front, in parallel. Doing it inside the loop meant
@@ -9132,7 +9149,7 @@ app.post('/api/google/coursework/:assignmentId/sync-grades', classroomLimiter, a
     for (const c of rows) {
       const email = emails.get(c.user_id)
       if (!email) { skipped++; reasons.no_email = (reasons.no_email || 0) + 1; continue }
-      const r = await passbackGrade(refresh, assignment, email)
+      const r = await passbackGrade(refresh, assignment, email, c.google_assigned_grade)
       await recordGradeOutcome(assignment.id, c.user_id, r)
       if (r.graded) { graded++; continue }
       failed++
@@ -9179,7 +9196,7 @@ async function sweepPendingGoogleGrades() {
 
   const byId = new Map(assignments.map(a => [a.id, a]))
   const { data: pending } = await supabase.from('assignment_completions')
-    .select('assignment_id, user_id, google_grade_attempts')
+    .select('assignment_id, user_id, google_grade_attempts, google_assigned_grade')
     .in('assignment_id', [...byId.keys()])
     .is('google_grade_sent_at', null)
     .not('user_id', 'is', null)
@@ -9225,7 +9242,7 @@ async function sweepPendingGoogleGrades() {
       stillPending++
       continue
     }
-    const r = await passbackGrade(refresh, assignment, email)
+    const r = await passbackGrade(refresh, assignment, email, p.google_assigned_grade)
     await recordGradeOutcome(p.assignment_id, p.user_id, r)
     if (r.graded) { graded++; continue }
     stillPending++
