@@ -5,7 +5,7 @@
 // (one case talks to a server on 127.0.0.1).
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { backfillStateTexts, builtTextLinks, copyTextFromTwin, fetchBillText, hasBillWording, looksLikeErrorPage, parseSessionString, runDailySync, URL_SYNTHESIZERS } from '../api/billSync.js'
+import { backfillStateTexts, builtTextLinks, copyTextFromTwin, fetchBillText, hasBillWording, looksLikeErrorPage, parseSessionString, runDailySync, STATE_NAMES, URL_SYNTHESIZERS } from '../api/billSync.js'
 
 process.env.OPENSTATES_API_KEY = 'test-key'
 delete process.env.LEGISCAN_API_KEY
@@ -13,7 +13,10 @@ console.log = () => {}
 console.error = () => {}
 
 // States with no URL synthesizer go straight to Open States.
-for (const s of ['ZA', 'ZB', 'ZC']) assert.equal(URL_SYNTHESIZERS[s], undefined)
+for (const s of ['ZA', 'ZB', 'ZC']) {
+  assert.equal(URL_SYNTHESIZERS[s], undefined)
+  STATE_NAMES[s] = s // the queue is read state by state
+}
 
 // Only the query-builder calls the backfill makes. db.twinQueries counts the
 // lookups for a bill's other row.
@@ -151,7 +154,7 @@ const backfill = (rows, options = {}) => backfillStateTexts(fakeDb(rows), 'test-
   const r = await backfill(rows, { limit: 5 })
   assert.equal(r.calls, 5)
   assert.equal(r.synced, 3)
-  assert.equal(r.skippedDeadHost, 8)
+  assert.equal(r.skippedDeadHost, 1) // the states take turns: the limit came next
   assert.ok(rows.slice(13).every(untouched))
 }
 
@@ -629,6 +632,44 @@ for (const [body, reason] of [
   const text = await fetchBillText(fakeDb([row]), row, { allowLegiscan: false })
   assert.equal(text === null, !!reason, reason || 'a readable PDF')
   if (reason) assert.equal(row.text_fetch_last_error, `synth-miss no-os-id (${reason} ${NC_HOST})`)
+}
+
+// States whose sites refuse us, with thousands of bills each, don't keep the
+// others waiting; nor do a state's own bills that have no link to try.
+{
+  const dead = { NJ: 'pub.njleg.gov', MA: 'malegislature.gov', MI: 'www.legislature.mi.gov', IL: 'www.ilga.gov' }
+  const alive = { TX: 'capitol.texas.gov', SC: 'www.scstatehouse.gov', FL: 'www.flsenate.gov', MD: 'mgaleg.maryland.gov', AZ: 'www.azleg.gov', NC: NC_HOST }
+  const sessions = { MA: '194th', IL: '104th', TX: '89R', AZ: '57th-2nd-regular', FL: '2026', MD: '2026' }
+  const types = { NJ: 'a', MA: 'h' }
+  const lsBill = (state, over) => bill(state, { source: 'legiscan', openstates_id: null, session: sessions[state] || '2025-2026 Regular Session', bill_type: types[state] || 'hb', ...over })
+  const many = (state, n, over) => Array.from({ length: n }, () => lsBill(state, over))
+  const rows = [
+    ...Object.keys(dead).flatMap(s => many(s, 2000)),
+    ...many('MT', 1500, { bill_type: 'lc', session: '2027' }), ...many('LA', 50), // no link to try
+    ...Object.keys(alive).flatMap(s => many(s, 40)), ...many('MT', 2, { session: '2027' }),
+  ]
+  const hosts = Object.fromEntries([...Object.values(dead).map(h => [h, connectTimeout]), ...Object.values(alive).map(h => [h, page]), ['bearbeta.legmt.gov', page]])
+  const calls = stubFetch({ rows, hosts })
+  const r = await backfill(rows, { limit: 300 })
+  for (const s of [...Object.keys(alive), 'MT']) {
+    assert.ok(rows.filter(b => b.jurisdiction === s && b.bill_type !== 'lc').every(b => b.full_text), `${s} tried on night one`)
+  }
+  for (const h of Object.values(dead)) assert.equal(calls.host[h], 3, h)
+  assert.ok(rows.filter(b => b.bill_type === 'lc' || b.jurisdiction === 'LA').every(untouched))
+  assert.equal(r.synced, 6 * 40 + 2)
+
+  // Same for Open States rows, whatever order they were updated in.
+  const os = [...bills('ZA', 1200), ...bills('ZC', 1200), ...bills('ZB', 3)]
+  stubFetch({ rows: os, links: b => [html(b.jurisdiction === 'ZB' ? 'ok.test' : 'dead.test')], hosts: HOSTS })
+  assert.equal((await backfill(os, { limit: 50 })).synced, 3)
+
+  // A page boundary inside one updated_at neither repeats nor misses a bill,
+  // and bills in cooldown don't use up a state's places.
+  const now = new Date().toISOString()
+  const same = [...many('NC', 1400, { updated_at: 1, text_fetch_attempts: 6, text_fetch_last_at: now }), ...many('NC', 5, { updated_at: 1, text_fetch_attempts: 6, text_fetch_last_at: '2020-01-01' })]
+  const once = stubFetch({ rows: same, hosts })
+  assert.equal((await backfill(same, { limit: 10 })).synced, 5)
+  assert.equal(once.host[NC_HOST], 5)
 }
 
 process.stdout.write('text backfill: all checks passed\n')

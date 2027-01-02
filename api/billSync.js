@@ -3271,51 +3271,63 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
   // Find state bills that need text and are NOT currently in cooldown:
   //   - attempts < COOLDOWN_STRIKES  (fresh or lightly tried)
   //   - attempts >= COOLDOWN_STRIKES AND last attempt was > 14d ago
+  // and that have somewhere to fetch it from: an Open States id, or a link we
+  // can build (Montana's drafts and Maine's LD numbers, say, have neither).
   // Supabase silently caps .limit() at ~1000 rows per query, so paginate with
-  // .range() and stop once we have enough post-filter candidates. At maxBills
-  // = 3000 this is typically 3–4 round trips.
+  // .range() until there are `want` such bills. The id makes the order exact:
+  // one catalog batch shares an updated_at, and pages could repeat or miss rows.
   const PAGE_SIZE = 1000
-  const readQueue = async where => {
+  let shelved = 0
+  const readQueue = async (where, want) => {
     const rows = []
-    for (let from = 0; rows.length < maxBills * 3; from += PAGE_SIZE) {
+    for (let from = 0; rows.length < want; from += PAGE_SIZE) {
       const { data: page } = await where(supabase
         .from('bills')
         .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, title, subjects, topics, text_fetch_attempts, text_fetch_last_at'))
         .order('text_fetch_attempts', { ascending: true })
         .order('updated_at', { ascending: false })
+        .order('id', { ascending: true })
         .range(from, from + PAGE_SIZE - 1)
       if (!page?.length) break
-      rows.push(...page)
+      for (const b of page) {
+        if (b.source === 'openstates' ? !b.openstates_id : !builtTextLinks(b).length) continue
+        if ((b.text_fetch_attempts || 0) >= COOLDOWN_STRIKES && b.text_fetch_last_at >= cooldownCutoff) shelved++
+        else rows.push(b)
+      }
       if (page.length < PAGE_SIZE) break
     }
-    return rows
+    return rows.slice(0, want)
+  }
+  // Each state is read on its own and the states take turns. In one shared list
+  // the thousands of bills of a few states whose sites refuse us, skipped
+  // without a strike, held the front places every night and nobody else's
+  // bills were ever read.
+  const PER_STATE = Math.min(300, maxBills)
+  const dealStates = async (states, where) => {
+    const queues = []
+    for (const state of states) queues.push(await readQueue(q => where(q.eq('jurisdiction', state)), PER_STATE))
+    const dealt = []
+    for (let i = 0; i < PER_STATE; i++) for (const queue of queues) if (queue[i]) dealt.push(queue[i])
+    return dealt
   }
   const synthStates = Object.keys(URL_SYNTHESIZERS).filter(s => s !== 'US')
   // Bills readers can see with old text go first. Then the two sources take
   // turns, so a flood of new LegiScan rows can't keep Open States rows waiting.
-  const outdated = (await readQueue(q => q.like('text_fetch_last_error', `${OUTDATED_TEXT}%`).not('full_text', 'is', null)))
-    .filter(b => (b.source === 'openstates' ? b.openstates_id : synthStates.includes(b.jurisdiction)))
-  const fromOpenStates = await readQueue(q => q.eq('source', 'openstates').is('full_text', null).not('openstates_id', 'is', null))
-  const fromLegiscan = await readQueue(q => q.eq('source', 'legiscan').is('full_text', null).in('jurisdiction', synthStates))
-  const candidates = [...outdated]
+  const outdated = await readQueue(q => q.like('text_fetch_last_error', `${OUTDATED_TEXT}%`).not('full_text', 'is', null), maxBills * 3)
+  const fromOpenStates = await dealStates(Object.keys(STATE_NAMES), q => q.eq('source', 'openstates').is('full_text', null).not('openstates_id', 'is', null))
+  const fromLegiscan = await dealStates(synthStates, q => q.eq('source', 'legiscan').is('full_text', null))
+  const needText = [...outdated]
   for (let i = 0; i < Math.max(fromOpenStates.length, fromLegiscan.length); i++) {
-    if (fromOpenStates[i]) candidates.push(fromOpenStates[i])
-    if (fromLegiscan[i]) candidates.push(fromLegiscan[i])
+    if (fromOpenStates[i]) needText.push(fromOpenStates[i])
+    if (fromLegiscan[i]) needText.push(fromLegiscan[i])
   }
-
-  const needText = candidates.filter(b => {
-    const attempts = b.text_fetch_attempts || 0
-    if (attempts < COOLDOWN_STRIKES) return true
-    return !b.text_fetch_last_at || b.text_fetch_last_at < cooldownCutoff
-  })
 
   if (!needText.length) {
     console.log('[backfill:text] No state bills eligible for text fetch (all in cooldown)')
-    return { synced: fromTwin, fromTwin, calls: 0, skippedCooldown: candidates.length }
+    return { synced: fromTwin, fromTwin, calls: 0, skippedCooldown: shelved }
   }
 
-  const shelved = candidates.length - needText.length
-  console.log(`[backfill:text] Fetching text for up to ${Math.min(maxBills, needText.length)} of ${needText.length} eligible state bills (${shelved} shelved in cooldown)`)
+  console.log(`[backfill:text] Fetching text for up to ${Math.min(maxBills, needText.length)} of ${needText.length} queued state bills (${shelved} seen in cooldown)`)
   let synced = fromTwin
   let calls = 0
   let rateLimited = false
