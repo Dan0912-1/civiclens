@@ -89,6 +89,7 @@ import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
 import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits, chamberFromBillType } from './billSearch.js'
 import { searchLocalBills } from './billBrowse.js'
+import { buildTrustedBill, explanationDedupKey, explanationIsShareable, storedBillMeta, unsharedExplanationKey } from './trustedBill.js'
 import { validateFundingClaims } from './personalizationValidation.js'
 import { cleanShareDrafts } from './sharePostGuards.js'
 import { billRefreshReason, createRefreshLimiter, DAILY_OPEN_REFRESHES, DAILY_SAVED_REFRESHES } from './billCacheFreshness.js'
@@ -3020,6 +3021,8 @@ function buildProfileHashInput(profile) {
 // Civil Rights) were capped at relevance 3 (limitRelevance), and that score
 // was cached with the explanation. Also clears entries the repair step broke
 // up ("$17. 50", "the U. S. Department"; explanationSentences).
+// And state-bill entries whose title and latest action came from a visitor's
+// request instead of our own row (trustedBill.js).
 //
 // Full bill page only from v17 on: feed cards have their own version,
 // FEED_PROMPT_VERSION in feedExplanations.js. Bump both for a change to the
@@ -3180,10 +3183,6 @@ function recordedStatusBucket(bill) {
   return 'pending'
 }
 
-// Build a trusted bill object from req.body bill + canonical LegiScan meta.
-// Attacker-controlled fields (title, latestAction, latestActionDate) come
-// from `meta` when available, falling back to req.body only if LegiScan
-// didn't return them. type/number/congress are validated below by callers.
 // Re-run the civic-action URL sanitizer on an analysis we are about to SERVE.
 //
 // sanitizeCivicActions only ever ran at generation time, so a cached analysis
@@ -3263,29 +3262,6 @@ function withSanitizedLinks(cachedResponse, bill, stateBillUrl = null) {
   return copy
 }
 
-function buildTrustedBill(reqBill, meta) {
-  const safeStr = v => (typeof v === 'string' ? v.slice(0, 500) : '')
-  return {
-    type: safeStr(reqBill.type),
-    number: Number.isFinite(+reqBill.number) ? +reqBill.number : 0,
-    congress: Number.isFinite(+reqBill.congress) ? +reqBill.congress : 0,
-    state: safeStr(reqBill.state || (meta?.state || '')),
-    isStateBill: !!reqBill.isStateBill,
-    originChamber: safeStr(reqBill.originChamber),
-    title: safeStr(meta?.title || reqBill.title),
-    latestAction: safeStr(meta?.latestAction || reqBill.latestAction),
-    latestActionDate: safeStr(meta?.latestActionDate || reqBill.latestActionDate),
-    // The stage our own bill APIs attached (rowStage: the DB's status_stage).
-    // A latest action alone can miss it: CT's "Public Act 26-45" reads as
-    // introduced, and the prompt then wrote a signed law conditionally
-    // ("If the bill becomes law...", QA HB 5323). Same trust as the cache
-    // key's status bucket, and only known stage names get through.
-    statusStage: KNOWN_STAGES.has(reqBill.statusStage) ? reqBill.statusStage : '',
-    legiscan_bill_id: meta?.legiscanBillId || reqBill.legiscan_bill_id,
-  }
-}
-const KNOWN_STAGES = new Set(['introduced', 'in_committee', 'floor_vote', 'passed_one', 'passed_both', 'enrolled', 'enacted', 'signed', 'vetoed', 'failed', 'dead', 'passed'])
-
 // Raw enum values ('low_income', 'partner') read as database rows, not as a
 // person. Spelling them out gives the model something it can actually write a
 // sentence about, and keeps 'standard' from being interpreted as "default
@@ -3354,6 +3330,13 @@ ${outcomePromptLine(bill)}
 - Today's date: ${todayIso()}${outcomeBucket(bill) === 'enacted' ? '\n- Tense: this bill is ALREADY LAW. Write what it does in present tense, never "if the bill becomes law/passes". Effective dates on or before today already took effect: use past tense for them (rule 18).' : ''}
 ${contextNote ? `\n${contextNote}` : ''}${cappedContent ? `\n\n${cappedContent}` : '\nNote: Full bill text was not available. Base your analysis only on the bill title and latest action above, say plainly that the full text wasn\'t available, and don\'t describe provisions the title doesn\'t name.'}
 Analyze how this bill could affect this specific reader. Follow the JSON schema exactly.`
+}
+
+// explanationIsShareable, plus: with no stage in the request, the cache key's
+// stage was read from the request's latest action, which has to agree with
+// the stored one.
+function canShareExplanation(bill, trustedBill, meta) {
+  return explanationIsShareable(bill, meta) && (!!trustedBill.statusStage || billStatusBucket(bill) === billStatusBucket(trustedBill))
 }
 
 // The same prompt plus what was wrong with the previous draft.
@@ -3430,7 +3413,9 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
   const textTagValue = (await textVersionTags([bill])).get(identity) || '0'
   const cacheKey = `${promptVersion(profile)}-detail-${identity}-${bucket}-t${textTagValue}-${profileHash}`
 
-  const cached = (await getSupabaseCache(cacheKey)) || getCache(cacheKey)
+  // An explanation of a bill we don't store is kept per request wording.
+  const unsharedKey = unsharedExplanationKey(cacheKey, bill)
+  const cached = (await getSupabaseCache(cacheKey)) || getCache(cacheKey) || getCache(unsharedKey)
   // Links get rebuilt from this bill's identity on the way out, so an entry
   // written before a link fix can't keep serving a dead URL.
   if (cached) {
@@ -3450,7 +3435,7 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
   // bill+profile combo, piggyback on its result instead of firing a
   // duplicate Claude call.
   try {
-    const result = await dedup(cacheKey, async () => {
+    const result = await dedup(explanationDedupKey(cacheKey, textTagValue, bill), async () => {
       // Fetch full bill content for accurate personalization
       const billType = bill.type?.toLowerCase().replace(/\./g, '') || ''
       let billData
@@ -3467,9 +3452,12 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
         let stateExcerpt = null
         // Only ever a DB-sourced URL — never the client's, never the model's.
         let stateBillUrl = null
+        // Title and latest action from the same row, never the client's.
+        let stateMeta = null
         if (supabase) {
           const dbBill = await findRequestedStateBill(bill, STATE_TEXT_COLUMNS)
           stateBillUrl = dbBill?.url || null
+          stateMeta = storedBillMeta(dbBill)
           if (dbBill?.full_text) {
             stateText = dbBill.full_text
             stateScores = dbBill.section_topic_scores || null
@@ -3481,17 +3469,17 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
         }
         canonicalStateBillUrl = stateBillUrl
         billData = stateText
-          ? { text: stateText, wordCount: stateText.split(/\s+/).length, version: 'openstates_html', crsSummary: null, crsVersion: '', sectionTopicScores: stateScores, structuredExcerpt: stateExcerpt }
-          : { text: null, wordCount: 0, version: '', crsSummary: null, crsVersion: '' }
+          ? { text: stateText, wordCount: stateText.split(/\s+/).length, version: 'openstates_html', crsSummary: null, crsVersion: '', sectionTopicScores: stateScores, structuredExcerpt: stateExcerpt, meta: stateMeta }
+          : { text: null, wordCount: 0, version: '', crsSummary: null, crsVersion: '', meta: stateMeta }
       } else {
         billData = await fetchBillContent(bill.congress, billType, bill.number, bill.legiscan_bill_id)
       }
       const { billContent, sources, blocks } = buildBillContent(billData, {
         userInterests: Array.isArray(profile?.interests) ? profile.interests : [],
       })
-      // Build a TRUSTED bill object using canonical metadata from LegiScan when
-      // available. This is the C1 fix — req.body.bill.title is no longer the
-      // source of truth for the prompt or for what we cache.
+      // Title, action and number from our row or LegiScan, not the request
+      // (trustedBill.js). When only the request has them, the result isn't
+      // shared with other readers.
       const trustedBill = buildTrustedBill(bill, billData?.meta)
       trustedBill.textVersion = billData?.version || ''
       console.log(`[personalize] ${identity}: sources=[${sources.join(', ')}], contentLen=${billContent.length}`)
@@ -3549,9 +3537,13 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
           // you" detail UI. Fallback paths (CRS-only) set this false so the
           // UI falls back to a generic-overview treatment.
           const personalizeResult = { analysis: parsed, personalized: true }
-          setCache(cacheKey, personalizeResult)
-          setSupabaseCache(cacheKey, billLabel, norm.age, sortedInterests, personalizeResult)
-            .catch(err => console.error('[cache] bg Supabase write failed:', err.message))
+          if (canShareExplanation(bill, trustedBill, billData?.meta)) {
+            setCache(cacheKey, personalizeResult)
+            setSupabaseCache(cacheKey, billLabel, norm.age, sortedInterests, personalizeResult)
+              .catch(err => console.error('[cache] bg Supabase write failed:', err.message))
+          } else {
+            setCache(unsharedKey, personalizeResult)
+          }
           console.log(`[personalize] ${billLabel} via ${llmResult.provider} (${llmResult.usage.input_tokens}→${llmResult.usage.output_tokens} tokens)`)
           return personalizeResult
         } catch (err) {
@@ -3646,7 +3638,8 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
     const billId = makeBillId(bill)
 
     const l2 = cachedResults.get(cacheKey)
-    const l1 = l2 ? null : getCache(cacheKey)
+    const unsharedKey = unsharedExplanationKey(cacheKey, bill)
+    const l1 = l2 ? null : getCache(cacheKey) || getCache(unsharedKey)
     const cached = l2 || l1
     if (cached) {
       if (l2) l2Hits++
@@ -3664,6 +3657,8 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
       billsToPersonalize.push({
         bill,
         cacheKey,
+        unsharedKey,
+        dedupKey: explanationDedupKey(cacheKey, feedTextTags.get(billIdentityKey(bill)), bill),
         feedProfile: feedProfiles[i],
         billId,
         billType: bill.type?.toLowerCase().replace(/\./g, '') || '',
@@ -3690,72 +3685,49 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
     return res.json({ results: withLegacyBillIds(results, bills), errors: withLegacyBillIds(errors, bills) })
   }
 
-  // 2. Fetch bill texts for uncached bills (check Supabase text cache first)
-  const textCacheKeys = billsToPersonalize.map(b =>
-    b.bill.legiscan_bill_id || b.bill.isStateBill ? `bt-${billIdentityKey(b.bill)}` : `bt-${b.bill.congress}-${b.billType}-${b.bill.number}`
-  )
-  const textCache = await getBillTextsFromSupabase(textCacheKeys)
+  // 2. Fetch bill texts for uncached bills. fetchBillContent reads the text
+  // cache itself for federal bills; for state bills it's read here in one go.
+  const stateTextKey = b => (b.isStateBill && b.legiscan_bill_id ? `bt-ls-${b.legiscan_bill_id}` : null)
+  const textCache = await getBillTextsFromSupabase(billsToPersonalize.map(b => stateTextKey(b.bill)).filter(Boolean))
 
-  // For any missing from Supabase text cache, fetch from LegiScan in parallel
-  const textFetches = billsToPersonalize.map(async (b, i) => {
-    const key = textCacheKeys[i]
-    const memCached = getCache(key)
-    if (memCached) return { ...b, billData: memCached }
-
-    const dbCached = textCache.get(key)
-    if (dbCached && (dbCached.bill_text || dbCached.crs_summary) && !isStaleBillTextCache(dbCached)) {
-      const billData = {
-        text: dbCached.bill_text || null,
-        wordCount: dbCached.word_count || 0,
-        version: dbCached.version || '',
-        crsSummary: dbCached.crs_summary || null,
-        crsVersion: dbCached.crs_version || '',
-      }
-      setCache(key, billData)
-      return { ...b, billData }
-    }
-
+  const textFetches = billsToPersonalize.map(async (b) => {
     // State bills: load text from our own DB (or Open States on demand).
     // Client-supplied _localText is deliberately ignored — see the same
     // decision in /api/personalize.
     if (b.bill.isStateBill && supabase) {
       const dbBill = await findRequestedStateBill(b.bill, STATE_TEXT_COLUMNS)
-      // DB-sourced bill URL, carried so civic-action links can point at the
-      // actual state bill instead of a federal page for a like-numbered bill.
-      const canonicalUrl = dbBill?.url || null
-      if (dbBill?.full_text) {
-        const billData = {
-          text: dbBill.full_text,
-          wordCount: dbBill.full_text.split(/\s+/).length,
-          version: 'local',
-          canonicalUrl,
-          crsSummary: null,
-          crsVersion: '',
-          sectionTopicScores: dbBill.section_topic_scores || null,
-          structuredExcerpt: dbBill.structured_excerpt || null,
-        }
-        return { ...b, billData }
+      const fromRow = {
+        // DB-sourced bill URL, carried so civic-action links can point at the
+        // actual state bill instead of a federal page for a like-numbered bill.
+        canonicalUrl: dbBill?.url || null,
+        // Title and latest action from the same row, never the client's.
+        meta: storedBillMeta(dbBill),
+        crsSummary: null,
+        crsVersion: '',
       }
+      const withText = (text, version) => ({
+        ...b,
+        billData: {
+          ...fromRow,
+          text,
+          wordCount: text.split(/\s+/).length,
+          version,
+          sectionTopicScores: dbBill?.section_topic_scores || null,
+          structuredExcerpt: dbBill?.structured_excerpt || null,
+        },
+      })
+      if (dbBill?.full_text) return withText(dbBill.full_text, 'local')
+      const dbCached = textCache.get(stateTextKey(b.bill))
+      if (dbCached?.bill_text && !isStaleBillTextCache(dbCached)) return withText(dbCached.bill_text, dbCached.version || '')
       if (dbBill?.openstates_id) {
         const text = await fetchBillText(supabase, dbBill, { allowLegiscan: false })
-        if (text) {
-          const billData = {
-            text,
-            wordCount: text.split(/\s+/).length,
-            version: 'openstates_html',
-            canonicalUrl,
-            crsSummary: null,
-            crsVersion: '',
-            sectionTopicScores: dbBill?.section_topic_scores || null,
-            structuredExcerpt: dbBill?.structured_excerpt || null,
-          }
-          return { ...b, billData }
-        }
+        if (text) return withText(text, 'openstates_html')
       }
-      return { ...b, billData: { text: null, wordCount: 0, version: '', canonicalUrl, crsSummary: null, crsVersion: '' } }
+      return { ...b, billData: { ...fromRow, text: null, wordCount: 0, version: '' } }
     }
 
-    // Federal bills: fetch from LegiScan
+    // Federal bills: our row, then the text cache, then LegiScan. Comes with
+    // the stored title and latest action.
     const billData = await fetchBillContent(b.bill.congress, b.billType, b.bill.number, b.bill.legiscan_bill_id)
     return { ...b, billData }
   })
@@ -3780,7 +3752,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
   req.on('close', () => { clientGone = true })
 
   // 3. Fire LLM calls with concurrency limit and retry on transient failures
-  async function personalizeOneBill({ bill, cacheKey, feedProfile, billId, billData }) {
+  async function personalizeOneBill({ bill, cacheKey, unsharedKey, feedProfile, billId, billData }) {
     const { billContent, sources, blocks } = buildBillContent(billData, {
       userInterests: feedProfile.interests,
     })
@@ -3844,9 +3816,13 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         parsed.sources = sources
         const result = { analysis: parsed, personalized: true }
 
-        setCache(cacheKey, result)
-        setSupabaseCache(cacheKey, billId, feedProfile.ageBand, feedProfile.interests, result)
-          .catch(err => console.error('[cache] bg batch Supabase write failed:', err.message))
+        if (canShareExplanation(bill, trustedBill, billData?.meta)) {
+          setCache(cacheKey, result)
+          setSupabaseCache(cacheKey, billId, feedProfile.ageBand, feedProfile.interests, result)
+            .catch(err => console.error('[cache] bg batch Supabase write failed:', err.message))
+        } else {
+          setCache(unsharedKey, result)
+        }
 
         return { billId, result }
       } catch (err) {
@@ -3885,7 +3861,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
       try {
         // Dedup: if another request/batch is already personalizing this bill+profile, share the result
         const item = billsWithText[i]
-        const dedupResult = await dedup(item.cacheKey, () => personalizeOneBill(item))
+        const dedupResult = await dedup(item.dedupKey, () => personalizeOneBill(item))
         // Under this request's id for the bill: a classmate's request that
         // started the work may have named the same bill differently.
         settled[i] = { status: 'fulfilled', value: { ...dedupResult, billId: item.billId } }
@@ -6064,24 +6040,12 @@ const EMPTY_PRECOMPUTES = {
 // was why the personalize path never saw text our own DB already had: it fell
 // straight through to LegiScan, and when that came back empty the model was
 // handed a structured excerpt alone. See fetchBillContent's L2a tier.
-// Title and latest action from our own row, for buildTrustedBill. Without
-// them the prompt used whatever title the browser sent, and the explanation
-// written from it is cached and shown to other readers.
-function storedBillMeta(row) {
-  if (!row?.title) return null
-  return {
-    title: row.title,
-    latestAction: row.latest_action || '',
-    latestActionDate: row.latest_action_date ? String(row.latest_action_date).slice(0, 10) : '',
-  }
-}
-
 async function fetchBillPrecomputes(legiscanBillId, congress, type, number, jurisdiction) {
   if (!supabase) return EMPTY_PRECOMPUTES
   try {
     let query = supabase
       .from('bills')
-      .select('section_topic_scores, structured_excerpt, full_text, text_word_count, text_version, crs_summary, title, latest_action, latest_action_date')
+      .select('section_topic_scores, structured_excerpt, full_text, text_word_count, text_version, crs_summary, title, latest_action, latest_action_date, legiscan_bill_id, congress_bill_id, jurisdiction, bill_type, bill_number, origin_chamber')
       .limit(1)
     const normalizedType = (type || '').toLowerCase().replace(/\./g, '')
     // Only a lookup by one of the two unique ids is sure to be this bill.
@@ -6229,7 +6193,9 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
     version: textResult?.version || '',
     crsSummary: null, // LegiScan doesn't have CRS summaries
     crsVersion: '',
-    meta: textResult?.meta || precomputes.meta || null, // canonical title/action: LegiScan's, else our row's
+    // Canonical title and action: LegiScan's, else our row's. The rest (type,
+    // number, chamber) only our row has.
+    meta: textResult?.meta?.title ? { ...precomputes.meta, ...textResult.meta } : precomputes.meta || null,
     sectionTopicScores: precomputes.sectionTopicScores,
     structuredExcerpt: precomputes.structuredExcerpt,
   }
