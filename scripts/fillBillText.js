@@ -21,8 +21,6 @@
 
 import { createClient } from '@supabase/supabase-js'
 import { fetchBillText } from '../api/billSync.js'
-import { startLegiscanUsage, flushLegiscanUsage } from '../api/legiscanClient.js'
-import { supabaseUsageStore } from '../api/legiscanBudget.js'
 
 const SUPABASE_URL = process.env.SUPABASE_URL
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY
@@ -37,10 +35,6 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
 const mode = process.argv[2] || '--all'
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-// fetchBillText can fall back to LegiScan: count those calls in the shared
-// monthly total, including the unsaved ones when stopped with Ctrl-C.
-process.once('SIGINT', () => flushLegiscanUsage().finally(() => process.exit(130)))
 
 // ─── Federal (Congress.gov — unlimited) ──────────────────────────────────────
 async function fillFederalText() {
@@ -154,7 +148,7 @@ async function fillStateText() {
   for (let from = 0; ; from += PAGE) {
     const { data: page, error } = await supabase
       .from('bills')
-      .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, legiscan_bill_id, text_fetch_attempts, text_fetch_last_at')
+      .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, title, subjects, topics, text_fetch_attempts, text_fetch_last_at')
       .neq('jurisdiction', 'US')
       .is('full_text', null)
       .range(from, from + PAGE - 1)
@@ -190,7 +184,8 @@ async function fillStateText() {
       if (!bill) return
       attempted++
       try {
-        const text = await fetchBillText(supabase, bill)
+        // The LegiScan fallback costs two calls a bill and would use up the month.
+        const text = await fetchBillText(supabase, bill, { allowLegiscan: false })
         if (text) filled++
       } catch (err) {
         console.error(`[state w${id}] ${bill.jurisdiction} ${bill.bill_type}${bill.bill_number}:`, err.message)
@@ -217,7 +212,6 @@ async function fillStateText() {
 ;(async () => {
   const startedAt = Date.now()
   console.log(`[fill] Starting at ${new Date().toISOString()}, mode=${mode}`)
-  await startLegiscanUsage(supabaseUsageStore(supabase))
 
   const { count: before } = await supabase
     .from('bills')
@@ -235,10 +229,8 @@ async function fillStateText() {
 
   const elapsed = ((Date.now() - startedAt) / 1000 / 60).toFixed(1)
   console.log(`[fill] Done in ${elapsed} min. Bills with text: ${before} → ${after} (+${after - before})`)
-  await flushLegiscanUsage()
   process.exit(0)
-})().catch(async (err) => {
+})().catch((err) => {
   console.error('[fill] Fatal:', err)
-  await flushLegiscanUsage()
   process.exit(1)
 })
