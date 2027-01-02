@@ -38,7 +38,9 @@ export default function Contact() {
       if (resp.ok) {
         setSubmitted(true)
       } else {
-        setError('Something went wrong. Please try again.')
+        // The server says why: too long, bad email, too many messages.
+        const data = await resp.json().catch(() => ({}))
+        setError(data.error || 'Something went wrong. Please try again.')
       }
     } catch {
       setError('Unable to send. Please check your connection and try again.')
@@ -115,13 +117,14 @@ export default function Contact() {
             </div>
 
             <div className={styles.field}>
-              <label className={styles.label}>Message <span className={styles.req}>*</span></label>
+              <label className={styles.label}>Message <span className={styles.req}>*</span> <span className={styles.optional}>(up to 2,000 characters)</span></label>
               <textarea
                 className={styles.textarea}
                 placeholder="Tell us what's on your mind..."
                 value={form.message}
                 onChange={e => setForm(f => ({ ...f, message: e.target.value }))}
                 rows={5}
+                maxLength={2000}
                 required
               />
             </div>
