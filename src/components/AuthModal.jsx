@@ -15,16 +15,18 @@ function isInAppBrowser() {
 const isIOS = Capacitor.getPlatform() === 'ios'
 
 // onSignUp runs once an account is created and waiting on its confirmation
-// email.
-export default function AuthModal({ isOpen, onClose, onSignUp }) {
-  const { signInWithGoogle, signInWithApple, signInWithEmail, signUpWithEmail, resetPassword } = useAuth()
-  const [mode, setMode] = useState('signin') // 'signin' | 'signup' | 'forgot'
+// email. initialMode="newpassword" is for someone back from a reset link
+// (AuthContext opens it).
+export default function AuthModal({ isOpen, onClose, onSignUp, initialMode = 'signin' }) {
+  const { signInWithGoogle, signInWithApple, signInWithEmail, signUpWithEmail, resetPassword, updatePassword } = useAuth()
+  const [mode, setMode] = useState(initialMode) // 'signin' | 'signup' | 'forgot' | 'newpassword'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [signupSuccess, setSignupSuccess] = useState(false)
   const [resetSent, setResetSent] = useState(false)
+  const [passwordChanged, setPasswordChanged] = useState(false)
 
   // Start every opening on a clean "Sign in" form. Reset on open, not on
   // close, so the exit animation doesn't flash the form back to sign-in.
@@ -38,7 +40,8 @@ export default function AuthModal({ isOpen, onClose, onSignUp }) {
       setLoading(false)
       setSignupSuccess(false)
       setResetSent(false)
-      setMode('signin')
+      setPasswordChanged(false)
+      setMode(initialMode)
     }
   }
 
@@ -134,16 +137,58 @@ export default function AuthModal({ isOpen, onClose, onSignUp }) {
     }
   }
 
+  async function handleNewPassword(e) {
+    e.preventDefault()
+    setError('')
+    setLoading(true)
+    try {
+      const { error } = await updatePassword(password)
+      if (error) setError(friendlyError(error.message))
+      else setPasswordChanged(true)
+    } catch (err) {
+      console.error('[Auth] Password change error:', err)
+      setError(friendlyError(err?.message))
+    } finally {
+      setLoading(false)
+    }
+  }
+
   return (
     <Dialog
       open={isOpen}
       onClose={handleClose}
-      title={mode === 'forgot' ? 'Reset password' : mode === 'signin' ? 'Sign in' : 'Create account'}
-      description={mode === 'forgot'
-        ? "Enter your email and we'll send a reset link."
-        : 'Save your profile and bookmark bills between sessions.'}
+      title={mode === 'newpassword' ? 'Choose a new password' : mode === 'forgot' ? 'Reset password' : mode === 'signin' ? 'Sign in' : 'Create account'}
+      description={mode === 'newpassword'
+        ? "You'll use it the next time you sign in."
+        : mode === 'forgot'
+          ? "Enter your email and we'll send a reset link."
+          : 'Save your profile and bookmark bills between sessions.'}
     >
-        {signupSuccess ? (
+        {passwordChanged ? (
+          <div className={styles.success} role="status">
+            Your password is changed and you're signed in.
+            <button className={styles.backToSignin} onClick={handleClose}>Done</button>
+          </div>
+        ) : mode === 'newpassword' ? (
+          <form className={styles.form} onSubmit={handleNewPassword}>
+            <label htmlFor="auth-new-password" className={styles.visuallyHidden}>New password</label>
+            <input
+              id="auth-new-password"
+              type="password"
+              placeholder="New password"
+              className={styles.input}
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              autoComplete="new-password"
+              required
+              minLength={6}
+            />
+            {error && <p className={styles.error}>{error}</p>}
+            <button className={styles.submitBtn} type="submit" disabled={loading}>
+              {loading ? '…' : 'Save password'}
+            </button>
+          </form>
+        ) : signupSuccess ? (
           <div className={styles.success}>
             Check your email to confirm your account, then sign in.
           </div>

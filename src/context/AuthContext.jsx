@@ -1,5 +1,8 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react'
-import { supabase, getSessionSafe, withAuthTimeout, wipeAuthStorage, broadcastAuthChange, onAuthBroadcast } from '../lib/supabase'
+import {
+  supabase, getSessionSafe, withAuthTimeout, wipeAuthStorage, broadcastAuthChange, onAuthBroadcast,
+  passwordRecoveryReady,
+} from '../lib/supabase'
 import {
   saveProfile, readProfileRow, seedProfileIfAbsent, PROFILE_READ_FAILED,
 } from '../lib/userProfile'
@@ -9,6 +12,7 @@ import { Capacitor } from '@capacitor/core'
 import { Browser } from '@capacitor/browser'
 import { App } from '@capacitor/app'
 import { SignInWithApple } from '@capacitor-community/apple-sign-in'
+import AuthModal from '../components/AuthModal.jsx'
 
 const isNative = Capacitor.getPlatform() !== 'web'
 const isIOS = Capacitor.getPlatform() === 'ios'
@@ -50,6 +54,7 @@ const AuthContext = createContext({
   signInWithEmail: () => {},
   signUpWithEmail: () => {},
   resetPassword: () => {},
+  updatePassword: () => {},
   signOut: () => {},
   getToken: async () => null,
 })
@@ -61,6 +66,9 @@ export function useAuth() {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
+  // The "Choose a new password" dialog: null until a reset link opens it, then
+  // true, then false (still mounted, so it can play its exit).
+  const [recoveryOpen, setRecoveryOpen] = useState(null)
   // Tracks whether onAuthStateChange has already delivered a session so the
   // mount-time getSession race doesn't clobber a valid user with null when
   // its 3s timeout arm fires.
@@ -148,6 +156,8 @@ export function AuthProvider({ children }) {
         window.history.replaceState(null, '', window.location.pathname)
       }
     }
+
+    passwordRecoveryReady.then((ready) => { if (ready) setRecoveryOpen(true) })
 
     // Auto-create profile row for new OAuth sign-ups so they don't appear "profileless"
     async function syncSignedInUser(session) {
@@ -269,7 +279,11 @@ export function AuthProvider({ children }) {
         broadcastAuthChange(event)
       }
 
-      if (event === 'SIGNED_OUT') syncedUserRef.current = null
+      if (event === 'PASSWORD_RECOVERY') setRecoveryOpen(true)
+      if (event === 'SIGNED_OUT') {
+        syncedUserRef.current = null
+        setRecoveryOpen((open) => (open === null ? null : false))
+      }
 
       // supabase-js holds its auth lock until this callback returns, and every
       // database call needs that lock. Awaiting the sign-in work in here froze
@@ -483,6 +497,16 @@ export function AuthProvider({ children }) {
     )
   }
 
+  // For someone who arrived from a reset link, which signs them in.
+  async function updatePassword(password) {
+    if (!supabase) return { error: { message: 'Auth not configured' } }
+    return withAuthTimeout(
+      supabase.auth.updateUser({ password }),
+      // Reset links work once: wiping the session would mean a new email.
+      { label: 'Password change', wipeOnTimeout: false },
+    )
+  }
+
   async function handleSignOut() {
     if (!supabase) return
 
@@ -553,10 +577,14 @@ export function AuthProvider({ children }) {
       signInWithEmail,
       signUpWithEmail,
       resetPassword,
+      updatePassword,
       signOut: handleSignOut,
       getToken,
     }}>
       {children}
+      {recoveryOpen !== null && (
+        <AuthModal isOpen={recoveryOpen} onClose={() => setRecoveryOpen(false)} initialMode="newpassword" />
+      )}
     </AuthContext.Provider>
   )
 }
