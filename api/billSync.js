@@ -14,6 +14,7 @@ import { extractStructuredExcerpt, computeSectionTopicScores, crsSummaryIsStale 
 import { latestCongressSummary, cleanSummaryText } from './crsFreshness.js'
 import { loadPDFParse } from './pdfLoader.js'
 import { legiscanFetch, legiscanBackgroundAllowed } from './legiscanClient.js'
+import { federalBillUrl } from './civicLinks.js'
 import { shouldPollStateTonight } from './legiscanBudget.js'
 import { normalizeStatus, laterStage } from './billStatus.js'
 
@@ -346,7 +347,7 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
         latest_action: bill.latestAction?.text || null,
         latest_action_date: bill.latestAction?.actionDate || null,
         origin_chamber: bill.originChamber || null,
-        url: bill.url || `https://www.congress.gov/bill/${congress}th-congress/${billType === 's' ? 'senate' : 'house'}-bill/${billNumber}`,
+        url: bill.url || federalBillUrl(congress, billType, billNumber),
         subjects: bill.subjects?.legislativeSubjects?.map(s => s.name) || [],
         topics: classifyTopics(
           [bill.policyArea?.name, ...(bill.subjects?.legislativeSubjects?.map(s => s.name) || [])].filter(Boolean),

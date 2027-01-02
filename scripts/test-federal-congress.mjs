@@ -11,6 +11,7 @@ import { endedCongressStatus, SIGNING_WINDOW_DAYS } from '../src/lib/billStage.j
 import { computeScore } from '../api/billRanker.js'
 import { buildBillView } from '../api/billBrowse.js'
 import { renderBillHtml, renderStateBillHtml } from '../api/billRenderer.js'
+import { syncCongressGov } from '../api/billSync.js'
 
 // Local-time dates, matching how the helpers read the clock.
 const at = (y, m, d, h = 12) => new Date(y, m - 1, d, h)
@@ -114,6 +115,35 @@ try {
   assert.match(renderStateBillHtml({ state: 'ct', session: '2026', type: 'hb', number: '7', row: { ...row, jurisdiction: 'CT', session: '2026', bill_type: 'hb' } }), /Status: In committee/)
 } finally {
   Date.now = realNow
+}
+
+// A listed bill with no url gets the congress.gov page for its type, with the
+// right ordinal ("121st", not "121th").
+{
+  const realFetch = globalThis.fetch
+  const pages = [[
+    { type: 'HR', number: '1', title: 'One', updateDate: '2029-01-10' },
+    { type: 'SJRES', number: '2', title: 'Two', updateDate: '2029-01-10' },
+    { type: 'HCONRES', number: '3', title: 'Three', updateDate: '2029-01-10' },
+  ], []]
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ bills: pages.shift() || [] }) })
+  const urls = []
+  const supabase = {
+    from: () => ({
+      select: () => ({ in: async () => ({ data: [] }) }),
+      upsert: async (row) => { urls.push(row.url); return {} },
+    }),
+  }
+  try {
+    await syncCongressGov(supabase, 'test-key', { congress: 121, since: '2029-01-01', metadataOnly: true })
+  } finally {
+    globalThis.fetch = realFetch
+  }
+  assert.deepEqual(urls, [
+    'https://www.congress.gov/bill/121st-congress/house-bill/1',
+    'https://www.congress.gov/bill/121st-congress/senate-joint-resolution/2',
+    'https://www.congress.gov/bill/121st-congress/house-concurrent-resolution/3',
+  ])
 }
 
 console.log('✓ federal Congress turnover tests passed')
