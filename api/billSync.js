@@ -2200,12 +2200,80 @@ const URL_SYNTHESIZERS = {
   },
 }
 
+// The same state bill is often stored twice, once from Open States and once
+// from LegiScan, under differently worded sessions. When the other row already
+// has the text, copy it onto this one: no outside request. Returns the text, or
+// null when there is nothing safe to copy. Never throws.
+async function copyTextFromTwin(supabase, bill) {
+  try {
+    if (!supabase || !bill?.id || !bill.jurisdiction || bill.jurisdiction === 'US' ||
+        !bill.bill_type || !bill.bill_number || !bill.source || !bill.title) return null
+
+    const { data, error } = await supabase
+      .from('bills')
+      .select('id, source, session, title, text_version, full_text')
+      .eq('jurisdiction', bill.jurisdiction)
+      .eq('bill_type', bill.bill_type)
+      .eq('bill_number', bill.bill_number)
+      .not('full_text', 'is', null)
+      .neq('id', bill.id)
+      .limit(5)
+    if (error) throw new Error(error.message)
+
+    // Bill numbers repeat across sessions, so the title has to match too.
+    const normalize = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+    const years = session => String(session || '').match(/\b(19|20)\d{2}\b/g) || []
+    const title = normalize(bill.title)
+    if (title.length < 12) return null
+    const ownYears = years(bill.session)
+    const twin = (data || []).find(row => {
+      const rowYears = years(row.session)
+      return row.source !== bill.source &&
+        normalize(row.title) === title &&
+        (!ownYears.length || !rowYears.length || rowYears.some(y => ownYears.includes(y))) &&
+        row.full_text?.length >= 100
+    })
+    if (!twin) return null
+
+    const text = twin.full_text
+    const label = `${bill.jurisdiction} ${bill.bill_type}${bill.bill_number}`
+    const { error: writeErr } = await supabase.from('bills').update({
+      full_text: text,
+      text_word_count: text.split(/\s+/).length,
+      text_version: twin.text_version || 'scraped_pdf',
+      structured_excerpt: extractStructuredExcerpt(text),
+      section_topic_scores: computeSectionTopicScores(text),
+      ...topicsOnTextLanded(bill, text),
+      synced_at: new Date().toISOString(),
+    }).eq('id', bill.id)
+    if (writeErr) throw new Error(writeErr.message)
+    const { error: trackErr } = await supabase.from('bills').update({
+      text_fetch_attempts: 0,
+      text_fetch_last_at: new Date().toISOString(),
+      text_fetch_last_error: null,
+    }).eq('id', bill.id)
+    if (trackErr && trackErr.code !== 'PGRST204') {
+      console.error('[fetchBillText] Tracking update error:', trackErr.message)
+    }
+    console.log(`[fetchBillText] Copied text for ${label} from its ${twin.source} row`)
+    return text
+  } catch (err) {
+    console.error('[fetchBillText] Copy from twin row failed:', err.message)
+    return null
+  }
+}
+
 // allowLegiscan: false skips the LegiScan API fallback (two metered calls
 // plus a 1.5s pause). Ask passes it, since it fetches on a reader's request.
 // run: backfillStateTexts' per-run memory (see createTextRun). Nobody else
 // passes one, and without it every host and quota is tried afresh.
-async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null } = {}) {
+// skipTwin: the caller has already tried copyTextFromTwin.
+async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null, skipTwin = false } = {}) {
   if (!bill || bill.full_text) return bill.full_text || null
+  if (!skipTwin) {
+    const copied = await copyTextFromTwin(supabase, bill)
+    if (copied) return copied
+  }
   if (run) run.jurisdiction = bill.jurisdiction
 
   // Gate: we can proceed if any of these paths is viable:
@@ -2858,6 +2926,8 @@ async function runStateBackfill(supabase, apiKey, dailyCallBudget = 800) {
 // limit counts bills actually tried. Bills skipped because their state's host
 // is unreachable, or needs the spent REST quota, cost nothing: no request, no
 // strike, no timestamp. maxMs (default: none) stops the loop after that long.
+// Text copied from a bill's other row (fromTwin) costs nothing either, so even
+// bills in skipped states can get it.
 
 async function backfillStateTexts(supabase, apiKey, options = {}) {
   const { limit: maxBills = 50, maxMs = null, pauseMs = 500 } = options
@@ -2910,6 +2980,7 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
   const shelved = candidates.length - needText.length
   console.log(`[backfill:text] Fetching text for up to ${Math.min(maxBills, needText.length)} of ${needText.length} eligible state bills (${shelved} shelved in cooldown)`)
   let synced = 0
+  let fromTwin = 0
   let calls = 0
   let rateLimited = false
   let attempted = 0
@@ -2926,6 +2997,11 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
       stoppedForTime = true
       break
     }
+    if (await copyTextFromTwin(supabase, bill)) {
+      fromTwin++
+      synced++
+      continue
+    }
     const deadHost = run.deadStates.has(bill.jurisdiction)
     if (deadHost || run.restSpentStates.has(bill.jurisdiction)) {
       if (deadHost) skippedDeadHost++
@@ -2938,7 +3014,7 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
     }
     attempted++
     try {
-      const text = await fetchBillText(supabase, bill, { run })
+      const text = await fetchBillText(supabase, bill, { run, skipTwin: true })
       calls++ // Each fetchBillText uses 1 Open States API call
       if (text) {
         synced++
@@ -2959,8 +3035,8 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
     }
   }
 
-  console.log(`[backfill:text] Done: ${synced}/${attempted} texts fetched, ${calls} API calls, skipped ${skippedDeadHost} (dead host) + ${skippedRestSpent} (REST spent)${rateLimited ? ' (rate-limited)' : ''}`)
-  return { synced, calls, rateLimited, skippedDeadHost, skippedRestSpent, stoppedForTime }
+  console.log(`[backfill:text] Done: ${synced - fromTwin}/${attempted} texts fetched, ${fromTwin} copied from another row, ${calls} API calls, skipped ${skippedDeadHost} (dead host) + ${skippedRestSpent} (REST spent)${rateLimited ? ' (rate-limited)' : ''}`)
+  return { synced, fromTwin, calls, rateLimited, skippedDeadHost, skippedRestSpent, stoppedForTime }
 }
 
 // ─── Change-hash refresh: catch amendments on hot bills ─────────────────────
@@ -3074,6 +3150,7 @@ export {
   isSameSession,
   createCatalogMatcher,
   groupBySameColumns,
+  copyTextFromTwin,
   fetchBillText,
   runStateBackfill,
   backfillStateTexts,

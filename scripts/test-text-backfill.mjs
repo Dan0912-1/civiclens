@@ -5,7 +5,7 @@
 // (one case talks to a server on 127.0.0.1).
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { backfillStateTexts, fetchBillText, runDailySync, URL_SYNTHESIZERS } from '../api/billSync.js'
+import { backfillStateTexts, copyTextFromTwin, fetchBillText, runDailySync, URL_SYNTHESIZERS } from '../api/billSync.js'
 
 process.env.OPENSTATES_API_KEY = 'test-key'
 delete process.env.LEGISCAN_API_KEY
@@ -15,13 +15,14 @@ console.error = () => {}
 // States with no URL synthesizer go straight to Open States.
 for (const s of ['ZA', 'ZB', 'ZC']) assert.equal(URL_SYNTHESIZERS[s], undefined)
 
-// Only the query-builder calls the backfill makes.
+// Only the query-builder calls the backfill makes. db.twinQueries counts the
+// lookups for a bill's other row.
 function fakeDb(rows) {
-  const db = { rows }
+  const db = { rows, twinQueries: 0 }
   db.from = table => {
     assert.equal(table, 'bills')
     const filters = [], orders = []
-    let patch = null, range = null
+    let patch = null, range = null, max = null
     const run = () => {
       let hit = rows.filter(r => filters.every(f => f(r)))
       if (patch) for (const r of hit) Object.assign(r, patch)
@@ -30,12 +31,15 @@ function fakeDb(rows) {
         return 0
       })
       if (range) hit = hit.slice(range[0], range[1] + 1)
+      if (max != null) hit = hit.slice(0, max)
       return { data: hit.map(r => ({ ...r })), error: null }
     }
     const q = {
       select() { return q },
       update(p) { patch = p; return q },
       eq(c, v) { filters.push(r => r[c] === v); return q },
+      neq(c, v) { db.twinQueries++; filters.push(r => r[c] !== v); return q },
+      limit(n) { max = n; return q },
       is(c, v) { filters.push(r => (r[c] ?? null) === v); return q },
       not(c, op, v) { assert.deepEqual([op, v], ['is', null]); filters.push(r => r[c] != null); return q },
       order(c, { ascending }) { orders.push([c, ascending]); return q },
@@ -109,7 +113,7 @@ const backfill = (rows, options = {}) => backfillStateTexts(fakeDb(rows), 'test-
   assert.match(rows[1].text_fetch_last_error, /skipped dead\.test \(unreachable this run\)/)
   assert.ok(rows.slice(2, 10).every(untouched))
   assert.ok(rows.slice(10).every(b => b.full_text?.includes('Be it enacted')))
-  assert.deepEqual(r, { synced: 3, calls: 5, rateLimited: false, skippedDeadHost: 8, skippedRestSpent: 0, stoppedForTime: false })
+  assert.deepEqual(r, { synced: 3, fromTwin: 0, calls: 5, rateLimited: false, skippedDeadHost: 8, skippedRestSpent: 0, stoppedForTime: false })
 
   // Nothing is remembered between runs.
   const again = stubFetch({ rows, links: byState, hosts: HOSTS })
@@ -244,6 +248,87 @@ const backfill = (rows, options = {}) => backfillStateTexts(fakeDb(rows), 'test-
   stubFetch({ rows: [good], links: byState, hosts: HOSTS })
   assert.match(await fetchBillText(fakeDb([good]), good), /Be it enacted/)
   assert.match(good.full_text, /Be it enacted/)
+}
+
+// A bill whose other row already has the text gets a copy, with no request.
+const TITLE = 'An Act relating to school lunch programs'
+const STORED = 'Be it enacted that every school serve lunch. '.repeat(10)
+const pair = (own = {}, other = {}, jurisdiction = 'ZB') => {
+  const mine = bill(jurisdiction, { title: TITLE, ...own })
+  const twin = bill(jurisdiction, {
+    bill_number: mine.bill_number, source: 'legiscan', openstates_id: null, full_text: STORED,
+    title: TITLE, text_version: 'Introduced', ...other,
+  })
+  return [mine, twin]
+}
+{
+  // Punctuation and case don't matter in titles.
+  const rows = pair({}, { title: 'AN ACT, relating to school-lunch programs.' })
+  Object.assign(rows[0], { text_fetch_attempts: 2, text_fetch_last_error: 'HTTP 503', topics: [] })
+  const calls = stubFetch({ rows })
+  const r = await backfill(rows)
+  assert.deepEqual([r.synced, r.fromTwin, r.calls], [1, 1, 0])
+  assert.deepEqual([calls.gql, calls.rest, calls.host], [0, 0, {}])
+  assert.equal(rows[0].full_text, STORED)
+  assert.equal(rows[0].text_version, 'Introduced')
+  assert.equal(rows[0].text_word_count, STORED.split(/\s+/).length)
+  assert.deepEqual([rows[0].text_fetch_attempts, rows[0].text_fetch_last_error], [0, null])
+  assert.ok(rows[0].topics.includes('education'))
+}
+
+// Anything that may be a different bill is fetched as before.
+for (const [own, other] of [
+  [{}, { title: 'An Act relating to highway maintenance' }],
+  [{}, { source: 'openstates' }],
+  [{ session: '2025-2026 Regular Session' }, { session: '2027' }],
+  [{ title: 'School Lunch' }, { title: 'School Lunch' }],
+  [{}, { full_text: 'too short' }],
+]) {
+  const rows = pair(own, other)
+  const db = fakeDb(rows)
+  const calls = stubFetch({ rows, links: byState, hosts: HOSTS })
+  const r = await backfillStateTexts(db, 'test-key', { limit: 100, pauseMs: 0 })
+  assert.deepEqual([r.synced, r.fromTwin, r.calls], [1, 0, 1], JSON.stringify(other))
+  assert.equal(calls.host['ok.test'], 1)
+  assert.match(rows[0].full_text, /by the legislature/)
+  // The backfill looks for a twin once; fetchBillText doesn't look again.
+  assert.equal(db.twinQueries, 1)
+}
+
+// A session without a year can't rule the twin out.
+{
+  const rows = pair({ session: '136' }, { session: '2025-2026 Regular Session' })
+  stubFetch({ rows })
+  assert.equal((await backfill(rows)).fromTwin, 1)
+}
+
+// A state whose host is down still gets the text its other rows hold.
+{
+  const dead = bills('ZA', 5)
+  const rows = [...dead, ...pair({}, {}, 'ZA')]
+  const calls = stubFetch({ rows, links: byState, hosts: HOSTS })
+  const r = await backfill(rows)
+  assert.equal(calls.host['dead.test'], 3)
+  assert.deepEqual([r.synced, r.fromTwin, r.skippedDeadHost], [1, 1, 3])
+  assert.equal(rows[5].full_text, STORED)
+}
+
+// A student opening a bill gets the copy too; without a title there's no lookup.
+{
+  const rows = pair()
+  const calls = stubFetch({ rows })
+  assert.equal(await fetchBillText(fakeDb(rows), rows[0], { allowLegiscan: false }), STORED)
+  assert.equal(rows[0].full_text, STORED)
+  assert.deepEqual([calls.gql, calls.rest], [0, 0])
+
+  const untitled = pair({ title: undefined })
+  const db = fakeDb(untitled)
+  assert.equal(await copyTextFromTwin(db, untitled[0]), null)
+  assert.equal(db.twinQueries, 0)
+  assert.equal(untitled[0].full_text, null)
+
+  // A database that fails the lookup or the write never breaks the caller.
+  assert.equal(await copyTextFromTwin({ from() { throw new Error('db down') } }, pair()[0]), null)
 }
 
 // The nightly sync reports how long each phase took, even one that fails.
