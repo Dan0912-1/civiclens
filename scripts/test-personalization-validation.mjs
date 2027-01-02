@@ -22,6 +22,31 @@ assert.doesNotThrow(() => validateFundingClaims({
   if_it_fails: 'Current allowable uses stay the same.',
 }, allowableUseText))
 
+// A bill that really awards grants has a "Use of funds" section too: the
+// accurate summary must pass.
+const grantCard = {
+  headline: 'The bill creates a grant program for school counselors',
+  summary: 'The bill provides funding for school counselors. Schools could apply for grants to hire them.',
+  if_it_passes: 'Schools could receive funding for counselors.',
+  if_it_fails: 'No federal grant for this starts.',
+}
+for (const text of [
+  'The Secretary shall award grants to local educational agencies. (b) USE OF FUNDS.—A grant may be used for hiring counselors. (c) There are authorized to be appropriated $50,000,000 for fiscal year 2027.',
+  'The Secretary may make competitive grants to schools. Use of funds: counselors.',
+  'The department shall establish and administer a program to provide\ngrants to districts. Grant money may be used for counselors.',
+  'USE OF FUNDS. To carry out this section, there is hereby appropriated from the general fund $2,000,000.',
+  'For purposes of this section $5,000,000 is appropriated, which may be used for counselors.',
+]) assert.doesNotThrow(() => validateFundingClaims(structuredClone(grantCard), text), text)
+// Money another law provides is still existing money, and the error says what to fix.
+for (const text of [allowableUseText, 'Funds authorized to be appropriated under section 5 may be used for counselors.']) {
+  assert.throws(() => validateFundingClaims(grantCard, text), err => /creates a grant/.test(err.correction) && /existing funds/.test(err.correction), text)
+}
+// Saying there is no new money is the accurate statement.
+for (const summary of ['It does not provide new funding.', "It doesn't create a new grant.", 'Schools may spend existing money on this without receiving any new funding.']) {
+  assert.doesNotThrow(() => validateFundingClaims({ summary }, allowableUseText), summary)
+}
+// A negation in an earlier sentence doesn't excuse a later claim.
+assert.throws(() => validateFundingClaims({ summary: 'It does not change taxes. It provides funding for AI.' }, allowableUseText))
 
 // ─── Claims about the reader the profile doesn't support (QA, CT HB 5323) ────
 // The feed path's stripped profile: state, age and interests only.

@@ -3404,6 +3404,12 @@ ${contextNote ? `\n${contextNote}` : ''}${cappedContent ? `\n\n${cappedContent}`
 Analyze how this bill could affect this specific reader. Follow the JSON schema exactly.`
 }
 
+// The same prompt plus what was wrong with the previous draft.
+function withCorrections(userPrompt, ...fixes) {
+  const notes = fixes.filter(Boolean)
+  return notes.length ? `${userPrompt}\n\nCORRECTION: ${notes.join('\n')}` : userPrompt
+}
+
 // What "if_it_passes" / "if_it_fails" mean at this bill's stage. The page
 // labels them to match (src/lib/billStage.js outcomeLabels). HR 2347 had
 // passed both chambers and still read "If it passes / If it fails".
@@ -3548,6 +3554,8 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
       // Set when a draft claimed something about the reader the profile
       // doesn't say (personalizeGuards.js); the next attempt is told why.
       let overreachFix = null
+      // Same, for a draft that promised new money the bill doesn't provide.
+      let fundingFix = null
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         if (!tryConsumeAnthropicQuota()) {
           throw Object.assign(new Error('Service temporarily at capacity'), { statusCode: 503 })
@@ -3557,7 +3565,7 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
           // (recordAnthropicSuccess for Haiku, recordGroqSuccess for Groq).
           // Don't re-count here — it would double-charge Haiku and charge
           // Groq against the Anthropic hourly cap.
-          const llmResult = await callLLM({ system: systemPrompt, userPrompt: overreachFix ? `${userPrompt}\n\nCORRECTION: ${overreachFix}` : userPrompt, timeoutMs: 30000 })
+          const llmResult = await callLLM({ system: systemPrompt, userPrompt: withCorrections(userPrompt, fundingFix, overreachFix), timeoutMs: 30000 })
 
           // Schema-validate before caching. A missing headline / summary /
           // relevance is worse than a retry — we'd poison the cache for every
@@ -3597,6 +3605,7 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
         } catch (err) {
           lastError = err.message
           if (err.statusCode) throw err
+          if (err.correction) fundingFix = err.correction
           if (attempt < MAX_RETRIES) {
             const delay = Math.min(8000, 1000 * 2 ** attempt) + Math.floor(Math.random() * 400)
             console.log(`[personalize] ${err.message} for ${billLabel}, retry ${attempt + 1}/${MAX_RETRIES} in ${delay}ms`)
@@ -3834,6 +3843,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
     const MAX_RETRIES = 4
     let lastError = null
     let overreachFix = null
+    let fundingFix = null
     // Fail-open helper — wraps buildFallbackAnalysis with consistent metrics
     // logging so ops can count how often we're serving generic content.
     const failOpen = (reason) => {
@@ -3853,7 +3863,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
       }
       try {
         // See /api/personalize: callLLM handles provider-correct accounting.
-        const llmResult = await callLLM({ system: systemPrompt, userPrompt: overreachFix ? `${userPrompt}\n\nCORRECTION: ${overreachFix}` : userPrompt, timeoutMs: 30000 })
+        const llmResult = await callLLM({ system: systemPrompt, userPrompt: withCorrections(userPrompt, fundingFix, overreachFix), timeoutMs: 30000 })
 
         const parsed = validatePersonalizeShape(extractJson(llmResult.text))
         validateFundingClaims(parsed, billContent)
@@ -3889,6 +3899,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
         return { billId, result }
       } catch (err) {
         lastError = err.message
+        if (err.correction) fundingFix = err.correction
         const isRateLimit = /429|rate.?limit|too many requests/i.test(err.message || '')
         const isQueueTimeout = /queue timeout/i.test(err.message || '')
         // Fast-fail to fallback on rate limits or queue overflow — no point
