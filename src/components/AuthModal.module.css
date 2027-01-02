@@ -173,7 +173,10 @@
 
 .backToSignin {
   display: block;
-  margin-top: var(--space-4);
+  /* A full-size touch target for a short text link. */
+  min-height: 44px;
+  min-width: 44px;
+  margin-top: var(--space-2);
   color: var(--navy);
   font-weight: 600;
   text-decoration: underline;

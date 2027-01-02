@@ -167,7 +167,8 @@ export default function AuthModal({ isOpen, onClose, onSignUp, initialMode = 'si
         {passwordChanged ? (
           <div className={styles.success} role="status">
             Your password is changed and you're signed in.
-            <button className={styles.backToSignin} onClick={handleClose}>Done</button>
+            {/* Focus moves here from the form that just went away. */}
+            <button className={styles.backToSignin} onClick={handleClose} autoFocus>Done</button>
           </div>
         ) : mode === 'newpassword' ? (
           <form className={styles.form} onSubmit={handleNewPassword}>

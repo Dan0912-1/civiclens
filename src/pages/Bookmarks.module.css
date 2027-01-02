@@ -246,6 +246,9 @@
   background: none;
   border: none;
   padding: 0;
+  /* A full-size touch target for a short text link. */
+  min-height: 44px;
+  min-width: 44px;
   color: var(--navy);
   font: inherit;
   font-weight: 700;
