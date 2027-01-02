@@ -341,6 +341,17 @@ export function AuthProvider({ children }) {
           supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken }),
           { label: 'setSession' },
         )
+        return
+      }
+      // Our sign-in setup (PKCE) sends back a one-time code, not tokens.
+      const code = params.get('code')
+      if (code) {
+        const { data, error } = await withAuthTimeout(
+          supabase.auth.exchangeCodeForSession(code),
+          { label: 'Sign in' },
+        )
+        if (error) console.error('[auth] Could not finish sign-in from link:', error.message)
+        else if (data?.redirectType === 'PASSWORD_RECOVERY') setRecoveryOpen(true)
       }
     }).then(h => { handle = h })
     return () => { handle?.remove() }
