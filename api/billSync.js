@@ -1637,11 +1637,12 @@ const URL_SYNTHESIZERS = {
 
   // Tennessee: capitol.tn.gov/Bills/{session}/Bill/{TYPE}{number}.pdf
   // Session stored as the GA number (e.g. "114"), which matches the URL slug
-  // directly. Clean one-URL pattern; no padding, no version suffix.
+  // directly. The number is zero-padded to 4 digits (HB0052); without that the
+  // site answers 200 with a "Page Not Found" page. No version suffix.
   TN: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
-    return [`https://capitol.tn.gov/Bills/${b.session}/Bill/${type}${b.bill_number}.pdf`]
+    return [`https://capitol.tn.gov/Bills/${b.session}/Bill/${type}${String(b.bill_number).padStart(4, '0')}.pdf`]
   },
 
   // Massachusetts: malegislature.gov/Bills/{GA-number}/{TYPE}{number}.pdf
@@ -2075,6 +2076,8 @@ const URL_SYNTHESIZERS = {
   // TypeCode: SIB = Senate Introduced Bill, HIB = House Introduced Bill.
   // MI House numbers start at HB4001 (not 1); bill_number stored as-is from
   // LegiScan so num 4001 → 2025-HIB-4001.pdf.
+  // The file name carries the year the bill was introduced (the folder keeps
+  // both), which we don't store, so try the first year and then the second.
   MI: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
@@ -2090,13 +2093,13 @@ const URL_SYNTHESIZERS = {
     if (type === 'HB' || type === 'SB') {
       const chamber = type === 'SB' ? 'Senate' : 'House'
       const code = type === 'SB' ? 'SIB' : 'HIB'
-      return [`https://www.legislature.mi.gov/documents/${yr1}-${yr2}/billintroduced/${chamber}/pdf/${yr1}-${code}-${num}.pdf`]
+      return [yr1, yr2].map(yr => `https://www.legislature.mi.gov/documents/${yr1}-${yr2}/billintroduced/${chamber}/pdf/${yr}-${code}-${num}.pdf`)
     }
     if (/^(HR|SR|HCR|SCR|HJR|SJR)$/.test(type)) {
       const chamber = type.startsWith('S') ? 'Senate' : 'House'
       // HR → HIR, SR → SIR; HCR/SCR/HJR/SJR stay as-is in the URL code
       const code = type === 'HR' ? 'HIR' : type === 'SR' ? 'SIR' : type
-      return [`https://www.legislature.mi.gov/documents/${yr1}-${yr2}/resolutionintroduced/${chamber}/pdf/${yr1}-${code}-${num}.pdf`]
+      return [yr1, yr2].map(yr => `https://www.legislature.mi.gov/documents/${yr1}-${yr2}/resolutionintroduced/${chamber}/pdf/${yr}-${code}-${num}.pdf`)
     }
     return []
   },
@@ -2389,7 +2392,8 @@ async function copyTextFromTwin(supabase, bill) {
       .limit(5)
     if (error) throw new Error(error.message)
 
-    const twin = (data || []).find(row => isTwinRow(bill, row) && !isTextOutdated(row) && row.full_text?.length >= 100)
+    const twin = (data || []).find(row => isTwinRow(bill, row) && !isTextOutdated(row) &&
+      row.full_text?.length >= 100 && !looksLikeErrorPage(row.full_text))
     if (!twin) return null
 
     const text = twin.full_text
@@ -2905,6 +2909,10 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
 
     const html = body.toString('utf-8')
     const text = extractTextFromHtml(html)
+    if (looksLikeErrorPage(text)) {
+      if (diag) diag.last = `error page ${host}`
+      return null
+    }
     if (diag && (!text || text.length < 100)) {
       diag.last = `${text?.length || 0} chars ${contentType.split(';')[0] || 'no-type'} ${host}`
     }
@@ -2957,6 +2965,16 @@ async function recordTextFetchFailure(supabase, billId, errorText) {
   } catch (err) {
     console.error('[fetchBillText] Failed to record attempt:', err.message)
   }
+}
+
+// Some sites answer a missing bill with HTTP 200 and a page long enough to pass
+// for text. Only a short page that says so near the top counts: a real bill may
+// contain "not found" further down.
+const ERROR_PAGE = /page not found|404 (error|not found)|(page|document|file)( you (requested|are looking for))? (was|could) not (be )?found|access denied|(necessary|need|please|must)( to)? enable javascript/i
+
+function looksLikeErrorPage(text) {
+  const flat = (text || '').replace(/\s+/g, ' ').trim()
+  return flat.length < 4000 && ERROR_PAGE.test(flat.slice(0, 300))
 }
 
 /**
@@ -3431,6 +3449,7 @@ export {
   backfillStateTexts,
   refreshHotBillTexts,
   extractTextFromHtml,
+  looksLikeErrorPage,
   classifyTopics,
   normalizeStatus,
   laterStage,

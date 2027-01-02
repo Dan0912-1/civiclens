@@ -5,7 +5,7 @@
 // (one case talks to a server on 127.0.0.1).
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { backfillStateTexts, copyTextFromTwin, fetchBillText, runDailySync, URL_SYNTHESIZERS } from '../api/billSync.js'
+import { backfillStateTexts, copyTextFromTwin, fetchBillText, looksLikeErrorPage, runDailySync, URL_SYNTHESIZERS } from '../api/billSync.js'
 
 process.env.OPENSTATES_API_KEY = 'test-key'
 delete process.env.LEGISCAN_API_KEY
@@ -458,6 +458,54 @@ const notFound = () => new Response('no', { status: 404 })
   assert.deepEqual(Object.keys(r.phaseMs), ['openstates', 'stateTexts'])
   assert.ok(Object.values(r.phaseMs).every(Number.isFinite))
   assert.deepEqual(r.stateTexts, { error: 'db down' })
+}
+
+// Tennessee pads the number to four digits; Michigan's file name carries the
+// year of introduction, which may be either year of the session.
+{
+  const tn = bill_number => URL_SYNTHESIZERS.TN({ bill_type: 'hb', bill_number, session: '115' })
+  assert.deepEqual(tn(52), ['https://capitol.tn.gov/Bills/115/Bill/HB0052.pdf'])
+  assert.deepEqual(tn(7001), ['https://capitol.tn.gov/Bills/115/Bill/HB7001.pdf'])
+
+  const mi = bill_type => URL_SYNTHESIZERS.MI({ bill_type, bill_number: 5644, session: '2025-2026 Regular Session' })
+  const base = 'https://www.legislature.mi.gov/documents/2025-2026'
+  assert.deepEqual(mi('hb'), [
+    `${base}/billintroduced/House/pdf/2025-HIB-5644.pdf`,
+    `${base}/billintroduced/House/pdf/2026-HIB-5644.pdf`,
+  ])
+  assert.deepEqual(mi('hjr'), [
+    `${base}/resolutionintroduced/House/pdf/2025-HJR-5644.pdf`,
+    `${base}/resolutionintroduced/House/pdf/2026-HJR-5644.pdf`,
+  ])
+}
+
+// A "this is not a bill" page that answers 200 is neither stored nor copied.
+const TN_NOT_FOUND = "Page Not Found \r\n \r\n \r\n Sorry! We can't seem to find the page you were looking for. " +
+  "Please do one of the following: Check the address for typing errors. Use the search box. " +
+  "Click your browser's back button to return to your previous page and try again."
+{
+  assert.ok(looksLikeErrorPage(TN_NOT_FOUND))
+  assert.ok(looksLikeErrorPage('For full functionality of this site it is necessary to enable JavaScript.\n Here are the instructions.'))
+  for (const s of ['404 Not Found', 'The page you requested was not found', 'Access Denied']) assert.ok(looksLikeErrorPage(s), s)
+  const short = 'AN ACT to amend Tennessee Code Annotated, Title 49, relative to education. ' +
+    'BE IT ENACTED BY THE GENERAL ASSEMBLY OF THE STATE OF TENNESSEE: SECTION 1. Each local board of education ' +
+    'shall offer tutoring. SECTION 2. A student who is not found eligible for the program, or whose access ' +
+    'to it is denied, or whose record is not found, may appeal to the board. This act takes effect on July 1.'
+  assert.equal(looksLikeErrorPage(short), false)
+  assert.equal(looksLikeErrorPage(`${'Be it enacted. '.repeat(25)}Page not found.`), false)
+  assert.equal(looksLikeErrorPage(`Page Not Found ${'Be it enacted. '.repeat(300)}`), false)
+
+  const rows = bills('ZA', 1)
+  const notABill = () => new Response(`<html><body><p>${TN_NOT_FOUND}</p></body></html>`, { headers: { 'content-type': 'text/html' } })
+  stubFetch({ rows, links: () => [html('missing.test')], hosts: { 'missing.test': notABill } })
+  const r = await backfill(rows)
+  assert.equal(r.synced, 0)
+  assert.equal(rows[0].full_text, null)
+  assert.match(rows[0].text_fetch_last_error, /error page missing\.test/)
+
+  const twins = pair({}, { full_text: TN_NOT_FOUND })
+  assert.equal(await copyTextFromTwin(fakeDb(twins), twins[0]), null)
+  assert.equal(twins[0].full_text, null)
 }
 
 process.stdout.write('text backfill: all checks passed\n')
