@@ -457,6 +457,8 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
                 structured_excerpt: fullText ? extractStructuredExcerpt(fullText) : null,
                 section_topic_scores: fullText ? computeSectionTopicScores(fullText) : null,
                 synced_at: new Date().toISOString(),
+                // Just checked, so refreshHotBillTexts needn't tonight.
+                ...(fullText ? { text_refreshed_at: new Date().toISOString() } : {}),
               })
               .eq('id', bill.id)
           }
@@ -3277,97 +3279,107 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
   return { synced, fromTwin, calls, rateLimited, skippedDeadHost, skippedRestSpent, stoppedForTime }
 }
 
-// ─── Change-hash refresh: catch amendments on hot bills ─────────────────────
-// Bills that already have text can still become stale — amendments, new
-// versions, etc. Running this daily for pinned bills + the top ~200 most
-// recently-active feed-eligible bills keeps the cache honest without burning
-// the whole Congress.gov budget.
+// ─── Federal text refresh: catch amendments ─────────────────────────────────
+// A bill that has text is never looked at again by the sync above, so this
+// asks Congress.gov each night whether a newer version is out, for:
+//   1. Pinned bills (classroom assignments) with action in the last 90 days.
+//   2. Federal bills with text and action in the last 45 days, the least
+//      recently checked first, up to maxFederal. New versions are often
+//      published days after the vote.
+// text_refreshed_at is when Congress.gov last answered for the bill, whether or
+// not there was anything new. A check is one request; the text is downloaded
+// only when the latest version's type isn't the stored text_version.
+// maxMs stops it so the ranker that runs next isn't held up; the bills not
+// reached are first in line the next night.
 //
-// Strategy:
-//   1. Pinned bills (classroom assignments): always check, they're small in
-//      number and students are actively reading them.
-//   2. Top feed-eligible federal bills by recency: re-pull Congress.gov text
-//      index; if latest version's action_date > our text_refreshed_at, refetch.
-//
-// State bills are skipped here — Open States quota is already saturated by
-// the daily sync. The daily sync's existing `backfillStateTexts` will catch
-// state changes on its own rotation.
+// State bills are refreshed by backfillStateTexts.
 
 async function refreshHotBillTexts(supabase, congressApiKey, options = {}) {
   if (!supabase || !congressApiKey) return { checked: 0, refreshed: 0 }
-  const { maxFederal = 200 } = options
+  const { maxFederal = 500, maxMs = 30 * 60 * 1000, pauseMs = 1000 } = options
   const BASE = 'https://api.congress.gov/v3'
-  const headers = { 'X-Api-Key': congressApiKey }
+  const startTime = Date.now()
+  const request = url => fetch(url, { headers: { 'X-Api-Key': congressApiKey }, signal: AbortSignal.timeout(20000) })
+  const daysAgo = n => new Date(Date.now() - n * 86400000).toISOString()
+  const COLS = 'id, bill_type, bill_number, session, text_version, text_word_count, text_refreshed_at'
 
-  // Pull pinned bills + top-recent feed-eligible federal bills
-  const { data: pinned } = await supabase
+  const { data: pinned, error: pinnedErr } = await supabase
     .from('bills')
-    .select('id, bill_type, bill_number, session, jurisdiction, latest_action_date, text_refreshed_at')
+    .select(COLS)
     .gt('pinned_classroom_count', 0)
     .eq('jurisdiction', 'US')
+    .gte('latest_action_date', daysAgo(90).slice(0, 10))
 
-  const { data: topFederal } = await supabase
+  const { data: active, error: activeErr } = await supabase
     .from('bills')
-    .select('id, bill_type, bill_number, session, jurisdiction, latest_action_date, text_refreshed_at')
-    .eq('feed_eligible', true)
+    .select(COLS)
     .eq('jurisdiction', 'US')
+    .not('full_text', 'is', null)
+    .gte('latest_action_date', daysAgo(45).slice(0, 10))
+    .order('text_refreshed_at', { ascending: true, nullsFirst: true })
     .order('latest_action_date', { ascending: false })
     .limit(maxFederal)
-
-  // De-dupe by id (pinned bills may already be in topFederal)
-  const byId = new Map()
-  for (const row of [...(pinned || []), ...(topFederal || [])]) {
-    if (row.jurisdiction === 'US' && !byId.has(row.id)) byId.set(row.id, row)
+  for (const error of [pinnedErr, activeErr]) {
+    if (error) console.error('[refresh] Reading bills to check failed:', error.message)
   }
-  const candidates = [...byId.values()]
+
+  // Skips what was checked earlier tonight. Under 24h, so a bill checked late in
+  // last night's run isn't passed over.
+  const cutoff = Date.now() - 20 * 3600000
+  const byId = new Map([...(pinned || []), ...(active || [])].map(b => [b.id, b]))
+  const candidates = [...byId.values()].filter(b => !b.text_refreshed_at || Date.parse(b.text_refreshed_at) < cutoff)
   if (!candidates.length) return { checked: 0, refreshed: 0 }
 
-  console.log(`[refresh] Checking ${candidates.length} hot federal bills for text updates`)
+  console.log(`[refresh] Checking ${candidates.length} federal bills for text updates`)
   let checked = 0
   let refreshed = 0
+  let stoppedForTime = false
 
   for (const bill of candidates) {
-    checked++
-    // If we already refreshed this bill within the last 24h, skip
-    if (bill.text_refreshed_at && Date.now() - new Date(bill.text_refreshed_at).getTime() < 86400000) continue
-    // If the bill hasn't had legislative action in 90 days, skip — text won't change
-    if (bill.latest_action_date && Date.now() - new Date(bill.latest_action_date).getTime() > 90 * 86400000) continue
-
-    try {
-      const textUrl = `${BASE}/bill/${bill.session}/${bill.bill_type}/${bill.bill_number}/text?format=json`
-      const resp = await fetch(textUrl, { headers })
-      if (!resp.ok) continue
-      const data = await resp.json()
-      const latest = data.textVersions?.[0]
-      if (!latest) continue
-
-      // Re-fetch text content
-      const fmt = latest.formats?.find(f => f.type === 'Formatted Text') || latest.formats?.[0]
-      if (!fmt?.url) continue
-      const txtResp = await fetch(fmt.url, { headers })
-      if (!txtResp.ok) continue
-      const fullText = (await txtResp.text()).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
-      const wordCount = fullText.split(/\s+/).length
-
-      await supabase.from('bills').update({
-        full_text: fullText,
-        text_word_count: wordCount,
-        text_version: latest.type || 'Unknown',
-        structured_excerpt: extractStructuredExcerpt(fullText),
-        section_topic_scores: computeSectionTopicScores(fullText),
-        text_refreshed_at: new Date().toISOString(),
-        synced_at: new Date().toISOString(),
-      }).eq('id', bill.id)
-
-      refreshed++
-      await sleep(500)
-    } catch (err) {
-      console.error(`[refresh] Error for bill ${bill.id}:`, err.message)
+    if (Date.now() - startTime >= maxMs) {
+      console.log(`[refresh] Time budget of ${Math.round(maxMs / 60000)} min used`)
+      stoppedForTime = true
+      break
     }
+    try {
+      const resp = await request(`${BASE}/bill/${bill.session}/${bill.bill_type}/${bill.bill_number}/text?format=json`)
+      if (!resp.ok) throw new Error(`text versions: HTTP ${resp.status}`)
+      const latest = (await resp.json()).textVersions?.[0]
+      const update = {}
+
+      // No word count means the version was recorded without its text. A version
+      // not yet out as text or XML keeps the old text until the next check.
+      const isNew = latest && (latest.type !== bill.text_version || !bill.text_word_count)
+      const fmt = isNew && ['Formatted Text', 'Formatted XML'].map(t => latest.formats?.find(f => f.type === t)).find(f => f?.url)
+      if (fmt) {
+        const txtResp = await request(fmt.url)
+        if (!txtResp.ok) throw new Error(`text download: HTTP ${txtResp.status}`)
+        const fullText = (await txtResp.text()).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+        if (fullText.length < 100) throw new Error(`text download: only ${fullText.length} characters`)
+        Object.assign(update, {
+          full_text: fullText,
+          text_word_count: fullText.split(/\s+/).length,
+          text_version: latest.type || 'Unknown',
+          structured_excerpt: extractStructuredExcerpt(fullText),
+          section_topic_scores: computeSectionTopicScores(fullText),
+          synced_at: new Date().toISOString(),
+        })
+      }
+
+      const { error } = await supabase.from('bills')
+        .update({ ...update, text_refreshed_at: new Date().toISOString() })
+        .eq('id', bill.id)
+      if (error) throw new Error(error.message)
+      checked++
+      if (fmt) refreshed++
+    } catch (err) {
+      console.error(`[refresh] ${bill.session}-${bill.bill_type}-${bill.bill_number}:`, err.message)
+    }
+    await sleep(pauseMs) // Congress.gov allows 5,000 requests an hour
   }
 
-  console.log(`[refresh] ${refreshed}/${checked} hot bills had text updates applied`)
-  return { checked, refreshed }
+  console.log(`[refresh] ${checked}/${candidates.length} federal bills checked, ${refreshed} had a new text version`)
+  return { checked, refreshed, stoppedForTime }
 }
 
 // ─── Utilities ─────────────────────────────────────────────────────────────

@@ -5482,7 +5482,7 @@ if (supabase) {
             legiscanApiKey: LEGISCAN_KEY,
           })
           const syncedAt = Date.now()
-          // Refresh text for pinned + top-active federal bills (catches amendments)
+          // Refresh text for pinned + recently active federal bills (catches amendments)
           const hotText = await refreshHotBillTexts(supabase, CONGRESS_API_KEY)
           const refreshedAt = Date.now()
           // Re-rank now that ingestion + refresh are done
