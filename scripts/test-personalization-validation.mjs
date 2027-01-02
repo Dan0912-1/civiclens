@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { validateFundingClaims } from '../api/personalizationValidation.js'
-import { findOverreach, limitRelevance, namesState, overreachCorrection, overreachLabel, relevanceLine, repairOverreach } from '../api/personalizeGuards.js'
+import { explanationSentences, findOverreach, limitRelevance, namesState, overreachCorrection, overreachLabel, relevanceLine, repairOverreach } from '../api/personalizeGuards.js'
 
 const allowableUseText = 'Existing education program funds may be used for artificial intelligence literacy and training.'
 
@@ -240,5 +240,25 @@ assert.equal(capped('Immigration', { age: '15', interests: ['housing'] }), 3)
 assert.equal(capped('Other', { age: '30', interests: ['economy'] }), 3)
 assert.equal(capped('Economy', { age: '30', employment: 'full_time', interests: [] }), 8)
 assert.equal(capped('Economy', { age: '30', interests: [] }, 'The bill changes the income tax.'), 8)
+
+// ─── Sentence splitting: dollar amounts and abbreviations stay whole ─────────
+const wageCard = { summary: 'The bill raises the federal minimum wage from $7.25 to $17.50 an hour. You may be required to fill out a new form. The U.S. Department of Labor enforces it in Washington, D.C. and you live in Connecticut.' }
+const wageFixed = repairOverreach(structuredClone(wageCard), findOverreach(wageCard, feedProfile))
+assert.equal(wageFixed.summary, 'The bill raises the federal minimum wage from $7.25 to $17.50 an hour. The U.S. Department of Labor enforces it in Washington, D.C. and you live in Connecticut.')
+// The whole sentence goes, not just the half after the decimal.
+const halfCard = { summary: 'If wages reach $17.50 an hour, you will be asked to sign a form. It applies in Connecticut, where you live.' }
+assert.equal(repairOverreach(structuredClone(halfCard), findOverreach(halfCard, feedProfile)).summary, 'It applies in Connecticut, where you live.')
+for (const [text, n] of [
+  ['It covers the U.S. The fee is 2.5 percent! Does it last? Yes.', 4],
+  ['Rep. Smith and Sen. Lee wrote H.R. 5 and S. 12 under Sec. 4, No. 7. It starts Jan. 1, 2027.', 2],
+  ['The law took effect in 2026. 18-year-olds could register.', 2],
+  ['It adds "covered products." The rule covers apps (e.g. games). Schools report by 5 p.m. each day', 3],
+  ['The current answer is no. The bill changes that.', 2],
+  ['Acme Inc. Stores would close. Grants go to Acme, Inc. The bill caps them.', 3],
+]) {
+  assert.equal(explanationSentences(text).length, n, text)
+  assert.equal(explanationSentences(text).join(' '), text)
+}
+assert.deepEqual(explanationSentences(''), [])
 
 console.log('✓ personalization funding-accuracy tests passed')

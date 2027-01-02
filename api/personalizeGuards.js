@@ -120,7 +120,7 @@ const PAST_WORDING_RE = /\b(?:took\s+effect|went\s+into\s+effect|has\s+been|have
 function tenseFindings(parsed, today) {
   const found = []
   for (const field of FIELDS) {
-    for (const sentence of sentences(parsed?.[field])) {
+    for (const sentence of explanationSentences(parsed?.[field])) {
       const cond = sentence.match(ENACTED_CONDITIONAL_RE)
       if (cond) { found.push({ field, sentence, kind: 'tense', reason: 'conditional', match: cond[0] }); continue }
       if (!today) continue
@@ -192,7 +192,7 @@ function contentNouns(sentence) {
 function dateFindings(parsed, sourceText) {
   const found = []
   const all = []
-  for (const field of FIELDS) for (const sentence of sentences(parsed?.[field])) all.push({ field, sentence, dates: datesIn(sentence).map(d => d.key) })
+  for (const field of FIELDS) for (const sentence of explanationSentences(parsed?.[field])) all.push({ field, sentence, dates: datesIn(sentence).map(d => d.key) })
   const hasSource = String(sourceText || '').length >= 200
   const known = hasSource ? sourceDateKeys(sourceText) : null
   const norm = String(sourceText || '').replace(/\s+/g, ' ')
@@ -283,14 +283,38 @@ export function relevanceLine({ bill = {}, profile = {}, topic = '', sourceText 
   return `Nothing in it is specific to ${home}, where you live${follow}.`
 }
 
-function sentences(text) {
+// A period after one of these never ends a sentence: a name or number follows.
+const TITLE_ABBREV_RE = /(?:^|[\s("“‘'[])(?:Secs?|Nos?|Mr|Mrs|Ms|Dr|St|Gov|Sen|Rep|Reps|Sens|Arts?|Ch|Cl|Para|Subsec|Pub|Stat|vs|e\.g|i\.e|approx|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.$/i
+// "the answer is no." and "modern art." are words unless a number follows.
+const LOWERCASE_WORDS_RE = /(?:^|\s)(?:no|nos|arts?|mar)\.$/
+// These can end a sentence or not ("in the U.S. Schools there", "the U.S.
+// Department of Labor"), and only the next word tells.
+const MAYBE_ABBREV_RE = /(?:(?:^|[^A-Za-z])(?:[A-Za-z]\.)+|\b(?:Inc|Co|Corp|Dept|Jr|Sr|Ltd|etc|Ave|Blvd)\.)$/
+const SENTENCE_OPENER_RE = /^["“‘'([]*(?:The|This|That|These|Those|It|Its|If|You|Your|They|Their|There|He|She|We|A|An|In|On|At|By|For|From|To|Under|With|Without|And|But|Or|So|As|When|While|Because|Since|Starting|Beginning|After|Before|Until|Once|Although|However|Current|Currently|Today|No|Not|Nothing|Any|Every|Each|All|Some|Most|Many|Only|Schools|Students|Employers|Workers|Businesses|States|People|Families|Instead|Right)\b/
+
+/**
+ * The sentences of a generated field. Joined back with a space they give the
+ * same text, so a "." inside "$17.50" or "U.S. Department" isn't an end.
+ */
+export function explanationSentences(text) {
+  const str = String(text || '')
   const out = []
-  const re = /[^.!?]+(?:[.!?]+|$)/g
-  let m
-  while ((m = re.exec(String(text || '')))) {
-    const s = m[0].trim()
+  let start = 0
+  const push = end => {
+    const s = str.slice(start, end).trim()
     if (s) out.push(s)
+    start = end
   }
+  for (const m of str.matchAll(/([.!?]+)["”’')\]]*(?=\s+["“‘'([]*[A-Z0-9$])/g)) {
+    if (m[1] === '.') {
+      const before = str.slice(start, m.index + 1)
+      const after = str.slice(m.index + m[0].length).trimStart()
+      if (TITLE_ABBREV_RE.test(before) && !(LOWERCASE_WORDS_RE.test(before) && !/^\d/.test(after))) continue
+      if (MAYBE_ABBREV_RE.test(before) && !SENTENCE_OPENER_RE.test(after)) continue
+    }
+    push(m.index + m[0].length)
+  }
+  push(str.length)
   return out
 }
 
@@ -312,7 +336,7 @@ function aboutTheReader(sentence, match) {
 export function findOverreach(parsed, profile = {}, { sourceText, bill, stage, today, exactAgeUnknown = false } = {}) {
   const found = []
   for (const field of FIELDS) {
-    for (const sentence of sentences(parsed?.[field])) {
+    for (const sentence of explanationSentences(parsed?.[field])) {
       const certainty = sentence.match(CERTAINTY_RE)
       if (certainty) found.push({ field, sentence, kind: 'certainty', match: certainty[0] })
       const speculation = sentence.match(SPECULATION_RE)
@@ -398,7 +422,7 @@ export function repairOverreach(parsed, found) {
     const mine = found.filter(f => f.field === field && f.sentence)
     if (!mine.length || typeof parsed[field] !== 'string') continue
     const out = []
-    for (const s of sentences(parsed[field])) {
+    for (const s of explanationSentences(parsed[field])) {
       const hits = mine.filter(f => f.sentence === s)
       if (!hits.length) { out.push(s); continue }
       // A tense problem alone is usually fixable in place instead of losing

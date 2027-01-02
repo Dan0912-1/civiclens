@@ -139,7 +139,9 @@ export function feedReaderHash(feedProfile) {
 // (system prompt, bill block). Separate from promptVersion in server.js, so a
 // feed-only change doesn't throw away full bill-page explanations.
 // v18: age ranges and matching interests (was v17, shared with the bill page).
-const FEED_PROMPT_VERSION = 'v18'
+// v19: clears entries the repair step broke up ("$17. 50", "the U. S.
+// Department"; personalizeGuards.js explanationSentences).
+const FEED_PROMPT_VERSION = 'v19'
 
 export function feedCacheKey({ billIdentity, statusBucket, textTag, feedProfile }) {
   return `${FEED_PROMPT_VERSION}-feed-${billIdentity}-${statusBucket}-t${textTag || '0'}-${feedReaderHash(feedProfile)}`

@@ -31,7 +31,7 @@ import { deriveStage, stageBadge, alignOutcomeDates, isEnactedAction, stageToWri
 import { createCrsResolver } from './crsFreshness.js'
 import { deduplicateCompanionBills } from './companionBills.js'
 import { FEED_TOPICS_MAX_WORDS, buildFeedProfile, feedBillTopics, feedCacheKey, feedReaderBlock, feedReaderHash } from './feedExplanations.js'
-import { findOverreach, limitRelevance, overreachCorrection, overreachLabel, repairOverreach } from './personalizeGuards.js'
+import { explanationSentences, findOverreach, limitRelevance, overreachCorrection, overreachLabel, repairOverreach } from './personalizeGuards.js'
 import { loadPDFParse } from './pdfLoader.js'
 import {
   ASK_TOTAL_DEADLINE_MS, ASK_GROQ_TIMEOUT_MS, ASK_MAX_ATTEMPTS, ASK_LIVE_TEXT_TIMEOUT_MS,
@@ -2880,8 +2880,7 @@ function buildFallbackAnalysis(billData, bill, sources, reason) {
   // Take first 2-3 sentences of CRS as the summary, else fall back to title.
   let summary = ''
   if (crs) {
-    const sentences = crs.match(/[^.!?]+[.!?]+/g) || [crs]
-    summary = sentences.slice(0, 3).join(' ').trim().slice(0, 600)
+    summary = explanationSentences(crs).slice(0, 3).join(' ').trim().slice(0, 600)
   } else if (title) {
     summary = `This bill is titled "${title}". A personalized summary will be available shortly.`
   } else {
@@ -3019,7 +3018,8 @@ function buildProfileHashInput(profile) {
 //
 // v18: bills on a topic the reader picked (Economy, Housing, Immigration,
 // Civil Rights) were capped at relevance 3 (limitRelevance), and that score
-// was cached with the explanation.
+// was cached with the explanation. Also clears entries the repair step broke
+// up ("$17. 50", "the U. S. Department"; explanationSentences).
 //
 // Full bill page only from v17 on: feed cards have their own version,
 // FEED_PROMPT_VERSION in feedExplanations.js. Bump both for a change to the
