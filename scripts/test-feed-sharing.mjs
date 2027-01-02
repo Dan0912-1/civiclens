@@ -244,6 +244,25 @@ await ask('/personalize', fed)
 assert.match(prompts[0], /newword/)
 assert.doesNotMatch(prompts[0], /oldword/)
 
+// An amended state bill keeps its text_version ('scraped_pdf'), and is still
+// explained again. With or without a LegiScan id in the request.
+const { legiscan_bill_id: _id, ...ctNoId } = ct
+for (const [bill, word] of [[ct, 'amendedword'], [ctNoId, 'laterword']]) {
+  for (const path of ['/personalize', '/personalize-batch']) await ask(path, bill)
+  minutes(61)
+  Object.assign(ctRow, { latest_action: 'Public hearing held' })
+  for (const path of ['/personalize', '/personalize-batch']) {
+    await ask(path, bill)
+    assert.equal(prompts.length, 0, 'same text: the saved explanation is kept')
+  }
+  setText(ctRow, word, ctRow.text_word_count + 5)
+  minutes(61)
+  for (const path of ['/personalize', '/personalize-batch']) {
+    await ask(path, bill)
+    assert.match(prompts[0] || '', new RegExp(word), `${path} after an amendment`)
+  }
+}
+
 Date.now = realNow
 log('[test-feed-sharing] passed')
 process.exit(0)

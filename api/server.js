@@ -3035,6 +3035,7 @@ function buildProfileHashInput(profile) {
 // up ("$17. 50", "the U. S. Department"; explanationSentences).
 // And state-bill entries whose title and latest action came from a visitor's
 // request instead of our own row (trustedBill.js).
+// The text tag's format (word count added) changed under this same bump.
 //
 // Full bill page only from v17 on: feed cards have their own version,
 // FEED_PROMPT_VERSION in feedExplanations.js. Bump both for a change to the
@@ -3044,9 +3045,11 @@ function promptVersion(_profile) {
 }
 
 // A short tag for the stored text a summary was written against: a hash of
-// bills.text_version + title, read server-side (the client's copy of either
-// is not trusted with a cache key). A new version ("Engrossed Amendment
+// bills.text_version + text_word_count + title, read server-side (the client's
+// copy is not trusted with a cache key). A new version ("Engrossed Amendment
 // Senate") or a retitle misses the cache; '0' when the bill isn't stored.
+// The word count is for state bills, whose text_version only says how the
+// text was fetched ('scraped_pdf') and stays the same when they're amended.
 // Memoized for an hour per bill, so a cache hit costs at most one batched
 // read per hour.
 const TEXT_TAG_TTL = 1000 * 60 * 60
@@ -3060,7 +3063,7 @@ function textTagLookupKey(bill) {
 }
 function textTag(row) {
   if (!row) return '0'
-  return crypto.createHash('md5').update(`${row.text_version || ''}|${row.title || ''}`).digest('hex').slice(0, 8)
+  return crypto.createHash('md5').update(`${row.text_version || ''}|${row.text_word_count || 0}|${row.title || ''}`).digest('hex').slice(0, 8)
 }
 // fetchBillContent holds a bill's text in memory for an hour, on its own
 // clock. When a fresh tag shows the stored text has changed since, that copy
@@ -3076,12 +3079,23 @@ function dropOutdatedTextMemo(bill, tag) {
 async function textVersionTags(bills) {
   const tags = new Map()
   const missing = { legiscan_bill_id: new Map(), congress_bill_id: new Map() }
+  const reads = []
   for (const bill of bills) {
     const identity = billIdentityKey(bill)
     const memo = getCache(`text-tag-${identity}`)
     if (memo) { tags.set(identity, memo); continue }
     const look = textTagLookupKey(bill)
-    if (!look) { tags.set(identity, '0'); continue }
+    if (!look) {
+      // No LegiScan id: the only way to the row is state + number + session.
+      if (bill.isStateBill) {
+        reads.push(findRequestedStateBill(bill, 'text_word_count').then((row) => {
+          if (!row) return
+          tags.set(identity, textTag(row))
+          setCache(`text-tag-${identity}`, textTag(row), TEXT_TAG_TTL)
+        }))
+      }
+      continue
+    }
     missing[look.column].set(look.value, { identity, bill })
   }
   if (supabase) {
@@ -3089,7 +3103,7 @@ async function textVersionTags(bills) {
       if (!ids.size) return
       try {
         const { data, error } = await supabase.from('bills')
-          .select(`${column}, text_version, title`)
+          .select(`${column}, text_version, text_word_count, title`)
           .in(column, [...ids.keys()])
         if (error) throw error
         for (const row of data || []) {
@@ -3106,6 +3120,7 @@ async function textVersionTags(bills) {
       }
     }))
   }
+  await Promise.all(reads)
   // Not stored (or the read failed): '0', not memoized, so a transient
   // failure doesn't pin the bill to a tag for an hour.
   for (const bill of bills) {
