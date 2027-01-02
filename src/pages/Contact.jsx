@@ -104,6 +104,7 @@ export default function Contact() {
                   <button
                     key={t.value}
                     type="button"
+                    aria-pressed={form.type === t.value}
                     className={`${styles.typeBtn} ${form.type === t.value ? styles.typeBtnActive : ''}`}
                     onClick={() => {
                       if (form.type !== t.value) haptic.selection()
@@ -117,8 +118,9 @@ export default function Contact() {
             </div>
 
             <div className={styles.field}>
-              <label className={styles.label}>Message <span className={styles.req}>*</span> <span className={styles.optional}>(up to 2,000 characters)</span></label>
+              <label htmlFor="contact-message" className={styles.label}>Message <span className={styles.req}>*</span> <span className={styles.optional}>(up to 2,000 characters)</span></label>
               <textarea
+                id="contact-message"
                 className={styles.textarea}
                 placeholder="Tell us what's on your mind..."
                 value={form.message}
@@ -129,7 +131,7 @@ export default function Contact() {
               />
             </div>
 
-            {error && <p className={styles.error}>{error}</p>}
+            {error && <p className={styles.error} role="alert">{error}</p>}
 
             {/* Off in the build-time HTML: sending needs the app running. */}
             <button className={styles.submitBtn} type="submit" disabled={submitting || import.meta.env.SSR}>

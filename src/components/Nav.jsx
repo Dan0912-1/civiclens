@@ -67,6 +67,7 @@ export default function Nav() {
               className={styles.hamburger}
               onClick={() => setMenuOpen(o => !o)}
               aria-label="Menu"
+              aria-expanded={menuOpen}
             >
               <span className={`${styles.bar} ${menuOpen ? styles.barTop : ''}`} />
               <span className={`${styles.bar} ${menuOpen ? styles.barMid : ''}`} />
