@@ -729,4 +729,26 @@ for (const [body, reason] of [
   assert.equal(flat('<p>R&amp;D &amp;lt; &amp;#36; &lt;b&gt; it&#39;s &#x27;so&#x27; a&#0;b&#55296;c&#99999999;d &unknown;</p>'), "R&D &lt; &#36; <b> it's 'so' abcd &unknown;")
 }
 
+// A broken page can't stall the server, and a huge one isn't read at all.
+{
+  const n = 160000
+  for (const [name, markup] of Object.entries({
+    'unclosed script': '<script>'.repeat(n), 'unclosed comment': '<!--'.repeat(n), 'bare <': '<'.repeat(n),
+    'unclosed struck text': '<s>'.repeat(n), 'bare < in struck text': `<s>${'<'.repeat(n)}</s>`, 'unclosed article': '<article>'.repeat(n),
+    'closed once, then not': `<script></script>${'<script>'.repeat(n)}`,
+    'nested divs': `<div id="bill_all">${'<div>a</div>'.repeat(n)}</div>`,
+  })) {
+    const start = performance.now()
+    extractTextFromHtml(markup)
+    const ms = performance.now() - start
+    assert.ok(ms < 900, `${name}: ${Math.round(ms)} ms`)
+  }
+  assert.equal(extractTextFromHtml('<script>a</script><p>x<!-- b --></p><SCRIPT>c</SCRIPT><style>d</style>').trim(), 'x')
+
+  const row = bill('ZB')
+  stubFetch({ rows: [row], links: () => [html('big.test')], hosts: { 'big.test': () => new Response(`<p>${'Be it enacted. '.repeat(220000)}</p>`) } })
+  assert.equal(await fetchBillText(fakeDb([row]), row, { allowLegiscan: false }), null)
+  assert.match(row.text_fetch_last_error, /web page too large big\.test/)
+}
+
 process.stdout.write('text backfill: all checks passed\n')

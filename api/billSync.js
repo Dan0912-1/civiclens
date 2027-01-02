@@ -21,6 +21,8 @@ import { normalizeStatus, laterStage, stageFromLegiScanStatus } from './billStat
 // Safety cap: a handful of state bills publish 50+ MB PDFs (full code
 // rewrites). Parsing those eats memory and rarely produces useful excerpts.
 const MAX_PDF_BYTES = 15 * 1024 * 1024
+// Web pages are read on the server's own thread, so every visitor waits.
+const MAX_HTML_BYTES = 3 * 1024 * 1024
 
 // Browser-like User-Agent for state legislature fetches.
 //
@@ -2971,6 +2973,10 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
       }
     }
 
+    if (body.byteLength > MAX_HTML_BYTES) {
+      if (diag) diag.last = `web page too large ${host}`
+      return null
+    }
     const html = body.toString('utf-8')
     const text = extractTextFromHtml(html)
     if (looksLikeErrorPage(text)) {
@@ -3060,6 +3066,23 @@ const BILL_WORDING = new RegExp([
 
 const hasBillWording = text => BILL_WORDING.test(text.replace(/\s+/g, ' '))
 
+// Where the last match of `closing` ends, or 0.
+function endOfLast(html, closing) {
+  let end = 0
+  for (const m of html.matchAll(closing)) end = m.index + m[0].length
+  return end
+}
+
+// Replace `pattern` only as far as the last closing tag. Past it, every opening
+// tag makes the pattern search to the end of the page for nothing, and a broken
+// page full of them froze the server for most of a minute.
+function replaceClosed(html, closing, pattern, replacement) {
+  const end = endOfLast(html, closing)
+  return html.slice(0, end).replace(pattern, replacement) + html.slice(end)
+}
+
+const stripTags = html => replaceClosed(html, />/g, /<[^>]+>/g, ' ')
+
 const NAMED_ENTITIES = {
   nbsp: ' ', lt: '<', gt: '>', quot: '"', apos: "'", sect: '§', mdash: '—', ndash: '–',
   ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’',
@@ -3092,17 +3115,16 @@ function decodeEntities(text) {
 function extractTextFromHtml(html) {
   // Remove script and style blocks entirely
   let text = html
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<style[\s\S]*?<\/style>/gi, '')
-    .replace(/<nav[\s\S]*?<\/nav>/gi, '')
-    .replace(/<header[\s\S]*?<\/header>/gi, '')
-    .replace(/<footer[\s\S]*?<\/footer>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
+  for (const tag of ['script', 'style', 'nav', 'header', 'footer']) {
+    text = replaceClosed(text, new RegExp(`</${tag}>`, 'gi'), new RegExp(`<${tag}[\\s\\S]*?</${tag}>`, 'gi'), '')
+  }
+  text = replaceClosed(text, /-->/g, /<!--[\s\S]*?-->/g, '')
 
   // Amended bills show the law being removed as struck text. Without the tags
   // it would read as current law, run into the wording that replaces it.
-  for (const struck of [/<del(?:\s[^>]*)?>([\s\S]*?)<\/del>/gi, /<strike(?:\s[^>]*)?>([\s\S]*?)<\/strike>/gi, /<s(?:\s[^>]*)?>([\s\S]*?)<\/s>/gi]) {
-    text = text.replace(struck, (_, old) => (/[^\s]/.test(old.replace(/<[^>]*>|&nbsp;?/gi, '')) ? ` [deleted: ${old}] ` : ' '))
+  for (const tag of ['del', 'strike', 's']) {
+    text = replaceClosed(text, new RegExp(`</${tag}>`, 'gi'), new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'gi'),
+      (_, old) => (/\S/.test(stripTags(old).replace(/&nbsp;?/gi, '')) ? ` [deleted: ${old}] ` : ' '))
   }
 
   // Try to extract from known content containers using balanced-div parsing
@@ -3140,23 +3162,22 @@ function extractTextFromHtml(html) {
 
   // Try <article> or <main> tags
   if (!extracted) {
-    const articleMatch = text.match(/<article[^>]*>([\s\S]*)<\/article>/i)
+    const articleMatch = text.slice(0, endOfLast(text, /<\/article>/gi)).match(/<article[^>]*>([\s\S]*)<\/article>/i)
     if (articleMatch && articleMatch[1].length > 500) extracted = articleMatch[1]
   }
   if (!extracted) {
-    const mainMatch = text.match(/<main[^>]*>([\s\S]*)<\/main>/i)
+    const mainMatch = text.slice(0, endOfLast(text, /<\/main>/gi)).match(/<main[^>]*>([\s\S]*)<\/main>/i)
     if (mainMatch && mainMatch[1].length > 500) extracted = mainMatch[1]
   }
 
   if (extracted) text = extracted
 
   // Strip all remaining HTML tags
-  text = text
+  text = stripTags(text
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/p>/gi, '\n\n')
     .replace(/<\/div>/gi, '\n')
-    .replace(/<\/li>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
+    .replace(/<\/li>/gi, '\n'))
 
   text = decodeEntities(text)
 
