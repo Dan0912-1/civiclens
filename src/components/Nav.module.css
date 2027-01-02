@@ -118,6 +118,12 @@
   box-shadow: 0 2px 0 var(--navy-a7);
   min-width: 240px;
   padding: var(--space-2) 0;
+  /* Short screens and zoom: the menu scrolls rather than running off the
+     bottom. vh is the fallback where dvh is missing. */
+  max-height: calc(100vh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  max-height: calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   /* A popover grows from its trigger, the menu button at its top-left. */
   transform-origin: top left;
   animation: menuIn var(--dur-fast) var(--ease-out) both;

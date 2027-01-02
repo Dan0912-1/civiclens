@@ -80,6 +80,7 @@ export default function Nav() {
                 <Link className={styles.dropItem} to="/ask" onClick={close}>
                   Ask About a Bill <span className={styles.newBadge}>New</span>
                 </Link>
+                <Link className={styles.dropItem} to="/topics" onClick={close}>Topics</Link>
                 {user && (
                   <Link className={styles.dropItem} to="/bookmarks" onClick={close}>Saved Bills</Link>
                 )}
