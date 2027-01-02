@@ -116,6 +116,23 @@ function milestoneFor(ref, row, oldAction, now) {
   return over ? '' : MILESTONES[reached]
 }
 
+// "Passed Senate Education Committee" is a committee vote, not a chamber's.
+const COMMITTEE_PASS_RE = /\bpassed\s+(?:out\s+of\s+)?(?:[\w&]+\s+){0,4}?committee\b/i
+
+/**
+ * milestoneFor's rule for a LegiScan-backed bookmark: name a milestone only
+ * when the new action is the one that got the bill there. `stage` is the bill's
+ * stage from LegiScan, which has to agree for a passage.
+ */
+export function legiscanMilestone({ oldAction, newAction, stage, originChamber } = {}) {
+  const action = String(newAction || '')
+  const reached = normalizeStatus('', action, originChamber)
+  if (!MILESTONES[reached] || PROCEDURAL_RE.test(action) || COMMITTEE_PASS_RE.test(action)) return ''
+  if (reached === 'enacted') return isEnactedAction(oldAction) ? '' : MILESTONES.enacted
+  const before = normalizeStatus('', oldAction, originChamber)
+  return STAGE_RANK[before] < STAGE_RANK[reached] && stage === reached ? MILESTONES[reached] : ''
+}
+
 /**
  * What to do for one bookmark given its `bills` row:
  *   skip    not ours (LegiScan-backed, unresolvable) or nothing to compare

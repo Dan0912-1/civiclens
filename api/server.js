@@ -127,7 +127,7 @@ import { dirname, join } from 'path'
 import { deriveFederalProgress } from './federalProgress.js'
 import { currentFederalCongress, previousCongressToSync, congressFromLegiscanUrl, federalBillCongress } from './federalCongress.js'
 import { endedCongressStatus } from '../src/lib/billStage.js'
-import { checkFederalBookmarks, normalizeActionText, isRecentAction, legiscanLatestAction, optedInToEmail, optedInToPush } from './bookmarkUpdates.js'
+import { checkFederalBookmarks, normalizeActionText, isRecentAction, legiscanLatestAction, optedInToEmail, optedInToPush, legiscanMilestone } from './bookmarkUpdates.js'
 
 // Read version from package.json so /api/version never drifts from what we
 // actually shipped. Previously this endpoint was hardcoded to 1.0.0 while
@@ -5208,22 +5208,13 @@ async function checkBillUpdates() {
       const data = await cachedGetBill(legiscanId, masterListHashes.get(String(legiscanId)))
       const b = data.bill
       const stage = deriveStageFromBill(b)
-      const stageLabels = {
-        introduced:   'Introduced',
-        in_committee: 'In Committee',
-        floor_vote:   'Floor Vote',
-        passed_one:   'Passed one chamber',
-        passed_both:  'Passed both chambers',
-        enacted:      'Signed into Law',
-        vetoed:       'Vetoed',
-        failed:       'Failed',
-      }
       const latest = legiscanLatestAction(b)
       currentStatuses.set(billId, {
         latestAction: latest.text,
         latestActionDate: latest.date,
         changeHash: b.change_hash || '',
-        milestone: stageLabels[stage] || '',
+        stage,
+        originChamber: legiscanOrigin(b),
       })
       await new Promise(r => setTimeout(r, 200)) // rate limit
     } catch (err) {
@@ -5271,7 +5262,7 @@ async function checkBillUpdates() {
         title: bill.title || 'Unknown bill',
         oldAction,
         newAction,
-        milestone: current.milestone || '',
+        milestone: legiscanMilestone({ oldAction, newAction, stage: current.stage, originChamber: current.originChamber }),
       }
 
       if (!userChanges.has(bm.user_id)) userChanges.set(bm.user_id, [])

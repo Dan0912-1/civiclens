@@ -2,7 +2,7 @@
 // Which saved federal bills the daily job announces (api/bookmarkUpdates.js).
 // A wrong or repeated notification is worse than a missed one.
 import assert from 'node:assert/strict'
-import { decideBookmarkUpdate, federalBookmarkRef, checkFederalBookmarks, NOTIFY_MAX_AGE_DAYS, legiscanLatestAction, isRecentAction, optedInToEmail, optedInToPush } from '../api/bookmarkUpdates.js'
+import { decideBookmarkUpdate, federalBookmarkRef, checkFederalBookmarks, NOTIFY_MAX_AGE_DAYS, legiscanLatestAction, isRecentAction, optedInToEmail, optedInToPush, legiscanMilestone } from '../api/bookmarkUpdates.js'
 import { billUpdateEmail } from '../api/emailTemplates.js'
 
 const NOW = Date.UTC(2026, 11, 10, 8) // the job's hour, 119th Congress in session
@@ -171,6 +171,25 @@ const run = (db, bookmarks) => checkFederalBookmarks(db, bookmarks.map(b => ({ .
   assert.equal(isRecentAction('2026-12-08', NOW), true)
   assert.equal(isRecentAction('2026-10-01', NOW), false)
   assert.equal(isRecentAction('', NOW), false)
+}
+
+// LegiScan-backed bookmarks: a milestone only when this action reached it.
+{
+  const named = (oldAction, newAction, stage, originChamber = 'House') => legiscanMilestone({ oldAction, newAction, stage, originChamber })
+  assert.equal(named(REFERRED, 'Passed House.', 'passed_one'), 'Passed one chamber')
+  assert.equal(named('Passed House.', 'Referred to Senate Committee on Finance.', 'passed_one'), '')
+  assert.equal(named('Referred to Senate Committee on Finance.', 'Passed Senate.', 'passed_both'), 'Passed both chambers')
+  assert.equal(named('Passed House.', 'Passed House as amended.', 'passed_one'), '')
+  assert.equal(named(REFERRED, 'Passed Senate Education Committee.', 'passed_one'), '')
+  assert.equal(named(REFERRED, 'Passed out of committee.', 'in_committee'), '')
+  assert.equal(named(REFERRED, 'Amendment 2 passed.', 'in_committee'), '')
+  assert.equal(named(REFERRED, 'Rule H. Res. 5 passed House.', 'passed_one'), '')
+  assert.equal(named(REFERRED, 'Failed to pass House.', 'failed'), '')
+  assert.equal(named(REFERRED, 'Vetoed by Governor.', 'vetoed'), '')
+  assert.equal(named(REFERRED, 'Referred to Committee on Rules.', 'in_committee'), '')
+  assert.equal(named('Passed Senate.', 'Signed by Governor.', 'passed_both'), 'Signed into Law')
+  assert.equal(named('Signed by Governor.', 'Chapter No. 2026-18.', 'enacted'), '')
+  assert.equal(legiscanMilestone(), '')
 }
 
 // Email is opt-in: nothing but an explicit true sends one.
