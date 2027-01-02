@@ -316,6 +316,22 @@ async function congressSyncSince(supabase, now = Date.now()) {
   return new Date(Math.max(earliest, (lastOk || 0) - 86400000)).toISOString().slice(0, 10)
 }
 
+// The topics/subjects part of a federal metadata upsert. The bill list carries
+// no subject tags, so it can only offer topics guessed from the title. Once a
+// bill has text, its stored topics may come from that text ("SAVE Act" says
+// nothing by itself), so they are kept: {} leaves both columns alone. A row
+// without text has only ever had title topics, so those are worked out again.
+// stored is undefined for a new bill, null when the stored rows couldn't be
+// read; then nothing is risked, and a new bill gets topics with its text.
+function congressTopicColumns(bill, stored) {
+  if (stored === null || (stored?.topics?.length && stored.text_word_count)) return {}
+  const subjects = bill.subjects?.legislativeSubjects?.map(s => s.name) || []
+  return {
+    subjects,
+    topics: classifyTopics([bill.policyArea?.name, ...subjects].filter(Boolean), bill.title),
+  }
+}
+
 // Throws when a list page fails, after the text and summary phases have run.
 async function syncCongressGov(supabase, congressApiKey, options = {}) {
   const { since, congress = 119, onProgress, metadataOnly = false } = options
@@ -351,17 +367,21 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
 
     // Stages already stored for this page, so a procedural latest action
     // ("Held at the desk") can't drag a bill back from "passed" to
-    // "introduced". One read per page of 250; on error, sync as before.
-    const storedStages = new Map()
+    // "introduced", and topics, so better ones aren't replaced by a guess
+    // from the title. One read per page of 250; on error, stages sync as
+    // before and topics are left alone.
+    let stored = new Map()
     try {
       const ids = bills.map(b => `${congress}-${b.type?.toLowerCase() || ''}-${b.number}`)
-      const { data: existing } = await supabase
+      const { data: existing, error } = await supabase
         .from('bills')
-        .select('congress_bill_id, status_stage')
+        .select('congress_bill_id, status_stage, topics, text_word_count')
         .in('congress_bill_id', ids)
-      for (const r of existing || []) storedStages.set(r.congress_bill_id, r.status_stage)
+      if (error) throw new Error(error.message)
+      for (const r of existing || []) stored.set(r.congress_bill_id, r)
     } catch (err) {
-      console.warn('[sync:congress] stored-stage lookup failed, stages may regress this run:', err.message)
+      stored = null
+      console.warn('[sync:congress] stored-row lookup failed, stages may regress this run:', err.message)
     }
 
     for (const bill of bills) {
@@ -386,16 +406,13 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
         status: bill.latestAction?.text || '',
         // Never moves backward (see laterStage); origin chamber lets "Passed
         // Senate" count as the second chamber for a House bill.
-        status_stage: laterStage(storedStages.get(congressBillId), normalizeStatus('', bill.latestAction?.text, bill.originChamber || billType)),
+        status_stage: laterStage(stored?.get(congressBillId)?.status_stage, normalizeStatus('', bill.latestAction?.text, bill.originChamber || billType)),
         latest_action: bill.latestAction?.text || null,
         latest_action_date: bill.latestAction?.actionDate || null,
         origin_chamber: bill.originChamber || null,
         url: bill.url || federalBillUrl(congress, billType, billNumber),
-        subjects: bill.subjects?.legislativeSubjects?.map(s => s.name) || [],
-        topics: classifyTopics(
-          [bill.policyArea?.name, ...(bill.subjects?.legislativeSubjects?.map(s => s.name) || [])].filter(Boolean),
-          bill.title
-        ),
+        // Rows may differ in shape here because each is its own request.
+        ...congressTopicColumns(bill, stored && stored.get(congressBillId)),
         source: 'congress_gov',
         updated_at: bill.updateDate || new Date().toISOString(),
         synced_at: new Date().toISOString(),
@@ -427,7 +444,7 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
   // Phase 2: Fetch text for bills that don't have it yet
   const { data: needText } = await supabase
     .from('bills')
-    .select('id, congress_bill_id, bill_type, bill_number, session')
+    .select('id, congress_bill_id, bill_type, bill_number, session, title, subjects, topics')
     .eq('jurisdiction', 'US')
     .is('full_text', null)
     .order('updated_at', { ascending: false })
@@ -472,6 +489,7 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
                 text_version: latest.type || 'Unknown',
                 structured_excerpt: fullText ? extractStructuredExcerpt(fullText) : null,
                 section_topic_scores: fullText ? computeSectionTopicScores(fullText) : null,
+                ...(fullText ? topicsOnTextLanded(bill, fullText) : {}),
                 synced_at: new Date().toISOString(),
                 // Just checked, so refreshHotBillTexts needn't tonight.
                 ...(fullText ? { text_refreshed_at: new Date().toISOString() } : {}),
@@ -3357,7 +3375,7 @@ async function refreshHotBillTexts(supabase, congressApiKey, options = {}) {
   const startTime = Date.now()
   const request = url => fetch(url, { headers: { 'X-Api-Key': congressApiKey }, signal: AbortSignal.timeout(20000) })
   const daysAgo = n => new Date(Date.now() - n * 86400000).toISOString()
-  const COLS = 'id, bill_type, bill_number, session, text_version, text_word_count, text_refreshed_at'
+  const COLS = 'id, bill_type, bill_number, session, text_version, text_word_count, text_refreshed_at, title, subjects, topics'
 
   const { data: pinned, error: pinnedErr } = await supabase
     .from('bills')
@@ -3418,6 +3436,7 @@ async function refreshHotBillTexts(supabase, congressApiKey, options = {}) {
           text_version: latest.type || 'Unknown',
           structured_excerpt: extractStructuredExcerpt(fullText),
           section_topic_scores: computeSectionTopicScores(fullText),
+          ...topicsOnTextLanded(bill, fullText),
           synced_at: new Date().toISOString(),
         })
       }
@@ -3447,6 +3466,7 @@ export {
   runBackfill,
   syncCongressGov,
   congressSyncSince,
+  congressTopicColumns,
   syncOpenStates,
   syncLegiScanTexts,
   syncLegiScanCatalog,
