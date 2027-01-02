@@ -5,7 +5,7 @@
 // (one case talks to a server on 127.0.0.1).
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { backfillStateTexts, builtTextLinks, copyTextFromTwin, fetchBillText, hasBillWording, looksLikeErrorPage, parseSessionString, runDailySync, STATE_NAMES, URL_SYNTHESIZERS } from '../api/billSync.js'
+import { backfillStateTexts, builtTextLinks, copyTextFromTwin, extractTextFromHtml, fetchBillText, hasBillWording, looksLikeErrorPage, parseSessionString, runDailySync, STATE_NAMES, URL_SYNTHESIZERS } from '../api/billSync.js'
 
 process.env.OPENSTATES_API_KEY = 'test-key'
 delete process.env.LEGISCAN_API_KEY
@@ -716,6 +716,17 @@ for (const [body, reason] of [
   for (const s of ['AK', 'AL', 'AR']) for (const session of ['nonsense', '']) assert.deepEqual(links(s, session), [])
   for (const s of ['AL', 'AR']) assert.deepEqual(links(s, '2027 1st Special Session'), [], s)
   assert.deepEqual(links('AR', '2026 Regular Session'), [])
+}
+
+// Struck law is marked as such, and symbols survive.
+{
+  const flat = markup => extractTextFromHtml(markup).replace(/\s+/g, ' ')
+  assert.equal(flat('<p>The minimum wage is <strike>$7.25</strike> <u>$15</u> an hour.</p>'), 'The minimum wage is [deleted: $7.25] $15 an hour.')
+  assert.equal(flat('<p><del class="x">Repealed <b>text</b>.</del> <S>old</S> new <strong>bold</strong> <section>one</section> <s>&nbsp;</s>end</p>'),
+    '[deleted: Repealed text .] [deleted: old] new bold one end')
+  assert.equal(flat('<p>A fee of &#36;50 or &#x24;60 under Section&#160;5, &sect; 6, &#8220;quote&#8221; &#147;old&#148; &ldquo;x&rdquo; Floor&nbspVotes</p>'),
+    'A fee of $50 or $60 under Section 5, § 6, “quote” “old” “x” Floor Votes')
+  assert.equal(flat('<p>R&amp;D &amp;lt; &amp;#36; &lt;b&gt; it&#39;s &#x27;so&#x27; a&#0;b&#55296;c&#99999999;d &unknown;</p>'), "R&D &lt; &#36; <b> it's 'so' abcd &unknown;")
 }
 
 process.stdout.write('text backfill: all checks passed\n')

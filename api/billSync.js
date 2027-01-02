@@ -3060,6 +3060,30 @@ const BILL_WORDING = new RegExp([
 
 const hasBillWording = text => BILL_WORDING.test(text.replace(/\s+/g, ' '))
 
+const NAMED_ENTITIES = {
+  nbsp: ' ', lt: '<', gt: '>', quot: '"', apos: "'", sect: '§', mdash: '—', ndash: '–',
+  ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’',
+}
+
+// &#128; to &#159; are Windows-1252 characters (curly quotes, dashes) in HTML.
+function charFromEntity(code) {
+  if (code >= 128 && code <= 159) return new TextDecoder('windows-1252').decode(Uint8Array.of(code))
+  if (code === 160) return ' '
+  const valid = code === 9 || code === 10 || code === 13 ||
+    (code >= 32 && code !== 127 && code <= 0x10FFFF && !(code >= 0xD800 && code <= 0xDFFF))
+  return valid ? String.fromCodePoint(code) : ''
+}
+
+// &amp; goes last, or "&amp;lt;" (the text "&lt;") would be decoded twice.
+function decodeEntities(text) {
+  return text
+    .replace(/&nbsp;?/gi, ' ') // some pages leave out the semicolon
+    .replace(/&(\w+);/g, (entity, name) => NAMED_ENTITIES[name] ?? entity)
+    .replace(/&#(\d+);/g, (_, n) => charFromEntity(parseInt(n, 10)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => charFromEntity(parseInt(n, 16)))
+    .replace(/&amp;/g, '&')
+}
+
 /**
  * Strips HTML tags and extracts readable text from a legislature page.
  * Uses balanced-div extraction to handle nested containers (e.g., California's
@@ -3074,6 +3098,12 @@ function extractTextFromHtml(html) {
     .replace(/<header[\s\S]*?<\/header>/gi, '')
     .replace(/<footer[\s\S]*?<\/footer>/gi, '')
     .replace(/<!--[\s\S]*?-->/g, '')
+
+  // Amended bills show the law being removed as struck text. Without the tags
+  // it would read as current law, run into the wording that replaces it.
+  for (const struck of [/<del(?:\s[^>]*)?>([\s\S]*?)<\/del>/gi, /<strike(?:\s[^>]*)?>([\s\S]*?)<\/strike>/gi, /<s(?:\s[^>]*)?>([\s\S]*?)<\/s>/gi]) {
+    text = text.replace(struck, (_, old) => (/[^\s]/.test(old.replace(/<[^>]*>|&nbsp;?/gi, '')) ? ` [deleted: ${old}] ` : ' '))
+  }
 
   // Try to extract from known content containers using balanced-div parsing
   // These IDs/classes are common across state legislature sites
@@ -3128,18 +3158,7 @@ function extractTextFromHtml(html) {
     .replace(/<\/li>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
 
-  // Decode HTML entities
-  text = text
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#x27;/g, "'")
-    .replace(/&mdash;/g, '—')
-    .replace(/&ndash;/g, '–')
-    .replace(/&#\d+;/g, '')
+  text = decodeEntities(text)
 
   // Normalize whitespace
   text = text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
