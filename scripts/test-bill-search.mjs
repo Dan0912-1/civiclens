@@ -133,6 +133,27 @@ assert.deepEqual(called(db, 'or'), [
   ['title.ilike."%school%",description.ilike."%school%"'],
   ['title.ilike."%housing%",description.ilike."%housing%"'],
 ])
+// One bill stored by both sources is listed once, as the row with a LegiScan id.
+{
+  const title = 'An Act Concerning School Lunch Programs'
+  const ls = { ...ctRow, title, session: '2026 Regular Session', source: 'legiscan', feed_eligible: true }
+  const os = { ...ls, session: '2026', source: 'openstates', legiscan_bill_id: null, topics: [] }
+  for (const [other, kept] of [
+    [os, 1],
+    [{ ...os, session: '2024' }, 2],
+    [{ ...os, session: 'unreadable' }, 2],
+    [{ ...os, title: 'An Act Concerning Highway Repairs' }, 2],
+    [{ ...os, bill_number: 9 }, 2],
+  ]) {
+    const result = { data: [other, ls], error: null, count: 2 }
+    const cards = await searchLocalBills(fakeDb(result), { level: 'CT', q: 'lunch' })
+    assert.equal(cards.filter((c) => c.legiscan_bill_id).length, 1)
+    assert.equal(cards.length, kept, JSON.stringify(other))
+    const page = await browseBills(fakeDb(result), parseBrowseParams({ level: 'CT' }).params)
+    assert.equal(page.nextOffset, 2, 'paging still counts both rows')
+    assert.equal(page.bills.length, kept, JSON.stringify(other))
+  }
+}
 // Nothing left to filter on must not list the whole table.
 assert.deepEqual(await searchLocalBills(fakeDb({ data: [ctRow], error: null }), { level: 'CT', q: '住宅' }), [])
 await assert.rejects(searchLocalBills(fakeDb({ data: null, error: { message: 'down' } }), { level: 'CT', q: 'housing' }), /down/)

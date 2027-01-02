@@ -554,6 +554,21 @@ const STATE_NAMES = {
   WI: 'Wisconsin', WY: 'Wyoming', DC: 'District of Columbia',
 }
 
+// Every stored row with a type and number on this page of Open States results,
+// in one read. On error, none: the page syncs as if nothing was stored.
+async function readStoredStateRows(supabase, state, bills) {
+  const ids = bills.map(b => b.identifier?.match(/^([A-Z]+)\s*(\d+)$/i)).filter(Boolean)
+  if (!ids.length) return []
+  const { data, error } = await supabase
+    .from('bills')
+    .select('id, openstates_id, legiscan_bill_id, source, session, title, bill_type, bill_number, status_stage')
+    .eq('jurisdiction', state)
+    .in('bill_type', [...new Set(ids.map(m => m[1].toLowerCase()))])
+    .in('bill_number', [...new Set(ids.map(m => parseInt(m[2], 10)))])
+  if (error) console.warn(`[sync:openstates] ${state}: stored-row lookup failed, duplicates possible this page:`, error.message)
+  return data || []
+}
+
 async function syncOpenStates(supabase, apiKey, options = {}) {
   const { since, states, onProgress } = options
   const sinceDate = since || new Date(Date.now() - 86400000).toISOString().slice(0, 10)
@@ -600,6 +615,7 @@ async function syncOpenStates(supabase, apiKey, options = {}) {
         const bills = data.results || []
         const pagination = data.pagination || {}
         let pageSkipped = 0
+        const stored = await readStoredStateRows(supabase, stateCode, bills)
 
         for (const bill of bills) {
           // Parse bill identifier (e.g., "HB 1234", "SB 42", "AB 2447")
@@ -645,12 +661,29 @@ async function syncOpenStates(supabase, apiKey, options = {}) {
             synced_at: new Date().toISOString(),
           }
 
-          const { error } = await supabase
-            .from('bills')
-            .upsert(row, { onConflict: 'openstates_id' })
+          // LegiScan may have stored this bill first, under another wording of
+          // the session ("2027 Regular Session" for "2027"). Update that row
+          // instead of adding a second one.
+          const own = stored.find(r => r.openstates_id === bill.id)
+          const twins = own ? [] : stored.filter(r => r.openstates_id == null &&
+            r.bill_type === billType && Number(r.bill_number) === billNumber && isSameStateBill(row, r))
+          const twin = twins.length === 1 ? twins[0] : null
+          const shared = twin || (own?.legiscan_bill_id != null ? own : null)
+          if (shared) {
+            // A row LegiScan also feeds keeps its session, which is part of the
+            // bill page's address, and whatever Open States has no better value for.
+            row.session = shared.session || session
+            row.status_stage = laterStage(shared.status_stage, row.status_stage)
+            if (!row.topics.length) delete row.topics
+          }
+
+          const { error } = twin
+            ? await supabase.from('bills').update(row).eq('id', twin.id)
+            : await supabase.from('bills').upsert(row, { onConflict: 'openstates_id' })
+          if (twin && !error) twin.openstates_id = bill.id
 
           if (error) {
-            if (error.code === '23505') {
+            if (error.code === '23505' && !twin) {
               await supabase
                 .from('bills')
                 .update(row)
@@ -824,14 +857,18 @@ function describeLegiScanSession(info) {
 }
 
 /**
- * True only when a stored session string clearly names this LegiScan session:
- * one's years contain the other's (sources disagree on "2025" vs "2025-2026"),
- * both are regular, or both are the same numbered special session.
+ * True only when a stored session string clearly names this LegiScan session
+ * (see sessionsMatch).
  */
 function isSameSession(storedSession, sessionInfo, state) {
-  const a = parseSessionString(storedSession, state)
-  const b = describeLegiScanSession(sessionInfo)
-  if (!a || !b.start) return false
+  return sessionsMatch(parseSessionString(storedSession, state), describeLegiScanSession(sessionInfo))
+}
+
+// Two parsed sessions are one when one's years contain the other's (sources
+// disagree on "2025" vs "2025-2026") and both are regular, or both are the same
+// numbered special session. An unreadable session matches nothing.
+function sessionsMatch(a, b) {
+  if (!a || !b?.start) return false
   const contained = (a.start >= b.start && a.end <= b.end) || (b.start >= a.start && b.end <= a.end)
   if (!contained || a.special !== b.special) return false
   return !a.special || (a.specialNumber != null && a.specialNumber === b.specialNumber)
@@ -2228,6 +2265,25 @@ function isTwinRow(bill, row) {
   return !own.length || !theirs.length || theirs.some(y => own.includes(y))
 }
 
+// Stricter than isTwinRow, for merging or hiding a row: both sessions must be
+// readable and agree. A budget bill keeps its number and title every session,
+// and "114" names no year for isTwinRow to compare. Both rows are one state's,
+// with the same type and number.
+function isSameStateBill(a, b) {
+  const state = a.jurisdiction
+  return isTwinRow(a, b) && sessionsMatch(parseSessionString(a.session, state), parseSessionString(b.session, state))
+}
+
+/**
+ * `rows` without the second copy of any state bill: a row with no LegiScan id
+ * goes when the row that has one is also in the list. Status alerts need the id.
+ */
+function dropTwinRows(rows) {
+  return rows.filter(r => r.jurisdiction === 'US' || r.legiscan_bill_id != null || !rows.some(o =>
+    o.legiscan_bill_id != null && o.jurisdiction === r.jurisdiction && o.bill_type === r.bill_type &&
+    Number(o.bill_number) === Number(r.bill_number) && isSameStateBill(r, o)))
+}
+
 // When a bill's other row already has the text, copy it onto this one: no
 // outside request. Returns the text, or null when there is nothing safe to
 // copy. Never throws.
@@ -3224,6 +3280,7 @@ export {
   groupBySameColumns,
   copyTextFromTwin,
   copyTwinTexts,
+  dropTwinRows,
   fetchBillText,
   runStateBackfill,
   backfillStateTexts,

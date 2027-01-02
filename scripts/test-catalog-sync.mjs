@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
-import { createCatalogMatcher, isSameSession, normalizeLegiScanSession, syncLegiScanCatalog } from '../api/billSync.js'
+import { createCatalogMatcher, isSameSession, normalizeLegiScanSession, syncLegiScanCatalog, syncOpenStates } from '../api/billSync.js'
 import { overwriteVerdict } from '../api/sessionRepair.js'
 
 const ls = (title, year_start, year_end, extra = {}) => ({ session_title: title, session_name: title, year_start, year_end, special: 0, sine_die: 0, ...extra })
@@ -153,6 +153,66 @@ assert.equal(table.find(r => r.id === 'b').status_stage, 'passed_one', 'never mo
   await sync(day(-20))
   assert.equal(stage(), 'enacted', 'signed after sine die')
   assert.equal(table.find(r => r.id === 'b').latest_action, 'Signed by the Governor')
+}
+
+// Open States sync: a bill LegiScan stored first is updated, not stored twice.
+{
+  const TITLE = 'An Act Concerning School Lunch Programs'
+  const ls = (id, over = {}) => ({ id, openstates_id: null, legiscan_bill_id: 70, source: 'legiscan', jurisdiction: 'CT', session: '2027 Regular Session', bill_type: 'hb', bill_number: 5, title: TITLE, status_stage: 'passed_one', topics: ['education'], full_text: 'kept', ...over })
+  const incoming = (over = {}) => ({ id: 'ocd-bill/1', identifier: 'HB 5', session: '2027', title: TITLE, latest_action_description: 'Referred to committee', versions: [{ links: [{ url: 'https://x.test/a.pdf' }] }], ...over })
+  const sync = async (rows, bills) => {
+    const calls = { reads: 0, http: 0 }
+    const db = { from: () => {
+      const filters = []; let patch = null
+      const q = {
+        select() { calls.reads++; return q },
+        update(p) { patch = p; return q },
+        eq(c, v) { filters.push(r => r[c] === v); return q },
+        in(c, v) { filters.push(r => v.includes(r[c])); return q },
+        async upsert(row) {
+          const own = rows.find(r => r.openstates_id === row.openstates_id)
+          if (own) Object.assign(own, row); else rows.push({ id: `new${rows.length}`, ...row })
+          return { error: null }
+        },
+        then(ok) {
+          const hit = rows.filter(r => filters.every(f => f(r)))
+          if (patch) for (const r of hit) Object.assign(r, patch)
+          return Promise.resolve({ data: hit.map(r => ({ ...r })), error: null }).then(ok)
+        },
+      }
+      return q
+    } }
+    globalThis.fetch = async () => { calls.http++; return Response.json({ results: bills, pagination: { max_page: 1 } }) }
+    try { await syncOpenStates(db, 'test', { states: ['CT'] }) } finally { globalThis.fetch = realFetch }
+    return calls
+  }
+
+  const rows = [ls('a')]
+  const two = [incoming(), incoming({ id: 'ocd-bill/2', identifier: 'HB 6', title: 'An Act Concerning Highway Repairs' })]
+  const calls = await sync(rows, two)
+  assert.deepEqual(calls, { reads: 1, http: 1 }, 'one lookup for the page, no extra Open States call')
+  assert.equal(rows.length, 2)
+  const [merged] = rows
+  assert.deepEqual([merged.openstates_id, merged.legiscan_bill_id, merged.source, merged.full_text], ['ocd-bill/1', 70, 'openstates', 'kept'])
+  assert.equal(merged.session, '2027 Regular Session', 'the page address does not change')
+  assert.equal(merged.status_stage, 'passed_one', 'the stage does not move back')
+  await sync(rows, two)
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].session, '2027 Regular Session', 'nor does it the next night')
+
+  // Anything that may be another bill gets its own row.
+  for (const other of [
+    { session: '2025 Regular Session' }, { session: '2027 1st Special Session' }, { session: 'unreadable' },
+    { title: 'An Act Concerning Highway Repairs' }, { openstates_id: 'ocd-bill/9' }, { bill_type: 'sb' },
+  ]) {
+    const stored = [ls('a', other)]
+    await sync(stored, [incoming()])
+    assert.equal(stored.length, 2, JSON.stringify(other))
+  }
+  // An existing pair is left alone.
+  const pair = [ls('a'), ls('b', { openstates_id: 'ocd-bill/1', legiscan_bill_id: null, source: 'openstates', session: '2027' })]
+  await sync(pair, [incoming()])
+  assert.deepEqual([pair.length, pair[0].openstates_id, pair[1].session], [2, null, '2027'])
 }
 
 // Repair detection: only what the stored columns prove.
