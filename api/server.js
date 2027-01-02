@@ -89,6 +89,7 @@ import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
 import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits, chamberFromBillType } from './billSearch.js'
 import { searchLocalBills } from './billBrowse.js'
+import { groqIsUsable, llmCallBlocked } from './llmAvailability.js'
 import { buildTrustedBill, explanationDedupKey, explanationIsProvisional, explanationIsShareable, storedBillMeta, unsharedExplanationKey } from './trustedBill.js'
 import { validateFundingClaims } from './personalizationValidation.js'
 import { cleanShareDrafts } from './sharePostGuards.js'
@@ -450,13 +451,17 @@ const CONGRESS_BASE = 'https://api.congress.gov/v3'
 // without redeploying. Far above legitimate traffic; trips only on abuse.
 const ANTHROPIC_HOURLY_CAP = parseInt(process.env.ANTHROPIC_HOURLY_CAP, 10) || 800
 const _anthropicCallLog = []
-function tryConsumeAnthropicQuota() {
+function anthropicCapReached() {
   const now = Date.now()
   const cutoff = now - 60 * 60 * 1000
   while (_anthropicCallLog.length && _anthropicCallLog[0] < cutoff) _anthropicCallLog.shift()
-  if (_anthropicCallLog.length >= ANTHROPIC_HOURLY_CAP) return false
+  return _anthropicCallLog.length >= ANTHROPIC_HOURLY_CAP
+}
+// Whether a caller may start an LLM call. The cap is on Claude only, so it
+// doesn't stop calls Groq can take; callLLM won't fall back to Claude past it.
+function tryConsumeAnthropicQuota() {
   // Don't consume yet — call recordAnthropicSuccess() after a successful response
-  return true
+  return !llmCallBlocked({ claudeBlocked: anthropicCapReached(), ...groqState() })
 }
 function recordAnthropicSuccess() {
   _anthropicCallLog.push(Date.now())
@@ -638,6 +643,9 @@ const GROQ_FAIL_THRESHOLD = 3
 const GROQ_DISABLE_MS = 5 * 60 * 1000
 let _groqConsecFails = 0
 let _groqDisabledUntil = 0
+function groqState() {
+  return { groqConfigured: !!GROQ_API_KEY, groqDisabledUntil: _groqDisabledUntil }
+}
 
 /**
  * Unified LLM call. Groq openai/gpt-oss-120b is primary (when configured); Claude
@@ -667,7 +675,7 @@ async function callLLM({ groqTimeoutMs, deadline, ...opts }) {
   await acquireLLMSlot(deadline ? Math.max(1, remaining()) : undefined)
   try {
     if (deadline && remaining() <= 0) throw new Error('LLM deadline passed while queued')
-    const groqUsable = GROQ_API_KEY && Date.now() >= _groqDisabledUntil
+    const groqUsable = groqIsUsable(groqState())
     const triedGroqFirst = _useGroqFallback && groqUsable
 
     if (triedGroqFirst) {
@@ -681,7 +689,7 @@ async function callLLM({ groqTimeoutMs, deadline, ...opts }) {
           _groqDisabledUntil = Date.now() + GROQ_DISABLE_MS
           console.error(`[llm-failover] Groq failed ${_groqConsecFails}x consecutively — routing to Claude Haiku for ${GROQ_DISABLE_MS / 60000} min`)
         }
-        if (!ANTHROPIC_KEY || isClaudeBackedOff()) throw groqErr
+        if (!ANTHROPIC_KEY || isClaudeBackedOff() || anthropicCapReached()) throw groqErr
         // Too little time left for Haiku to answer: fail now so the caller
         // can fall back instead of waiting on a call that would time out.
         if (!fallbackFits()) throw groqErr
@@ -692,6 +700,10 @@ async function callLLM({ groqTimeoutMs, deadline, ...opts }) {
 
     if (!ANTHROPIC_KEY) {
       throw new Error('No LLM provider available (ANTHROPIC_API_KEY unset)')
+    }
+    // Groq can have been switched off while this call waited for its slot.
+    if (anthropicCapReached()) {
+      throw Object.assign(new Error('Service temporarily at capacity'), { statusCode: 503 })
     }
     try {
       return { ...(await callHaikuOnce(haikuOpts())), failover: triedGroqFirst }
@@ -3431,8 +3443,9 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
     return res.json(withSanitizedLinks(cached, buildTrustedBill(bill, null), stateUrl))
   }
 
-  // Circuit breaker: fast-fail if Claude is in backoff
-  if (isClaudeBackedOff()) {
+  // Circuit breaker: fast-fail if Claude is in backoff and Groq, the main
+  // provider, can't take the call either.
+  if (llmCallBlocked({ claudeBlocked: isClaudeBackedOff(), ...groqState() })) {
     const retryAfter = Math.ceil((_claudeBackoffUntil - Date.now()) / 1000)
     return res.status(503).json({ error: 'Claude API temporarily unavailable, please try again shortly', retryable: true, retryAfter })
   }
