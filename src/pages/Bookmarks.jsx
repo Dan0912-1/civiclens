@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import { getBookmarks, removeBookmark, getNotificationPrefs, setNotificationPrefs } from '../lib/userProfile'
 import { useToast } from '../context/ToastContext'
 import { supabase, getSessionSafe } from '../lib/supabase'
+import { initPushNotifications } from '../lib/pushNotifications'
 import usePullToRefresh from '../hooks/usePullToRefresh'
 import BillCard from '../components/BillCard.jsx'
 import AuthModal from '../components/AuthModal.jsx'
@@ -131,6 +132,10 @@ export default function Bookmarks() {
       if (!ok) {
         setPushNotif(!next)
         showToast('Could not save that setting. Please try again.', 'error')
+      } else if (next && user) {
+        // The switch is the opt-in, so it also asks the device for permission
+        // and registers it (the banner on the feed is the only other place).
+        initPushNotifications(user.id, session.access_token).catch(() => {})
       }
     }
   }
