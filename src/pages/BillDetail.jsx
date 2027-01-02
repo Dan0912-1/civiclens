@@ -380,7 +380,7 @@ export default function BillDetail() {
     if (!user) return
     let cancelled = false
     getBookmarks(user.id).then(bms => {
-      if (!cancelled) setSavedIds(savedBillIds(bms, identityBill))
+      if (!cancelled) setSavedIds(savedBillIds(bms || [], identityBill))
     })
     return () => { cancelled = true }
     // identityBill is rebuilt every render; pageBillId changes when it does.

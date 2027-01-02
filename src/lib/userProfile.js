@@ -214,6 +214,7 @@ export async function resolveProfile(user, isSufficient = isNonEmpty) {
   return normalized
 }
 
+// Returns null when the list couldn't be read, so that isn't shown as "none".
 export async function getBookmarks(userId) {
   if (!supabase) return []
   try {
@@ -222,7 +223,7 @@ export async function getBookmarks(userId) {
       .select('*')
       .eq('user_id', userId)
       .order('created_at', { ascending: false })
-    if (error) return []
+    if (error) return null
     const bookmarks = data || []
     if (!bookmarks.length) return bookmarks
 
@@ -293,7 +294,7 @@ export async function getBookmarks(userId) {
     }
     return bookmarks
   } catch {
-    return []
+    return null
   }
 }
 

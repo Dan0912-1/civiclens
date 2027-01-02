@@ -164,7 +164,7 @@ export default function Results() {
   // Load bookmarks for logged-in users
   useEffect(() => {
     if (!user) return
-    getBookmarks(user.id).then(setBookmarks)
+    getBookmarks(user.id).then(bms => setBookmarks(bms || []))
   }, [user])
 
   // Load pending classroom assignments for students (logged-in or anonymous).

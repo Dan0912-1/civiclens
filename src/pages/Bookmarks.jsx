@@ -80,6 +80,7 @@ export default function Bookmarks() {
   const { showToast } = useToast()
   const [bookmarks, setBookmarks] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [showAuth, setShowAuth] = useState(false)
   // null = not known (still loading, or the read failed)
   const [emailNotif, setEmailNotif] = useState(null)
@@ -90,10 +91,12 @@ export default function Bookmarks() {
   const [pushNote, setPushNote] = useState('')
   const [isNative] = useState(isNativePlatform)
 
+  // On a failed read, keep whatever list is already showing.
   const refreshBookmarks = useCallback(async () => {
     if (!user) return
     const bm = await getBookmarks(user.id)
-    setBookmarks(bm)
+    setLoadFailed(!bm)
+    if (bm) setBookmarks(bm)
   }, [user])
 
   const { refreshing, pullProgress } = usePullToRefresh(refreshBookmarks)
@@ -116,15 +119,15 @@ export default function Bookmarks() {
   useEffect(() => {
     if (authLoading) return
     if (!user) {
+      // Don't leave one account's list for the next one to see.
+      setBookmarks([])
+      setLoadFailed(false)
       setLoading(false)
       return
     }
-    getBookmarks(user.id).then(bm => {
-      setBookmarks(bm)
-      setLoading(false)
-    }).catch(() => setLoading(false))
+    refreshBookmarks().finally(() => setLoading(false))
     loadPrefs()
-  }, [user, authLoading, loadPrefs])
+  }, [user, authLoading, loadPrefs, refreshBookmarks])
 
   async function toggleEmailNotif() {
     const next = !emailNotif
@@ -242,6 +245,10 @@ export default function Bookmarks() {
     )
   }
 
+  const noList = loadFailed && bookmarks.length === 0
+  // The switches stay reachable when the list can't load, so nobody is stuck on.
+  const showSwitches = bookmarks.length > 0 || loadFailed
+
   return (
     <main className={styles.page}>
       {(pullProgress > 0 || refreshing) && (
@@ -253,14 +260,16 @@ export default function Bookmarks() {
       <div className={styles.container}>
         <div className={styles.header}>
           <h1 className={styles.heading}>Saved Bills</h1>
-          <p className={styles.subhead}>
-            {bookmarks.length} bookmarked bill{bookmarks.length !== 1 ? 's' : ''}
-          </p>
+          {!noList && (
+            <p className={styles.subhead}>
+              {bookmarks.length} bookmarked bill{bookmarks.length !== 1 ? 's' : ''}
+            </p>
+          )}
         </div>
 
         {/* Notification preferences — hidden when empty since they're meaningless
             without saved bills to watch. Shown once the user has bookmarks. */}
-        {bookmarks.length > 0 && isNative && (
+        {showSwitches && isNative && (
           <div className={styles.notifBar}>
             <div>
               <div className={styles.notifLabel}>Push notifications</div>
@@ -270,7 +279,7 @@ export default function Bookmarks() {
             {renderSwitch(pushNotif, togglePushNotif, 'push')}
           </div>
         )}
-        {bookmarks.length > 0 && (
+        {showSwitches && (
           <div className={styles.notifBar}>
             <div>
               <div className={styles.notifLabel}>Email notifications</div>
@@ -280,7 +289,22 @@ export default function Bookmarks() {
           </div>
         )}
 
-        {bookmarks.length === 0 ? (
+        {loadFailed && bookmarks.length > 0 && (
+          <div className={styles.notifBar} role="alert">
+            <div className={styles.notifDesc}>Couldn't load your saved bills. This list may be out of date.</div>
+            <button className={styles.retryBtn} onClick={refreshBookmarks}>Try again</button>
+          </div>
+        )}
+
+        {noList ? (
+          <div className={styles.empty} role="alert">
+            <h2 className={styles.emptyTitle}>Couldn't load your saved bills</h2>
+            <p className={styles.emptyBody}>Check your connection and try again.</p>
+            <button className={styles.ctaBtn} onClick={refreshBookmarks}>
+              Try again
+            </button>
+          </div>
+        ) : bookmarks.length === 0 ? (
           <div className={styles.empty}>
             <div className={styles.emptyIcon} aria-hidden="true">
               <Icon name="bookmark" size={28} />
