@@ -940,11 +940,11 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
       // that ended in June — real bills, but not fresh, and we'd re-import
       // them every day forever.
       //
-      // Skip if LegiScan flags the session as adjourned sine die, OR if the
-      // session ended before last year. Active special sessions still have
-      // sine_die=0 and pass through.
+      // Skip if the session ended before last year. One that LegiScan flags as
+      // adjourned sine die gets the shorter quiet limit below: governors sign
+      // bills for weeks after adjournment, and this response has the results.
       const nowYear = new Date().getUTCFullYear()
-      if (sessionInfo.sine_die === 1 || (sessionInfo.year_end && sessionInfo.year_end < nowYear - 1)) {
+      if (sessionInfo.year_end && sessionInfo.year_end < nowYear - 1) {
         console.log(`[legiscan-catalog] ${state}: skipping — session "${sessionInfo.session_name}" is closed (sine_die=${sessionInfo.sine_die}, year_end=${sessionInfo.year_end})`)
         continue
       }
@@ -961,12 +961,21 @@ async function syncLegiScanCatalog(supabase, apiKey, options = {}) {
       // closed even if LegiScan hasn't flipped the flag yet. Active
       // legislatures show action within a couple weeks; TX/ND last acted
       // 300+ days ago when this guard was added.
-      const STALE_DAYS = 90
+      //
+      // After sine die the limit is 30 days, and only actions up to today
+      // count: a law's future effective date isn't activity.
+      const adjourned = Number(sessionInfo.sine_die) === 1
+      const STALE_DAYS = adjourned ? 30 : 90
+      const todayIso = new Date().toISOString().slice(0, 10)
       const actionDates = lsBills
         .map(b => b.last_action_date)
-        .filter(d => d && d !== '0000-00-00')
+        .filter(d => d && d !== '0000-00-00' && !(adjourned && d > todayIso))
         .sort()
       const newestAction = actionDates[actionDates.length - 1]
+      if (adjourned && !newestAction) {
+        console.log(`[legiscan-catalog] ${state}: skipping — session "${sessionInfo.session_name}" is closed (sine_die=1, no dated actions)`)
+        continue
+      }
       if (newestAction) {
         const daysSince = Math.floor((Date.now() - new Date(newestAction).getTime()) / 86400000)
         if (daysSince > STALE_DAYS) {

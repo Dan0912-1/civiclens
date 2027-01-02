@@ -132,6 +132,29 @@ assert.equal(table.find(r => r.legiscan_bill_id === 21).status_stage, 'introduce
 assert.equal(table.find(r => r.id === 'c').status_stage, 'introduced', 'filled on update')
 assert.equal(table.find(r => r.id === 'b').status_stage, 'passed_one', 'never moved backward')
 
+// After sine die, signings in the response are stored for as long as the
+// session has moved in the last 30 days. Still one LegiScan call per state.
+{
+  const day = offset => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10)
+  const closed = { ...info, sine_die: 1 }
+  const stage = () => table.find(r => r.id === 'b').status_stage
+  const sync = async (lastActionDate, session = closed) => {
+    const signed = { ...bill(22, 'AB2', 'New AB 2'), status: 4, change_hash: `s${lastActionDate}`, last_action: 'Signed by the Governor', last_action_date: lastActionDate }
+    const effective = { ...bill(21, 'AB1', 'New AB 1'), last_action: 'Effective Date', last_action_date: day(200) }
+    let calls = 0
+    globalThis.fetch = async () => { calls++; return { ok: true, json: async () => ({ status: 'OK', masterlist: { session, 0: signed, 1: effective } }) } }
+    try { await syncLegiScanCatalog(supabase, 'test', { states: ['CA'] }) } finally { globalThis.fetch = realFetch }
+    assert.equal(calls, 1)
+  }
+  await sync(day(-40))
+  assert.equal(stage(), 'passed_one', 'a closed session quiet for over 30 days is skipped')
+  await sync(day(-20), { ...closed, year_end: year - 2 })
+  assert.equal(stage(), 'passed_one', 'a session from before last year is skipped')
+  await sync(day(-20))
+  assert.equal(stage(), 'enacted', 'signed after sine die')
+  assert.equal(table.find(r => r.id === 'b').latest_action, 'Signed by the Governor')
+}
+
 // Repair detection: only what the stored columns prove.
 for (const [jurisdiction, session, urlYear, expected] of [
   ['CA', '20252026 Special Session 1', 2027, 'overwritten'],
