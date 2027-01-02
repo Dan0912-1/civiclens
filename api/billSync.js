@@ -1826,8 +1826,10 @@ const URL_SYNTHESIZERS = {
       if (!yrMatch) return []
       code = `${Math.floor((parseInt(yrMatch[1], 10) - 1847) / 2)}R`
     }
+    // Joint and concurrent resolutions are filed under two-letter codes: HJ00005I.pdf.
+    const filecode = { HJR: 'HJ', SJR: 'SJ', HCR: 'HC', SCR: 'SC' }[type] || type
     const num = String(b.bill_number).padStart(5, '0')
-    return [`https://capitol.texas.gov/tlodocs/${code}/billtext/pdf/${type}${num}I.pdf`]
+    return [`https://capitol.texas.gov/tlodocs/${code}/billtext/pdf/${filecode}${num}I.pdf`]
   },
 
   // Florida: www.flsenate.gov/Session/Bill/{year}/{num}/BillText/Filed/PDF
@@ -1880,6 +1882,9 @@ const URL_SYNTHESIZERS = {
 
   // Washington: lawfilesext.leg.wa.gov/biennium/{yr1}-{yr2_2}/Pdf/Bills/{House|Senate} Bills/{num}.pdf
   // Biennium format e.g. "2025-26" (two-digit second year).
+  // Concurrent resolutions: .../Htm/Bills/{House|Senate} Concurrent Resolutions/{num}.htm
+  // Memorials' file names end in a description we don't store, and where the
+  // other types (appointments, joint resolutions) live is unconfirmed.
   WA: (b) => {
     const type = (b.bill_type || '').toUpperCase()
     if (!type || !b.session) return []
@@ -1888,7 +1893,10 @@ const URL_SYNTHESIZERS = {
     const yr1 = m[1]
     const yr2 = String(parseInt(m[2] || String(parseInt(yr1, 10) + 1), 10)).slice(-2)
     const chamber = type.startsWith('S') ? 'Senate' : 'House'
-    return [`https://lawfilesext.leg.wa.gov/biennium/${yr1}-${yr2}/Pdf/Bills/${chamber}%20Bills/${b.bill_number}.pdf`]
+    const base = `https://lawfilesext.leg.wa.gov/biennium/${yr1}-${yr2}`
+    if (/^[HS]B$/.test(type)) return [`${base}/Pdf/Bills/${chamber}%20Bills/${b.bill_number}.pdf`]
+    if (/^[HS]CR$/.test(type)) return [`${base}/Htm/Bills/${chamber}%20Concurrent%20Resolutions/${b.bill_number}.htm`]
+    return []
   },
 
   // Wyoming: wyoleg.gov/{year}/Introduced/{TYPE}{num:04}.pdf
@@ -2161,7 +2169,7 @@ const URL_SYNTHESIZERS = {
   },
 
   // Vermont: two folder schemes by bill type.
-  //   HB/SB: /Docs/BILLS/{TYPE}-{num:04}/{TYPE}-{num:04}%20As%20Introduced.pdf
+  //   Bills (stored as h/s): /Docs/BILLS/{H|S}-{num:04}/{H|S}-{num:04}%20As%20Introduced.pdf
   //   Resolutions (HR/SR/HCR/SCR/HJR/SJR/JRH/JRS): /Docs/RESOLUTN/{TYPE}{num:04}/{TYPE}{num:04}%20As%20Introduced.pdf
   //   (note: no hyphen between TYPE and num for resolutions)
   // Session "2025-2026 Regular Session" → use END year (2026), not start.
@@ -2173,9 +2181,10 @@ const URL_SYNTHESIZERS = {
     const yr = m[2] || m[1]
     const num = String(b.bill_number).padStart(4, '0')
     const base = `https://legislature.vermont.gov/Documents/${yr}/Docs`
-    if (type === 'HB' || type === 'SB') {
-      return [`${base}/BILLS/${type}-${num}/${type}-${num}%20As%20Introduced.pdf`]
+    if (/^[HS]B?$/.test(type)) {
+      return [`${base}/BILLS/${type[0]}-${num}/${type[0]}-${num}%20As%20Introduced.pdf`]
     }
+    if (!/^(HR|SR|HCR|SCR|HJR|SJR|JRH|JRS)$/.test(type)) return []
     return [`${base}/RESOLUTN/${type}${num}/${type}${num}%20As%20Introduced.pdf`]
   },
 
@@ -2836,16 +2845,6 @@ function noteUnreachable(run, host, reason) {
 // text_fetch_last_error so a host that refuses our server is visible in the
 // DB instead of hiding behind "no parseable version".
 async function fetchAndExtract(url, format, diag = null, run = null) {
-  // Some legislature hosts serve an obfuscated-JS anti-bot challenge to
-  // non-browser clients on the canonical URL, but the older "mirror" host
-  // for the same legislature serves the real file directly. Rewrite before
-  // the fetch so the magic-byte sniff below sees actual PDF bytes.
-  //   NH: gc.nh.gov/bill_Status/pdf.aspx?id=X  →  2.6 KB eval(function(p,a,c)) shim
-  //       www.gencourt.state.nh.us/bill_status/pdf.aspx?id=X  →  real PDF
-  url = url.replace(
-    /^https?:\/\/gc\.nh\.gov\/bill_Status\//i,
-    'https://www.gencourt.state.nh.us/bill_status/',
-  )
   let host = ''
   try { host = new URL(url).host } catch { /* malformed link; fetch below fails */ }
   if (run?.hostFailures.get(host) >= DEAD_HOST_FAILURES) {

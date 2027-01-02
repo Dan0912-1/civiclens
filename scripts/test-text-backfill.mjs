@@ -672,4 +672,27 @@ for (const [body, reason] of [
   assert.equal(once.host[NC_HOST], 5)
 }
 
+// Links for the types whose files are named or filed differently.
+{
+  const tx = type => links('TX', '89R', type, 5)[0].split('/').pop()
+  assert.deepEqual(['hjr', 'sjr', 'hcr', 'scr', 'hb', 'hr'].map(tx), ['HJ00005I.pdf', 'SJ00005I.pdf', 'HC00005I.pdf', 'SC00005I.pdf', 'HB00005I.pdf', 'HR00005I.pdf'])
+
+  const vt = 'https://legislature.vermont.gov/Documents/2028/Docs'
+  assert.deepEqual(links('VT', '2027-2028 Regular Session', 'h'), [`${vt}/BILLS/H-0001/H-0001%20As%20Introduced.pdf`])
+  assert.deepEqual(links('VT', '2027-2028 Regular Session', 's'), [`${vt}/BILLS/S-0001/S-0001%20As%20Introduced.pdf`])
+  assert.deepEqual(links('VT', '2027-2028 Regular Session', 'jrh'), [`${vt}/RESOLUTN/JRH0001/JRH0001%20As%20Introduced.pdf`])
+  assert.deepEqual(links('VT', '2027-2028 Regular Session', 'pr'), [])
+
+  const wa = 'https://lawfilesext.leg.wa.gov/biennium/2027-28'
+  assert.deepEqual(links('WA', '2027-2028 Regular Session', 'hb', 1001), [`${wa}/Pdf/Bills/House%20Bills/1001.pdf`])
+  assert.deepEqual(links('WA', '2027-2028 Regular Session', 'scr', 8405), [`${wa}/Htm/Bills/Senate%20Concurrent%20Resolutions/8405.htm`])
+  for (const type of ['hjm', 'sjm', 'sga']) assert.deepEqual(links('WA', '2027-2028 Regular Session', type, 4001), [], type)
+
+  // New Hampshire's links are fetched as given; the old mirror is gone.
+  const row = bill('NH', { session: '2027' })
+  const calls = stubFetch({ rows: [row], links: () => [{ url: 'https://gc.nh.gov/bill_Status/pdf.aspx?id=1', mediaType: 'application/pdf' }], hosts: { 'gc.nh.gov': page } })
+  assert.ok(await fetchBillText(fakeDb([row]), row, { allowLegiscan: false }))
+  assert.deepEqual(calls.host, { 'gc.nh.gov': 1 })
+}
+
 process.stdout.write('text backfill: all checks passed\n')
