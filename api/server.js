@@ -793,7 +793,7 @@ const STATE_ENRICH_DEADLINE_MS = 2000
 // A bill page whose LegiScan call failed: held briefly, so the next views
 // don't each retry the call, and not for the hour a complete page is held.
 const STATE_FALLBACK_CACHE_TTL = 1000 * 60 * 5
-const CACHE_MAX_SIZE = 5000 // ~tens of MB worst case; Railway container has plenty of headroom
+const CACHE_MAX_SIZE = 5000 // entries, not bytes: bill texts in here are large
 
 function getCache(key) {
   const entry = cache.get(key)
@@ -1447,7 +1447,7 @@ registerTopicRoutes(app, { supabase, getCache, setCache, limiter: browseLimiter 
 // ─── SEO: per-bill Open Graph share-card images ─────────────────────────────
 // Serves /og/bill/* as a branded 1200x630 PNG so shared bill links unfurl
 // visually. The bot-rendered pages above reference this as og:image.
-registerBillOgImageRoutes(app, { supabase, getCache, setCache })
+registerBillOgImageRoutes(app, { supabase, limiter: browseLimiter })
 
 // ─── App version check (force-update mechanism) ─────────────────────────────
 // Native apps check this on launch to see if they need to update.

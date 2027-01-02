@@ -4,8 +4,8 @@
 // whose og:image / twitter:image point here. This module renders a branded
 // 1200x630 PNG per bill so a shared link unfurls as a designed card instead of
 // the generic site image. The bill title is looked up by congress_bill_id;
-// unknown or malformed bills fall back to a generic branded card so a crawler
-// never gets an error.
+// unknown or malformed bills are sent to the static site image, so a crawler
+// never gets an error and made-up numbers cost no drawing.
 //
 // Rendering is headless and browser-free: build an SVG string, rasterize with
 // @resvg/resvg-js (prebuilt binaries on Railway's Linux Node). resvg reads raw
@@ -36,6 +36,9 @@ const FONT_FILES = ['PlayfairDisplay-Bold.ttf', 'SourceSans3-Regular.ttf', 'Sour
   .filter((p) => { if (existsSync(p)) return true; console.error('[og] font missing:', p); return false })
 
 const OG_TTL = 1000 * 60 * 60 * 24 // 24h — bill metadata changes slowly
+// Each PNG is about 90 KB, so they are kept apart from the server's shared
+// cache, where thousands of them would push out bill pages and searches.
+const OG_CACHE_MAX = 200
 
 // Design-system palette — the live "Institutional High-Trust" tokens from
 // src/index.css (Oxford Blue / Brass / Parchment), not the stale doc values.
@@ -210,32 +213,59 @@ async function lookupBillForCard(supabase, congress, type, number) {
   return data || null
 }
 
+// Least recently used goes first: a Map keeps insertion order.
+function createImageCache(max) {
+  const entries = new Map()
+  return {
+    get(key) {
+      const entry = entries.get(key)
+      if (!entry) return null
+      entries.delete(key)
+      if (Date.now() - entry.at > OG_TTL) return null
+      entries.set(key, entry)
+      return entry.png
+    },
+    set(key, png) {
+      entries.delete(key)
+      entries.set(key, { png, at: Date.now() })
+      if (entries.size > max) entries.delete(entries.keys().next().value)
+    },
+  }
+}
+
 // Registers GET /og/bill/:congress/:type/:number. Dependencies injected to stay
 // decoupled from server.js internals, mirroring registerBillRenderRoutes.
-export function registerBillOgImageRoutes(app, { supabase, getCache, setCache }) {
+export function registerBillOgImageRoutes(app, { supabase, limiter, cacheMax = OG_CACHE_MAX }) {
   if (!app) return
+  const images = createImageCache(cacheMax)
 
-  app.get('/og/bill/:congress/:type/:number', async (req, res) => {
+  app.get('/og/bill/:congress/:type/:number', ...(limiter ? [limiter] : []), async (req, res) => {
     const { congress, type, number } = req.params
-    res.set('Content-Type', 'image/png')
 
     const validShape = /^\d+$/.test(congress) && /^[a-z]+$/i.test(type) && /^\d+$/.test(number)
     const lcType = String(type).toLowerCase()
     const cacheKey = `og-bill-${congress}-${lcType}-${number}`
 
     try {
-      let png = getCache(cacheKey)
+      let png = images.get(cacheKey)
       if (!png) {
         const bill = validShape ? await lookupBillForCard(supabase, congress, lcType, number) : null
+        if (!bill) {
+          // Short: the sync may store this bill later today.
+          res.set('Cache-Control', 'public, max-age=600')
+          return res.redirect(302, `${SITE_URL}/og-image.png`)
+        }
         png = renderBillCardPng({ congress, type: lcType, number, bill, validShape })
-        setCache(cacheKey, png, OG_TTL)
+        images.set(cacheKey, png)
       }
+      res.set('Content-Type', 'image/png')
       res.set('Cache-Control', 'public, max-age=86400, s-maxage=86400, immutable')
       res.send(png)
     } catch (e) {
       console.error('[og] render error:', e.message)
       // Never error to a crawler — fall back to a generic branded card.
       try {
+        res.set('Content-Type', 'image/png')
         res.set('Cache-Control', 'public, max-age=600')
         res.send(renderBillCardPng({ congress, type: lcType, number, bill: null, validShape: false }))
       } catch (e2) {

@@ -7,6 +7,7 @@ import express from 'express'
 import { registerBillRenderRoutes, createFederalBillCheck } from '../api/billRenderer.js'
 import { registerTopicRoutes } from '../api/topics.js'
 import { buildBillView } from '../api/billBrowse.js'
+import { registerBillOgImageRoutes } from '../api/billOgImage.js'
 
 let passed = 0
 const realError = console.error
@@ -156,6 +157,50 @@ await test('state: no such bill is 404; database trouble is 503', async () => {
 await test('topics: unknown is 404, trouble is 503', async () => {
   assert.equal((await get('/render/topic/nope', { supabase: none })).status, 404)
   assert.equal((await get('/render/topic/education', { supabase: broken })).status, 503)
+})
+
+async function og(paths, deps, agent = 'facebookexternalhit/1.1') {
+  const app = express()
+  registerBillOgImageRoutes(app, deps)
+  const server = app.listen(0)
+  try {
+    const out = []
+    for (const p of paths) {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}${p}`, { redirect: 'manual', headers: { 'user-agent': agent } })
+      await res.arrayBuffer()
+      out.push({ status: res.status, type: res.headers.get('content-type'), cache: res.headers.get('cache-control'), to: res.headers.get('location') })
+    }
+    return out
+  } finally { server.close() }
+}
+const counted = (answer) => {
+  const store = db(answer)
+  const counter = { reads: 0, from: () => { counter.reads++; return store.from() } }
+  return counter
+}
+await test('share image: a bill we hold is drawn for crawlers', async () => {
+  for (const agent of ['facebookexternalhit/1.1', 'Googlebot/2.1']) {
+    const [r] = await og(['/og/bill/119/hr/1'], { supabase: db({ data: row, error: null }) }, agent)
+    assert.equal(r.status, 200); assert.equal(r.type, 'image/png')
+  }
+})
+await test('share image: a bill we do not hold goes to the static image', async () => {
+  for (const r of await og(['/og/bill/119/hr/99999999', '/og/bill/0/hb/123', '/og/bill/x/hr/1'], { supabase: none })) {
+    assert.equal(r.status, 302); assert.equal(r.to, 'https://capitolkey.org/og-image.png')
+  }
+})
+await test('share image: a database error is a 10 minute generic card, not kept', async () => {
+  const supabase = counted({ data: null, error: { message: 'connection reset' } })
+  const out = await og(['/og/bill/119/hr/1', '/og/bill/119/hr/1'], { supabase })
+  for (const r of out) { assert.equal(r.status, 200); assert.equal(r.cache, 'public, max-age=600') }
+  assert.equal(supabase.reads, 2)
+})
+await test('share image: the limiter runs, and the oldest image is dropped first', async () => {
+  const supabase = counted({ data: row, error: null })
+  let limited = 0
+  const limiter = (req, res, next) => { limited++; next() }
+  await og(['1', '2', '1', '3', '1', '2'].map((n) => `/og/bill/119/hr/${n}`), { supabase, limiter, cacheMax: 2 })
+  assert.equal(limited, 6); assert.equal(supabase.reads, 4)
 })
 
 console.log(`[test-bill-renderer] ${passed} passed${process.exitCode ? ', some FAILED' : ''}`)
