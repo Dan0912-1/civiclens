@@ -71,7 +71,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createClient } from '@supabase/supabase-js'
 import { applyRepairs, createLegiscanCaller, findOverwrittenRows, planRepairs, rowLabel } from '../api/sessionRepair.js'
-import { legiscanCallCount } from '../api/legiscanClient.js'
+import { legiscanCallCount, startLegiscanUsage, flushLegiscanUsage } from '../api/legiscanClient.js'
+import { supabaseUsageStore } from '../api/legiscanBudget.js'
 
 async function main() {
   const args = process.argv.slice(2)
@@ -123,9 +124,14 @@ async function main() {
   }
   if (!batch.length) return
 
+  // Count these calls in the shared monthly LegiScan total.
+  await startLegiscanUsage(supabaseUsageStore(sb))
+  process.once('SIGINT', () => flushLegiscanUsage().finally(() => process.exit(130)))
+
   // Plan everything first, so the snapshot is on disk before any write.
   const legiscan = createLegiscanCaller(process.env.LEGISCAN_API_KEY)
   const { plans } = await planRepairs(sb, batch, { legiscan, log: console.log, logError: console.error })
+    .finally(flushLegiscanUsage) // planning makes every LegiScan call
 
   const file = join(tmpdir(), `repair-session-overwrites-${Date.now()}.json`)
   writeFileSync(file, JSON.stringify(plans, null, 2))
