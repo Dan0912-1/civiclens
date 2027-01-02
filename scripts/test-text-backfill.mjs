@@ -769,4 +769,40 @@ for (const [body, reason] of [
   assert.match(blank.error, /0 chars/)
 }
 
+// An amended bill gets Open States' newest version, not its first draft again.
+{
+  const SPENT = () => new Response('', { status: 429 })
+  const nc = over => bill('NC', { bill_type: 'hb', session: '2027-2028 Session', ...over })
+  const night = async (rows, answers = {}) => {
+    const calls = stubFetch({ rows, links: b => [html(b.newest || 'ok.test')], hosts: { ...HOSTS, 'gone.test': notFound, [NC_HOST]: page, 'assembly.state.ny.us': page }, ...answers })
+    const r = await backfill(rows)
+    return { r, calls }
+  }
+  let rows = [nc(outdated()), nc()]
+  let { calls } = await night(rows)
+  assert.deepEqual([calls.gql, calls.rest, calls.host], [1, 0, { 'ok.test': 1, [NC_HOST]: 1 }], 'only the amended bill costs a request')
+  assert.ok(rows.every(b => b.full_text !== STORED && b.text_fetch_last_error === null))
+
+  // Open States has nothing usable: the built link is still there.
+  rows = [nc(outdated({ newest: 'gone.test' }))]
+  ;({ calls } = await night(rows))
+  assert.equal(calls.host[NC_HOST], 1)
+  assert.match(rows[0].full_text, /by the legislature/)
+
+  // Open States is down or spent: the old text and its mark wait for the next
+  // night, while bills with a link we can build carry on.
+  for (const answers of [{ gql: SPENT, rest: SPENT }, { gql: notFound, rest: () => new Response('', { status: 503 }) }]) {
+    rows = [nc(outdated()), nc(outdated()), nc(), nc()]
+    ;({ calls } = await night(rows, answers))
+    assert.ok(rows.slice(0, 2).every(b => b.full_text === STORED && b.text_fetch_attempts === 0 && b.text_fetch_last_error.startsWith('outdated since ')))
+    assert.ok(rows.slice(2).every(b => b.full_text))
+    assert.equal(calls.gql, answers.gql === SPENT ? 1 : 2)
+  }
+
+  // New York's own page is always the latest version.
+  rows = [bill('NY', outdated({ bill_type: 'a', session: '2027-2028' }))]
+  ;({ calls } = await night(rows))
+  assert.deepEqual([calls.gql, calls.host], [0, { 'assembly.state.ny.us': 1 }])
+}
+
 process.stdout.write('text backfill: all checks passed\n')

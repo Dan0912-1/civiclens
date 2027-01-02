@@ -2388,6 +2388,14 @@ function builtTextLinks(bill) {
   return safe ? build(bill) : []
 }
 
+// Most built links lead to the bill as introduced. When a bill has changed since
+// its text was fetched, that would store the first draft again and call it
+// current, so Open States' version list is asked first. New York's and
+// California's pages always show the latest version.
+const LATEST_VERSION_LINKS = new Set(['CA', 'NY'])
+const wantsOpenStatesFirst = bill => isTextOutdated(bill) && bill.source === 'openstates' && !!bill.openstates_id &&
+  !LATEST_VERSION_LINKS.has(bill.jurisdiction) && builtTextLinks(bill).length > 0
+
 // The same state bill is often stored twice, once from Open States and once
 // from LegiScan, under differently worded sessions. Whether `row` is that other
 // copy of `bill`: bill numbers repeat across sessions, so the title has to
@@ -2587,7 +2595,8 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
   // the PDF URL from bill metadata and skip OS entirely. Falls through to
   // the OS hybrid below if synthesis misses (amended bill, non-R00-only
   // version, or a pattern variant we don't handle).
-  if (synthesizer) {
+  const openStatesFirst = !!apiKey && wantsOpenStatesFirst(bill)
+  const tryBuiltLinks = async () => {
     const synthUrls = builtTextLinks(bill)
     for (const url of synthUrls) {
       const text = await fetchAndExtract(url, 'pdf', diag, run)
@@ -2621,8 +2630,13 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
       }
     }
     if (synthUrls.length) {
-      console.log(`[fetchBillText] Synth missed for ${label} (${synthUrls.length} candidates), falling back to Open States`)
+      console.log(`[fetchBillText] Synth missed for ${label} (${synthUrls.length} candidates)${openStatesFirst ? '' : ', falling back to Open States'}`)
     }
+    return null
+  }
+  if (!openStatesFirst) {
+    const text = await tryBuiltLinks()
+    if (text) return text
   }
 
   // LegiScan API fallback: for bills without openstates_id that the synth
@@ -2699,6 +2713,9 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
     return null
   }
 
+  // Both daily quotas are known to be spent: no more requests, and no strike.
+  if (run?.openStatesSpent) return null
+
   // Hybrid strategy (see OS-GraphQL-vs-REST note): try GraphQL first for its
   // larger 3000/day quota. For the ~10 states where GraphQL returns degraded
   // link data (IL, NH, TN, NE, PA, IN, RI, WI, IA, MA — state-scraper bills
@@ -2731,12 +2748,16 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
       if (rest.rateLimited) {
         if (run) {
           run.restSpent = true
-          run.restSpentStates.add(bill.jurisdiction)
+          // The state's other bills may still do fine with their built links.
+          if (!openStatesFirst) run.restSpentStates.add(bill.jurisdiction)
         }
         // Both GraphQL and REST rate-limited = both daily quotas spent.
         // Bubble up to stop the backfill loop; today's bill keeps its
         // attempt counter untouched so tomorrow's run picks it up fresh.
-        if (gql.rateLimited) throw new OpenStatesRateLimitError(429)
+        if (gql.rateLimited) {
+          if (run) run.openStatesSpent = true
+          throw new OpenStatesRateLimitError(429)
+        }
         // REST quota alone hit. That says nothing about this bill, so don't
         // score a strike: striking here shelved thousands of MT/NC bills
         // whose only "failure" was our own daily quota. Leave the counter
@@ -2757,6 +2778,10 @@ async function fetchBillText(supabase, bill, { allowLegiscan = true, run = null,
 
       // Both endpoints returned empty or no-parseable-links
       if (!result) {
+        if (openStatesFirst) {
+          const text = await tryBuiltLinks()
+          if (text) return text
+        }
         const hadAny = (gql.versions?.length || 0) + (rest.versions?.length || 0)
         // Keep the 'no parseable version' prefix so existing grouping still
         // works; the suffix names the host and how it failed.
@@ -2830,6 +2855,7 @@ function createTextRun() {
     unreachable: new Map(),     // jurisdiction → { host, reason, skipped }, for the job's stats
     restSpent: false,           // Open States REST has answered 429
     restSpentStates: new Set(), // jurisdictions that need REST
+    openStatesSpent: false,     // GraphQL has answered 429 as well
   }
 }
 
@@ -3355,7 +3381,7 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
     for (let from = 0; rows.length < want; from += PAGE_SIZE) {
       const { data: page } = await where(supabase
         .from('bills')
-        .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, title, subjects, topics, text_fetch_attempts, text_fetch_last_at'))
+        .select('id, openstates_id, jurisdiction, bill_type, bill_number, session, source, title, subjects, topics, text_fetch_attempts, text_fetch_last_at, text_fetch_last_error'))
         .order('text_fetch_attempts', { ascending: true })
         .order('updated_at', { ascending: false })
         .order('id', { ascending: true })
@@ -3418,7 +3444,7 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
       break
     }
     const usesOpenStates = bill.source === 'openstates'
-    if (rateLimited && usesOpenStates) continue
+    if (rateLimited && usesOpenStates && (wantsOpenStatesFirst(bill) || !builtTextLinks(bill).length)) continue
     const deadHost = run.deadStates.has(bill.jurisdiction)
     if (deadHost || (usesOpenStates && run.restSpentStates.has(bill.jurisdiction))) {
       if (deadHost) {
@@ -3446,9 +3472,9 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
       await sleep(pauseMs)
     } catch (err) {
       if (err instanceof OpenStatesRateLimitError) {
-        // Daily quota exhausted — no more Open States rows tonight. They keep
-        // their attempt counters untouched so tomorrow's run picks them up fresh.
-        console.log(`[backfill:text] Open States daily quota exhausted after ${calls} calls with ${synced} fetched; only LegiScan-sourced rows from here`)
+        // Daily quota exhausted — no more rows that need Open States tonight. They
+        // keep their attempt counters untouched so tomorrow's run picks them up fresh.
+        console.log(`[backfill:text] Open States daily quota exhausted after ${calls} calls with ${synced} fetched; only bills with a link we can build from here`)
         rateLimited = true
         continue
       }
