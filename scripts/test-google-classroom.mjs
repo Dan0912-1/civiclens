@@ -423,6 +423,112 @@ check('a missing title still produces something postable', () => {
   ok(gc.defaultCourseworkTitle({}).length > 0)
 })
 
+// ─── Finishing a connection: only the account that started it ────────────────
+// A stand-in for Google's token endpoint: each code works once.
+function fakeConnect({ refreshToken = 'refresh-1', saves = true } = {}) {
+  const used = new Set()
+  const saved = []
+  return {
+    used, saved,
+    exchange: async (code) => {
+      if (used.has(code)) throw Object.assign(new Error('invalid_grant'), { response: { status: 400, data: { error: 'invalid_grant' } } })
+      used.add(code)
+      return { refreshToken, accessToken: 'a', scope: '', email: 't@school.org' }
+    },
+    save: async (tokens) => { if (saves) saved.push(tokens); return saves },
+  }
+}
+const stateFor = (uid, exp = future()) => gc.signState({ uid, platform: 'web', returnTo: '/classroom', exp })
+
+checkAsync('the teacher who started the connection can finish it', async () => {
+  const f = fakeConnect()
+  const r = await gc.finishGoogleConnect({ userId: 'teacher', code: 'c', state: stateFor('teacher'), ...f })
+  eq(r.ok, true)
+  eq(f.saved[0].refreshToken, 'refresh-1')
+})
+
+checkAsync('someone else signed in: 403, nothing stored, code not spent', async () => {
+  const f = fakeConnect()
+  for (const userId of ['teacher', undefined, null, '']) {
+    const r = await gc.finishGoogleConnect({ userId, code: 'c', state: stateFor('student'), ...f })
+    eq(r.status, 403)
+    eq(r.reason, 'wrong_account')
+  }
+  // A signed state with no account in it must not match "nobody signed in".
+  eq((await gc.finishGoogleConnect({ userId: undefined, code: 'c', state: stateFor(undefined), ...f })).status, 403)
+  eq(f.saved.length, 0)
+  eq(f.used.size, 0)
+})
+
+checkAsync('expired, forged or missing state: 400, nothing stored', async () => {
+  const f = fakeConnect()
+  const forged = `${Buffer.from(JSON.stringify({ uid: 'teacher', exp: future() })).toString('base64url')}.${'x'.repeat(43)}`
+  for (const state of [stateFor('teacher', future() - 601), forged, '', undefined, { uid: 'teacher' }]) {
+    const r = await gc.finishGoogleConnect({ userId: 'teacher', code: 'c', state, ...f })
+    eq(r.status, 400)
+    eq(r.reason, 'bad_state')
+  }
+  eq(f.used.size, 0)
+  eq(f.saved.length, 0)
+})
+
+checkAsync('a replayed code is refused and stores nothing more', async () => {
+  const f = fakeConnect()
+  const state = stateFor('teacher')
+  eq((await gc.finishGoogleConnect({ userId: 'teacher', code: 'c', state, ...f })).ok, true)
+  const r = await gc.finishGoogleConnect({ userId: 'teacher', code: 'c', state, ...f })
+  eq(r.status, 400)
+  eq(r.reason, 'bad_code')
+  eq(f.saved.length, 1)
+})
+
+checkAsync('finish reports a missing code, no offline access and a failed save', async () => {
+  const run = (opts, over = {}) => gc.finishGoogleConnect({ userId: 'teacher', code: 'c', state: stateFor('teacher'), ...fakeConnect(opts), ...over })
+  eq((await run({}, { code: undefined })).reason, 'no_code')
+  eq((await run({}, { code: ['c'] })).reason, 'no_code')
+  eq((await run({ refreshToken: null })).reason, 'no_refresh_token')
+  eq((await run({ saves: false })).status, 500)
+})
+
+// The browser half: the code leaves the address bar before anything reads it.
+async function loadReturn(href) {
+  const url = new URL(href)
+  let shown = href
+  globalThis.window = {
+    location: url,
+    history: { replaceState: (_s, _t, next) => { shown = next } },
+  }
+  const mod = await import(`../src/lib/googleReturn.js?${encodeURIComponent(href)}`)
+  delete globalThis.window
+  return { mod, shown }
+}
+
+checkAsync('googleReturn takes the code out of the address and hands it over once', async () => {
+  const { mod, shown } = await loadReturn('https://capitolkey.org/bill/119/hr/1?gcr=5&gassign=1&google=finish#gauth=4%2F0Ab_c&gstate=b.s')
+  eq(shown, '/bill/119/hr/1?gcr=5&gassign=1')
+  const taken = mod.takeGoogleReturn()
+  eq(taken.code, '4/0Ab_c')
+  eq(taken.state, 'b.s')
+  eq(mod.takeGoogleReturn(), null)
+})
+
+checkAsync("googleReturn reads the app's custom-scheme link", async () => {
+  const { parseGoogleReturn } = await import('../src/lib/googleReturn.js')
+  const link = 'com.danieljacius.capitolkey://google-connected?google=finish&gauth=4%2F0Ab&gstate=b.s&returnTo=%2Fclassroom'
+  const r = parseGoogleReturn(new URLSearchParams(link.split('?')[1]))
+  eq(r.code, '4/0Ab')
+  eq(r.state, 'b.s')
+  eq(parseGoogleReturn(new URLSearchParams('google=error&reason=bad_state')), null)
+})
+
+checkAsync('googleReturn leaves every other address alone', async () => {
+  for (const href of ['https://capitolkey.org/?code=supabase-code', 'https://capitolkey.org/about#faq', 'https://capitolkey.org/classroom?google=error&reason=bad_state']) {
+    const { mod, shown } = await loadReturn(href)
+    eq(shown, href)
+    eq(mod.takeGoogleReturn(), null)
+  }
+})
+
 // ─── Run + report ────────────────────────────────────────────────────────────
 for (const [name, fn] of asyncChecks) {
   try { await fn(); passed++ } catch (err) { failures.push(`${name}: ${err.message}`) }

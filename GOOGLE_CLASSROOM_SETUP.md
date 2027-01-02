@@ -132,7 +132,8 @@ that under both options rather than implying the choice affects it.
 | Method | Route | Auth | Purpose |
 | --- | --- | --- | --- |
 | GET | `/api/google/oauth/start` | teacher JWT | Returns the Google consent URL (signed `state` binds the user). |
-| GET | `/api/google/oauth/callback` | public (signed state) | Exchanges the code, stores the encrypted refresh token, redirects back. |
+| GET | `/api/google/oauth/callback` | public (signed state) | Stores nothing: redirects back to the app with the one-time code and state. |
+| POST | `/api/google/oauth/finish` | teacher JWT | Exchanges the code and stores the encrypted refresh token, only for the account that started the connection. |
 | GET | `/api/google/status` | teacher JWT | `{ connected, configured, email, needsReconsent, needsReconnect }`. |
 | GET | `/api/google/coursework/:id/meta` | optional | Title, instructions, due time and the auto-submit preference for the student page. |
 | POST | `/api/google/disconnect` | teacher JWT | Revokes at Google and deletes the stored token. |

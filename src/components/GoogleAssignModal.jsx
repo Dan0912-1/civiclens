@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { makeBillId } from '../lib/billId'
-import { listGoogleCourses, createGoogleCoursework, getGoogleConnectUrl, googleErrorMessage } from '../lib/googleClassroom'
+import { listGoogleCourses, createGoogleCoursework, getGoogleConnectUrl, finishGoogleConnect, googleErrorMessage } from '../lib/googleClassroom'
+import { parseGoogleReturn, takeGoogleReturn } from '../lib/googleReturn'
 import { defaultCourseworkTitle, COURSEWORK_TITLE_MAX } from '../lib/courseworkTitle'
 import { haptic } from '../lib/haptics'
 import { Capacitor } from '@capacitor/core'
@@ -41,7 +42,7 @@ export default function GoogleAssignModal({ bill, onClose }) {
   const [connectNeeded, setConnectNeeded] = useState(null)
   const [result, setResult] = useState(null)
 
-  useEffect(() => { loadCourses() }, [])
+  useEffect(() => { loadCourses(takeGoogleReturn()) }, [])
 
   // BillDetail can open this before the bill's full title has loaded; refresh
   // the prefill until the teacher starts editing it themselves.
@@ -62,21 +63,34 @@ export default function GoogleAssignModal({ bill, onClose }) {
       try { await Browser.close() } catch { /* already closed */ }
       const params = new URLSearchParams(url.split('?')[1] || '')
       setConnecting(false)
-      if (params.get('google') === 'connected') loadCourses()
+      const googleReturn = parseGoogleReturn(params)
+      if (googleReturn) loadCourses(googleReturn)
       else setError(googleErrorMessage(params.get('reason')))
     }).then(h => { handle = h })
     return () => { handle?.remove() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  async function loadCourses() {
+  // `googleReturn`: the teacher is just back from Google's consent page, so
+  // finish connecting first.
+  async function loadCourses(googleReturn) {
     setError('')
     setConnectNeeded(null)
     setCourses(null)
     try {
       const token = await getToken()
       if (!token) { setError('Please sign in again.'); setCourses([]); return }
+      if (googleReturn) {
+        try { await finishGoogleConnect(token, googleReturn) }
+        catch (err) {
+          setCourses([])
+          setConnectNeeded('not_connected')
+          setError(googleErrorMessage(err.code))
+          return
+        }
+      }
       const list = await listGoogleCourses(token)
+      setConnectNeeded(null)
       setCourses(list)
       if (list.length) setCourseId(list[0].id)
     } catch (err) {

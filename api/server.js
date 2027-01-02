@@ -103,7 +103,7 @@ import { IOS_APP_STORE_UPDATE_URL } from '../src/lib/appStore.js'
 import {
   googleConfigured,
   buildConsentUrl,
-  exchangeCodeForTokens,
+  finishGoogleConnect,
   signState,
   verifyState,
   encryptSecret,
@@ -8388,22 +8388,26 @@ const googleOAuthLimiter = rateLimit({
 
 // Where to send the browser after the OAuth callback. On native we deep-link
 // back into the app via the custom scheme; on web we bounce to the frontend
-// origin. `query` carries google=connected | google=error&reason=...
-function buildGoogleAppRedirect(platform, returnTo, query) {
+// origin. `query` carries google=finish | google=error&reason=...
+// `handoff` is the one-time code and state for src/lib/googleReturn.js. On web
+// it goes after the #, which browsers never send to a server, so it stays out
+// of hosting logs and the service worker's page cache. Not named "code":
+// supabase-js would take it for one of its own sign-in codes.
+function buildGoogleAppRedirect(platform, returnTo, query, handoff = '') {
   const path = (typeof returnTo === 'string' && returnTo.startsWith('/') && !returnTo.startsWith('//'))
-    ? returnTo : '/classroom'
+    ? returnTo.split('#')[0] : '/classroom'
   if (platform === 'native') {
-    return `com.danieljacius.capitolkey://google-connected?${query}&returnTo=${encodeURIComponent(path)}`
+    return `com.danieljacius.capitolkey://google-connected?${query}${handoff && `&${handoff}`}&returnTo=${encodeURIComponent(path)}`
   }
   const base = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '')
   const sep = path.includes('?') ? '&' : '?'
-  return `${base}${path}${sep}${query}`
+  return `${base}${path}${sep}${query}${handoff && `#${handoff}`}`
 }
 
 // Step 1: teacher clicks "Connect Google Classroom". Returns the Google consent
 // URL; the frontend navigates there (web) or opens it in the in-app browser
-// (native). The initiating user's id is bound into a signed, 10-min `state` so
-// the callback (which has no auth header) can attribute the token safely.
+// (native). The initiating user's id is bound into a signed, 10-min `state`,
+// which step 3 checks against whoever is signed in.
 app.get('/api/google/oauth/start', classroomLimiter, async (req, res) => {
   try {
     const user = await requireAuth(req)
@@ -8426,10 +8430,11 @@ app.get('/api/google/oauth/start', classroomLimiter, async (req, res) => {
   }
 })
 
-// Step 2: Google redirects here with ?code & ?state. Exchange the code, store
-// the encrypted refresh token, and redirect back into the app. Always redirects
-// (never returns JSON) so the teacher lands somewhere usable on success or error.
-app.get('/api/google/oauth/callback', googleOAuthLimiter, async (req, res) => {
+// Step 2: Google redirects here with ?code & ?state. Nothing is stored: this
+// request can't tell who is at the browser, so it only hands both back to the
+// app, which finishes in step 3. Always redirects (never returns JSON) so the
+// teacher lands somewhere usable on success or error.
+app.get('/api/google/oauth/callback', googleOAuthLimiter, (req, res) => {
   const fail = (reason, platform = 'web', returnTo = '/classroom') =>
     res.redirect(buildGoogleAppRedirect(platform, returnTo, `google=error&reason=${encodeURIComponent(reason)}`))
   try {
@@ -8440,29 +8445,45 @@ app.get('/api/google/oauth/callback', googleOAuthLimiter, async (req, res) => {
     if (oauthError) return fail(String(oauthError), payload.platform, payload.returnTo)
     if (!code || typeof code !== 'string') return fail('no_code', payload.platform, payload.returnTo)
 
-    const tokens = await exchangeCodeForTokens(code)
-    // prompt=consent should always yield a refresh token; if Google withheld it
-    // (rare), there's nothing to persist for offline passback.
-    if (!tokens.refreshToken) return fail('no_refresh_token', payload.platform, payload.returnTo)
-
-    const { error: upErr } = await supabase.from('google_oauth_tokens').upsert({
-      user_id: payload.uid,
-      google_email: tokens.email,
-      refresh_token_enc: encryptSecret(tokens.refreshToken),
-      access_token_enc: tokens.accessToken ? encryptSecret(tokens.accessToken) : null,
-      access_token_expires_at: tokens.expiryDate,
-      scopes: tokens.scope,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'user_id' })
-    if (upErr) {
-      console.error('[google] token upsert error:', upErr.message)
-      return fail('store_failed', payload.platform, payload.returnTo)
-    }
-
-    res.redirect(buildGoogleAppRedirect(payload.platform, payload.returnTo, 'google=connected'))
+    const handoff = new URLSearchParams({ gauth: code, gstate: state })
+    res.redirect(buildGoogleAppRedirect(payload.platform, payload.returnTo, 'google=finish', handoff.toString()))
   } catch (err) {
     console.error('[google] oauth callback error:', err.message)
     return fail('exception')
+  }
+})
+
+// Step 3: the app sends the code and state back with the teacher's sign-in.
+// Only the account that started the connection can finish it.
+app.post('/api/google/oauth/finish', classroomLimiter, async (req, res) => {
+  try {
+    const user = await requireAuth(req)
+    if (!googleConfigured() || !supabase) return res.status(503).json({ error: 'Google Classroom is not configured', code: 'not_configured' })
+    const { code, state } = req.body || {}
+    const result = await finishGoogleConnect({
+      userId: user.id, code, state,
+      save: async (tokens) => {
+        const { error: upErr } = await supabase.from('google_oauth_tokens').upsert({
+          user_id: user.id,
+          google_email: tokens.email,
+          refresh_token_enc: encryptSecret(tokens.refreshToken),
+          access_token_enc: tokens.accessToken ? encryptSecret(tokens.accessToken) : null,
+          access_token_expires_at: tokens.expiryDate,
+          scopes: tokens.scope,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'user_id' })
+        if (upErr) console.error('[google] token upsert error:', upErr.message)
+        return !upErr
+      },
+    })
+    if (!result.ok) return res.status(result.status).json({ error: 'Could not connect Google Classroom', code: result.reason })
+    // The old token's failure says nothing about this one.
+    await markGoogleHealth(user.id, null)
+    res.json({ connected: true })
+  } catch (err) {
+    if (err.message === 'Unauthorized' || err.message === 'Invalid token') return res.status(401).json({ error: err.message })
+    console.error('[google] oauth finish error:', err.message)
+    res.status(500).json({ error: 'Could not connect Google Classroom' })
   }
 })
 
