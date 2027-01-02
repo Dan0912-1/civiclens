@@ -5487,6 +5487,10 @@ if (supabase) {
           const refreshedAt = Date.now()
           // Re-rank now that ingestion + refresh are done
           await runRanker(supabase)
+          // Everything else ran, but the next night has to list these days again
+          // (congressSyncSince reads the last run recorded as ok).
+          const federalError = sync.congress?.error || sync.previousCongress?.error
+          if (federalError) throw new Error(`Federal bill list incomplete: ${federalError}`)
           return { sync, hotText, phaseMs: { hotText: refreshedAt - syncedAt, ranker: Date.now() - refreshedAt } }
         })
       } catch (err) {

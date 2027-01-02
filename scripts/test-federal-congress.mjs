@@ -11,7 +11,7 @@ import { endedCongressStatus, SIGNING_WINDOW_DAYS } from '../src/lib/billStage.j
 import { computeScore } from '../api/billRanker.js'
 import { buildBillView } from '../api/billBrowse.js'
 import { renderBillHtml, renderStateBillHtml } from '../api/billRenderer.js'
-import { syncCongressGov } from '../api/billSync.js'
+import { syncCongressGov, congressSyncSince, runDailySync } from '../api/billSync.js'
 
 // Local-time dates, matching how the helpers read the clock.
 const at = (y, m, d, h = 12) => new Date(y, m - 1, d, h)
@@ -144,6 +144,60 @@ try {
     'https://www.congress.gov/bill/121st-congress/senate-joint-resolution/2',
     'https://www.congress.gov/bill/121st-congress/house-concurrent-resolution/3',
   ])
+}
+
+// The nightly list starts a day before the last good run, 14 days back at most.
+{
+  const DAY = 86400000
+  const now = Date.UTC(2027, 0, 20, 5)
+  const day = n => new Date(now - n * DAY).toISOString().slice(0, 10)
+  const asked = []
+  // job_runs answers with `lastOk`; the other tables are empty and take writes.
+  const db = (lastOk, error = null) => ({
+    from: table => {
+      const q = new Proxy({}, {
+        get: (_, name) => {
+          if (name === 'maybeSingle') return async () => ({ data: lastOk ? { started_at: lastOk } : null, error })
+          if (name === 'then') return ok => ok({ data: [], error: null })
+          return (...args) => { if (table === 'job_runs') asked.push([name, ...args]); return q }
+        },
+      })
+      return q
+    },
+  })
+  const at = n => new Date(now - n * DAY).toISOString()
+  assert.equal(await congressSyncSince(db(at(1)), now), day(2), 'a normal night')
+  assert.ok(asked.some(c => c.join() === 'eq,job_name,daily_sync') && asked.some(c => c.join() === 'eq,status,ok'))
+  assert.equal(await congressSyncSince(db(at(3)), now), day(4), 'two nights missed')
+  assert.equal(await congressSyncSince(db(at(40)), now), day(14))
+  assert.equal(await congressSyncSince(db(null), now), day(14))
+  assert.equal(await congressSyncSince(db(null, { message: 'no table' }), now), day(14))
+  assert.equal(await congressSyncSince({ from() { throw new Error('down') } }, now), day(14))
+
+  // A failed list page is an error, and the text and summary steps still run.
+  const realFetch = globalThis.fetch
+  const reads = []
+  const logged = db(new Date(Date.now() - 5 * DAY).toISOString())
+  const counting = { from: table => { reads.push(table); return logged.from(table) } }
+  const bill = updateDate => ({ type: 'HR', number: '1', title: 'One', updateDate })
+  const edge = new Date(Date.now() - 5.5 * DAY).toISOString().slice(0, 10)
+  let pages = 0
+  try {
+    globalThis.fetch = async () => new Response('', { status: 503 })
+    await assert.rejects(syncCongressGov(counting, 'test-key', { congress: 119, since: '2027-01-01' }), /HTTP 503 at offset 0/)
+    assert.ok(reads.length >= 4, 'text and summary lookups ran')
+    await assert.rejects(syncCongressGov(counting, 'test-key', { congress: 119, since: '2027-01-01', metadataOnly: true }), /HTTP 503/)
+    const failed = await runDailySync(logged, { congressApiKey: 'test-key', congress: 120, previousCongress: 119 })
+    assert.match(failed.congress.error, /congress 120/)
+    assert.match(failed.previousCongress.error, /congress 119/)
+
+    // runDailySync passes the start date on: a 5-day-old update is still synced.
+    globalThis.fetch = async () => { pages++; return Response.json({ bills: [bill(edge), bill('2020-01-01')] }) }
+    const ok = await runDailySync(logged, { congressApiKey: 'test-key', congress: 120 })
+    assert.deepEqual([ok.congress.synced, pages], [1, 1])
+  } finally {
+    globalThis.fetch = realFetch
+  }
 }
 
 console.log('✓ federal Congress turnover tests passed')

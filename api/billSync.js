@@ -276,6 +276,31 @@ function classifyTopics(subjects, title, fullText = null) {
 // ─── Congress.gov sync ─────────────────────────────────────────────────────
 // Free API, rate limit ~80/min. We pace at 1 req/sec to be safe.
 
+// The date the nightly federal list starts from: a day before the last
+// daily_sync that finished, so a failed or interrupted night is made up by the
+// next good one. 14 days at most, and when job_runs can't say.
+const CONGRESS_CATCH_UP_DAYS = 14
+async function congressSyncSince(supabase, now = Date.now()) {
+  const earliest = now - CONGRESS_CATCH_UP_DAYS * 86400000
+  let lastOk = NaN
+  try {
+    const { data, error } = await supabase
+      .from('job_runs')
+      .select('started_at')
+      .eq('job_name', 'daily_sync')
+      .eq('status', 'ok')
+      .order('started_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (error) throw new Error(error.message)
+    lastOk = Date.parse(data?.started_at)
+  } catch (err) {
+    console.warn(`[sync:congress] Can't read the last good run, listing ${CONGRESS_CATCH_UP_DAYS} days:`, err.message)
+  }
+  return new Date(Math.max(earliest, (lastOk || 0) - 86400000)).toISOString().slice(0, 10)
+}
+
+// Throws when a list page fails, after the text and summary phases have run.
 async function syncCongressGov(supabase, congressApiKey, options = {}) {
   const { since, congress = 119, onProgress, metadataOnly = false } = options
   const BASE = 'https://api.congress.gov/v3'
@@ -290,6 +315,7 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
   let offset = 0
   const limit = 250
   let done = false
+  let listError = null
 
   while (!done) {
     const url = `${BASE}/bill/${congress}?offset=${offset}&limit=${limit}&sort=updateDate+desc&format=json`
@@ -297,7 +323,8 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
     totalCalls++
 
     if (!resp.ok) {
-      console.error(`[sync:congress] API error ${resp.status} at offset ${offset}`)
+      listError = new Error(`Congress.gov bill list: HTTP ${resp.status} at offset ${offset} (congress ${congress})`)
+      console.error(`[sync:congress] ${listError.message}`)
       break
     }
 
@@ -378,6 +405,7 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
 
   // Text and summary phases below aren't scoped to one Congress, so a second
   // pass in the same run only needs the list above.
+  if (metadataOnly && listError) throw listError
   if (metadataOnly) return { synced: totalSynced, calls: totalCalls }
 
   // Phase 2: Fetch text for bills that don't have it yet
@@ -529,6 +557,7 @@ async function syncCongressGov(supabase, congressApiKey, options = {}) {
   }
 
   console.log(`[sync:congress] Done: ${totalSynced} bills synced, ${totalCalls} API calls`)
+  if (listError) throw listError
   return { synced: totalSynced, calls: totalCalls }
 }
 
@@ -1362,9 +1391,12 @@ async function runDailySync(supabase, config) {
   console.log('[sync] ═══════════════════════════════════════════════')
 
   // Phase 1: Federal metadata + text (Congress.gov — unlimited)
+  // A failed list page leaves { error } here; server.js then records the run as
+  // an error, so the next night starts from before it.
   if (congressApiKey) {
+    const since = await congressSyncSince(supabase)
     try {
-      results.congress = await timed('congress', syncCongressGov(supabase, congressApiKey, congress ? { congress } : {}))
+      results.congress = await timed('congress', syncCongressGov(supabase, congressApiKey, congress ? { since, congress } : { since }))
     } catch (err) {
       console.error('[sync] Congress.gov sync failed:', err.message)
       results.congress = { error: err.message }
@@ -1374,7 +1406,7 @@ async function runDailySync(supabase, config) {
     // and listing only the new Congress would never revisit them.
     if (previousCongress) {
       try {
-        results.previousCongress = await timed('previousCongress', syncCongressGov(supabase, congressApiKey, { congress: previousCongress, metadataOnly: true }))
+        results.previousCongress = await timed('previousCongress', syncCongressGov(supabase, congressApiKey, { since, congress: previousCongress, metadataOnly: true }))
       } catch (err) {
         console.error('[sync] Previous-Congress sync failed:', err.message)
         results.previousCongress = { error: err.message }
@@ -1481,6 +1513,7 @@ async function runBackfill(supabase, config) {
   if (congressApiKey) {
     const sixMonthsAgo = new Date(Date.now() - 180 * 86400000).toISOString().slice(0, 10)
     await syncCongressGov(supabase, congressApiKey, { since: sixMonthsAgo, ...(config.congress ? { congress: config.congress } : {}) })
+      .catch(err => console.error('[backfill] Congress.gov list incomplete:', err.message))
   }
 
   // Backfill state bills (last 30 days — limited by daily quota)
@@ -3345,6 +3378,7 @@ export {
   runDailySync,
   runBackfill,
   syncCongressGov,
+  congressSyncSince,
   syncOpenStates,
   syncLegiScanTexts,
   syncLegiScanCatalog,
