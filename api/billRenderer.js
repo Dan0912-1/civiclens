@@ -28,6 +28,7 @@
 
 import { ordinal } from '../src/lib/ordinal.js'
 import { SITE_URL } from './seoConfig.js'
+import { cleanSummaryText } from '../src/lib/billSummary.js'
 import { deriveStage } from './billStatus.js'
 import { stageDisplayLabel, endedCongressStatus, amendedStage, amendedStageSentence } from '../src/lib/billStage.js'
 import { resolveSummary } from './crsFreshness.js'
@@ -126,7 +127,7 @@ export function renderBillHtml({ congress, type, number, bill }) {
 
   // `summary` is set by lookupFederalBill: never a CRS summary of replaced
   // text (api/crsFreshness.js). Rows built without it fall back to the check.
-  const summary = String(bill?.summary ?? resolveSummary({ crsSummary: bill?.crs_summary, description: bill?.description, text: bill?.full_text, billType: type }).summary).trim()
+  const summary = cleanSummaryText(bill?.summary ?? resolveSummary({ crsSummary: bill?.crs_summary, description: bill?.description, text: bill?.full_text, billType: type }).summary)
   // Same stage as the app shows (api/billStatus.js), not the raw stored one.
   // Outside our table there is no stored stage, so with no latest action
   // either, nothing is known: defaulting to "introduced" would call an old law
@@ -330,7 +331,7 @@ export function renderStateBillHtml({ state, session, type, number, row }) {
   const titleText = rawTitle ? `${longLabel}: ${clamp(rawTitle, 60)}` : longLabel
   const pageTitle = `${titleText} | CapitolKey`
 
-  const summary = (row?.crs_summary || row?.description || '').trim()
+  const summary = cleanSummaryText(row?.crs_summary || row?.description)
   const { label: stageLabel, note: stageNote } = row
     ? statusLines(deriveStage({ storedStage: row.status_stage, lastAction: row.latest_action, originChamber: row.origin_chamber || type, state: code }), row)
     : { label: '', note: null }

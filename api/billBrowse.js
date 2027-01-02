@@ -18,6 +18,7 @@ import { US_STATE_NAMES, stateBillPath, sessionPhrase } from './stateBills.js'
 import { deriveStage } from './billStatus.js'
 import { dropTwinRows } from './billSync.js'
 import { ordinal } from '../src/lib/ordinal.js'
+import { cleanSummaryText } from '../src/lib/billSummary.js'
 import { stageDisplayLabel, endedCongressStatus } from '../src/lib/billStage.js'
 
 export const BROWSE_PAGE_SIZE = 24
@@ -136,7 +137,8 @@ export function buildBillView(row, explainer) {
   const ended = isFederal
     ? endedCongressStatus({ congress: parseInt(row.congress_bill_id, 10), type: row.bill_type, stage, textVersion: row.text_version, latestAction: row.latest_action })
     : null
-  const summarySrc = (explainer?.summary || row.crs_summary || row.description || '').trim()
+  // Official summaries carry HTML entities ("to&nbsp;use"), and cards print text as is.
+  const summarySrc = cleanSummaryText(explainer?.summary || row.crs_summary || row.description)
   // State rows often repeat the title as the description; don't show it twice.
   const summary = summarySrc && summarySrc.toLowerCase() !== title.toLowerCase()
     ? clampText(summarySrc, 240)

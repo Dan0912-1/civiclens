@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import express from 'express'
 import { registerBillRenderRoutes, createFederalBillCheck } from '../api/billRenderer.js'
 import { registerTopicRoutes } from '../api/topics.js'
+import { buildBillView } from '../api/billBrowse.js'
 
 let passed = 0
 const realError = console.error
@@ -80,6 +81,14 @@ await test('federal: no latest action means no status line', async () => {
 await test('federal: a stored bill stays indexable', async () => {
   const r = await get('/render/bill/119/hr/1', { supabase: db({ data: row, error: null }), congress: missing })
   assert.doesNotMatch(r.html, /noindex/); assert.match(r.html, /Status: /)
+})
+await test('entities in summaries are decoded on crawler pages and topic cards', async () => {
+  const description = '<p>Lets agencies&nbsp;use funds.</p>'
+  const fed = await get('/render/bill/119/hr/1', { supabase: db({ data: { ...row, description }, error: null }), congress: missing })
+  const st = await get('/render/states/ct/2026/hb/5477', { supabase: db({ data: [{ jurisdiction: 'CT', bill_type: 'hb', bill_number: 5477, session: '2026', title: 'T', description }], error: null }) })
+  for (const { html } of [fed, st]) { assert.match(html, /Lets agencies use funds\./); assert.doesNotMatch(html, /nbsp/) }
+  const card = buildBillView({ ...row, jurisdiction: 'US', congress_bill_id: '119-hr-1', description })
+  assert.equal(card.summary, 'Lets agencies use funds.')
 })
 for (const [what, congress] of [
   ['a 500', () => json(500, {})],
