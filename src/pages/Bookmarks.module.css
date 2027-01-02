@@ -186,6 +186,15 @@
   margin-top: 2px;
 }
 
+/* Why a switch went back to off. */
+.notifNote {
+  font-family: var(--font-body);
+  color: var(--navy);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  margin-top: var(--space-2);
+}
+
 .toggle {
   position: relative;
   width: 44px;

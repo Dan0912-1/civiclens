@@ -4,12 +4,23 @@ import { useAuth } from '../context/AuthContext'
 import { getBookmarks, removeBookmark, getNotificationPrefs, setNotificationPrefs } from '../lib/userProfile'
 import { useToast } from '../context/ToastContext'
 import { supabase, getSessionSafe } from '../lib/supabase'
+import { initPushNotifications, pushPermissionState } from '../lib/pushNotifications'
 import usePullToRefresh from '../hooks/usePullToRefresh'
 import BillCard from '../components/BillCard.jsx'
 import AuthModal from '../components/AuthModal.jsx'
 import Icon from '../components/ui/Icon.jsx'
 import styles from './Bookmarks.module.css'
 import { stageDisplayLabel, endedCongressStatus } from '../lib/billStage'
+
+// "iPhone", "iPad" or "phone", for messages that send someone to Settings.
+function deviceName() {
+  const ua = typeof navigator === 'undefined' ? '' : navigator.userAgent
+  if (/iPad/.test(ua)) return 'iPad'
+  if (/iPhone/.test(ua)) return 'iPhone'
+  return 'phone'
+}
+const pushBlockedNote = () =>
+  `Notifications are turned off for CapitolKey on this ${deviceName()}. Open Settings, then Notifications, then CapitolKey, allow them, and switch this on again.`
 
 function isNativePlatform() {
   try {
@@ -71,7 +82,10 @@ export default function Bookmarks() {
   const [loading, setLoading] = useState(true)
   const [showAuth, setShowAuth] = useState(false)
   const [emailNotif, setEmailNotif] = useState(false)
-  const [pushNotif, setPushNotif] = useState(true)
+  const [pushNotif, setPushNotif] = useState(false)
+  // Why the push switch went back to off (blocked on the device, or the
+  // device could not be registered).
+  const [pushNote, setPushNote] = useState('')
   const [isNative] = useState(isNativePlatform)
 
   const refreshBookmarks = useCallback(async () => {
@@ -96,9 +110,14 @@ export default function Bookmarks() {
     if (supabase) {
       getSessionSafe().then((session) => {
         if (session?.access_token) {
-          getNotificationPrefs(session.access_token).then(prefs => {
+          getNotificationPrefs(session.access_token).then(async prefs => {
             setEmailNotif(prefs.email_notifications ?? false)
-            setPushNotif(prefs.push_notifications ?? true)
+            // The switch is about this device: it reads On only when the
+            // account has push on and this device allows notifications.
+            const wantsPush = prefs.push_notifications ?? false
+            const permission = wantsPush ? await pushPermissionState() : 'unavailable'
+            setPushNotif(wantsPush && (permission === 'granted' || permission === 'unavailable'))
+            if (wantsPush && permission === 'denied') setPushNote(pushBlockedNote())
           })
         }
       })
@@ -123,8 +142,23 @@ export default function Bookmarks() {
   async function togglePushNotif() {
     const next = !pushNotif
     setPushNotif(next)
+    setPushNote('')
     if (supabase) {
       const session = await getSessionSafe()
+      if (next && user && session?.access_token) {
+        // The switch is the opt-in, so turning it on first asks the device
+        // for permission and registers it. If that doesn't work the switch
+        // goes back to off and says why: it must never read On while no
+        // notification can arrive.
+        const result = await initPushNotifications(user.id, session.access_token).catch(() => 'failed')
+        if (result === 'blocked' || result === 'failed') {
+          setPushNotif(false)
+          setPushNote(result === 'blocked'
+            ? pushBlockedNote()
+            : 'This device could not be registered for notifications. Check your connection and try again.')
+          return
+        }
+      }
       const ok = session?.access_token
         ? await setNotificationPrefs(session.access_token, { push_notifications: next })
         : false
@@ -204,12 +238,15 @@ export default function Bookmarks() {
             <div>
               <div className={styles.notifLabel}>Push notifications</div>
               <div className={styles.notifDesc}>Get push alerts on your phone when a saved bill changes status</div>
+              {pushNote && <div className={styles.notifNote} role="alert">{pushNote}</div>}
             </div>
             <button
               className={styles.toggle}
               data-on={pushNotif}
               onClick={togglePushNotif}
-              aria-label={pushNotif ? 'Disable push notifications' : 'Enable push notifications'}
+              role="switch"
+              aria-checked={pushNotif}
+              aria-label="Push notifications"
             >
               <div className={styles.toggleKnob} />
             </button>

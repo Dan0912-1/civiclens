@@ -43,6 +43,11 @@ export function optedInToEmail(profile) {
   return profile?.email_notifications === true
 }
 
+/** Same rule for push: a registered device token is not a yes. */
+export function optedInToPush(profile) {
+  return profile?.push_notifications === true
+}
+
 function savedBill(bookmark) {
   return bookmark?.bill_data?.bill || bookmark?.bill_data || {}
 }

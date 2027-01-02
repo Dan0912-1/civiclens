@@ -2,7 +2,7 @@
 // Which saved federal bills the daily job announces (api/bookmarkUpdates.js).
 // A wrong or repeated notification is worse than a missed one.
 import assert from 'node:assert/strict'
-import { decideBookmarkUpdate, federalBookmarkRef, checkFederalBookmarks, NOTIFY_MAX_AGE_DAYS, legiscanLatestAction, isRecentAction, optedInToEmail } from '../api/bookmarkUpdates.js'
+import { decideBookmarkUpdate, federalBookmarkRef, checkFederalBookmarks, NOTIFY_MAX_AGE_DAYS, legiscanLatestAction, isRecentAction, optedInToEmail, optedInToPush } from '../api/bookmarkUpdates.js'
 import { billUpdateEmail } from '../api/emailTemplates.js'
 
 const NOW = Date.UTC(2026, 11, 10, 8) // the job's hour, 119th Congress in session
@@ -177,6 +177,12 @@ const run = (db, bookmarks) => checkFederalBookmarks(db, bookmarks.map(b => ({ .
 assert.equal(optedInToEmail({ email_notifications: true }), true)
 for (const profile of [{ email_notifications: false }, { email_notifications: null }, {}, null, undefined, { email_notifications: 'true' }]) {
   assert.equal(optedInToEmail(profile), false)
+}
+
+// Push is opt-in too. A failed profile read leaves the profile null.
+assert.equal(optedInToPush({ push_notifications: true }), true)
+for (const profile of [{ push_notifications: false }, { push_notifications: null }, {}, null, undefined, { push_notifications: 'true' }]) {
+  assert.equal(optedInToPush(profile), false)
 }
 
 console.log('bookmark-updates: all assertions passed')
