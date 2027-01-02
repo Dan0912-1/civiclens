@@ -2759,6 +2759,7 @@ function createTextRun() {
     jurisdiction: null,         // of the bill being fetched
     hostFailures: new Map(),    // host → connection failures in a row
     deadStates: new Set(),      // jurisdictions whose bills point at a dead host
+    unreachable: new Map(),     // jurisdiction → { host, reason, skipped }, for the job's stats
     restSpent: false,           // Open States REST has answered 429
     restSpentStates: new Set(), // jurisdictions that need REST
   }
@@ -2766,7 +2767,7 @@ function createTextRun() {
 
 // Count a fetch that got no usable response from the host (timeout, refused,
 // reset). A host that answers, even with an error, starts again from zero.
-function noteHostResult(run, host, reachable) {
+function noteHostResult(run, host, reachable, reason = '') {
   if (!run || !host) return
   if (reachable) {
     run.hostFailures.delete(host)
@@ -2776,7 +2777,15 @@ function noteHostResult(run, host, reachable) {
   run.hostFailures.set(host, failures)
   if (failures === DEAD_HOST_FAILURES) {
     run.deadStates.add(run.jurisdiction)
+    noteUnreachable(run, host, reason)
     console.log(`[fetchBillText] ${host} unreachable ${failures} times in a row; not trying it again this run`)
+  }
+}
+
+// The first host seen down for a state is the one reported.
+function noteUnreachable(run, host, reason) {
+  if (!run.unreachable.has(run.jurisdiction)) {
+    run.unreachable.set(run.jurisdiction, { host, reason, skipped: 0 })
   }
 }
 
@@ -2805,6 +2814,9 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
   try { host = new URL(url).host } catch { /* malformed link; fetch below fails */ }
   if (run?.hostFailures.get(host) >= DEAD_HOST_FAILURES) {
     run.deadStates.add(run.jurisdiction)
+    // Another state may have found this host down; report its reason here too.
+    const seen = [...run.unreachable.values()].find(u => u.host === host)
+    noteUnreachable(run, host, seen?.reason || 'unreachable earlier this run')
     if (diag) diag.last = `skipped ${host} (unreachable this run)`
     return null
   }
@@ -2845,7 +2857,7 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
   } catch (err) {
     if (!isCertError(err)) {
       // A link fetch can't open at all (ftp:) says nothing about the host.
-      if (/^https?:/i.test(url)) noteHostResult(run, host, false)
+      if (/^https?:/i.test(url)) noteHostResult(run, host, false, err.cause?.code || err.name || 'fetch failed')
       console.error(`[fetchBillText] ${format.toUpperCase()} fetch failed: ${err.message} (${err.cause?.code || 'no-cause'})`)
       if (diag) diag.last = `${err.cause?.code || err.name || 'fetch failed'} ${host}`
       return null
@@ -2860,7 +2872,7 @@ async function fetchAndExtract(url, format, diag = null, run = null) {
       noteHostResult(run, host, true)
     } catch (innerErr) {
       // fetchInsecure also rejects on answers it can't use; those aren't outages.
-      noteHostResult(run, host, /^HTTP \d|^response too large/.test(innerErr.message))
+      noteHostResult(run, host, /^HTTP \d|^response too large/.test(innerErr.message), innerErr.message.slice(0, 60))
       console.error(`[fetchBillText] ${format.toUpperCase()} loose-TLS fallback failed: ${innerErr.message}`)
       return null
     }
@@ -3244,8 +3256,12 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
     if (rateLimited && usesOpenStates) continue
     const deadHost = run.deadStates.has(bill.jurisdiction)
     if (deadHost || (usesOpenStates && run.restSpentStates.has(bill.jurisdiction))) {
-      if (deadHost) skippedDeadHost++
-      else skippedRestSpent++
+      if (deadHost) {
+        skippedDeadHost++
+        const down = run.unreachable.get(bill.jurisdiction) || { host: '', reason: '', skipped: 0 }
+        down.skipped++
+        run.unreachable.set(bill.jurisdiction, down)
+      } else skippedRestSpent++
       if (!loggedSkips.has(bill.jurisdiction)) {
         loggedSkips.add(bill.jurisdiction)
         console.log(`[backfill:text] Skipping the rest of ${bill.jurisdiction} this run (${deadHost ? 'host unreachable' : 'needs REST, quota spent'})`)
@@ -3276,7 +3292,13 @@ async function backfillStateTexts(supabase, apiKey, options = {}) {
   }
 
   console.log(`[backfill:text] Done: ${synced - fromTwin}/${attempted} texts fetched, ${fromTwin} copied from another row, ${calls} API calls, skipped ${skippedDeadHost} (dead host) + ${skippedRestSpent} (REST spent)${rateLimited ? ' (rate-limited)' : ''}`)
-  return { synced, fromTwin, calls, rateLimited, skippedDeadHost, skippedRestSpent, stoppedForTime }
+  const unreachable = [...run.unreachable]
+    .map(([state, u]) => ({ state, ...u }))
+    .sort((a, b) => b.skipped - a.skipped || a.state.localeCompare(b.state))
+  if (unreachable.length) {
+    console.log(`[backfill:text] Unreachable tonight: ${unreachable.map(u => `${u.state} (${u.host}, ${u.reason}, ${u.skipped} skipped)`).join('; ')}`)
+  }
+  return { synced, fromTwin, calls, rateLimited, skippedDeadHost, skippedRestSpent, stoppedForTime, unreachable }
 }
 
 // ─── Federal text refresh: catch amendments ─────────────────────────────────

@@ -118,12 +118,30 @@ const backfill = (rows, options = {}) => backfillStateTexts(fakeDb(rows), 'test-
   assert.match(rows[1].text_fetch_last_error, /skipped dead\.test \(unreachable this run\)/)
   assert.ok(rows.slice(2, 10).every(untouched))
   assert.ok(rows.slice(10).every(b => b.full_text?.includes('Be it enacted')))
-  assert.deepEqual(r, { synced: 3, fromTwin: 0, calls: 5, rateLimited: false, skippedDeadHost: 8, skippedRestSpent: 0, stoppedForTime: false })
+  assert.deepEqual(r, { synced: 3, fromTwin: 0, calls: 5, rateLimited: false, skippedDeadHost: 8, skippedRestSpent: 0, stoppedForTime: false, unreachable: [{ state: 'ZA', host: 'dead.test', reason: 'UND_ERR_CONNECT_TIMEOUT', skipped: 8 }] })
 
   // Nothing is remembered between runs.
   const again = stubFetch({ rows, links: byState, hosts: HOSTS })
   await backfill(rows)
   assert.equal(again.host['dead.test'], 3)
+}
+
+// Two states on one dead host are both reported, most skipped first. No dead
+// host, nothing reported.
+{
+  const rows = [...bills('ZA', 5), ...bills('ZC', 7)]
+  stubFetch({ rows, links: () => [html('dead.test')], hosts: HOSTS })
+  const r = await backfill(rows)
+  assert.deepEqual(r.unreachable.map(u => [u.state, u.host, u.reason]), [
+    ['ZC', 'dead.test', 'UND_ERR_CONNECT_TIMEOUT'],
+    ['ZA', 'dead.test', 'UND_ERR_CONNECT_TIMEOUT'],
+  ])
+  assert.equal(r.unreachable.reduce((n, u) => n + u.skipped, 0), r.skippedDeadHost)
+  assert.deepEqual(r.unreachable.map(u => u.skipped), [6, 3])
+
+  const fine = bills('ZB', 3)
+  stubFetch({ rows: fine, links: byState, hosts: HOSTS })
+  assert.deepEqual((await backfill(fine)).unreachable, [])
 }
 
 // Skipped bills don't use up the limit; tried ones do.
@@ -187,8 +205,10 @@ const backfill = (rows, options = {}) => backfillStateTexts(fakeDb(rows), 'test-
   await new Promise(ok => server.close(ok))
   rows = bills('ZA', 4)
   calls = stubFetch({ rows, links, hosts: { [host]: certError } })
-  await backfill(rows)
+  const r = await backfill(rows)
   assert.equal(calls.host[host], 3)
+  assert.deepEqual(r.unreachable.map(u => [u.state, u.host]), [['ZA', host]])
+  assert.match(r.unreachable[0].reason, /ECONNREFUSED/)
 }
 
 // REST 429: no second REST call, no strike, and states that need REST are skipped.
