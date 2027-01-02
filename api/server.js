@@ -40,6 +40,7 @@ import {
   createAskTimings, formatServerTiming, formatAskTimingLog, settleWithin,
 } from './askLatency.js'
 import { verifyAccessToken } from './authVerify.js'
+import { catchAsyncErrors, answerWithError } from './asyncRoutes.js'
 import { registerSitemapRoutes } from './sitemap.js'
 import { registerBillRenderRoutes, createFederalBillCheck } from './billRenderer.js'
 import { registerTopicRoutes } from './topics.js'
@@ -265,6 +266,7 @@ function validatePersonalizeShape(parsed) {
 }
 
 const app = express()
+catchAsyncErrors(app)
 
 // Trust Railway's reverse proxy so express-rate-limit reads the real client IP
 app.set('trust proxy', 1)
@@ -309,7 +311,8 @@ app.use(compression())
 // _localText per bill from /api/legislation) tripped 413s. Clients now strip
 // _localText before posting to /personalize-batch (see stripBillForPersonalize),
 // but the higher ceiling absorbs any caller that hasn't been updated.
-app.use(express.json({ limit: '8mb' }))
+// Nothing of ours sends compressed bodies, so they're refused (415), not unpacked.
+app.use(express.json({ limit: '8mb', inflate: false }))
 
 // LegiScan calls made from here on belong to a visitor's request, and count
 // toward the visitors' daily allowance (legiscanClient.js).
@@ -1508,7 +1511,7 @@ function validateLegislationBody(body) {
   if (age && !isValidAge(age)) errors.push('Invalid age')
   if (body.state && !US_STATES.includes(body.state)) errors.push('Invalid state')
   if (body.interests && !Array.isArray(body.interests)) errors.push('Interests must be an array')
-  if (body.interests?.some(i => !VALID_INTERESTS.includes(i))) errors.push('Invalid interest value')
+  else if (body.interests && body.interests.some(i => !VALID_INTERESTS.includes(i))) errors.push('Invalid interest value')
   return errors
 }
 
@@ -1577,7 +1580,10 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
   const valErrors = validateLegislationBody(req.body)
   if (valErrors.length) return res.status(400).json({ error: valErrors.join(', ') })
 
-  const { interests = [], age, grade, state, interactionSummary, subInterests = [], career = '' } = req.body
+  const { age, grade, state, interactionSummary } = req.body
+  const interests = req.body.interests || []
+  const subInterests = Array.isArray(req.body.subInterests) ? req.body.subInterests : []
+  const career = typeof req.body.career === 'string' ? req.body.career : ''
   const profileAge = age ?? grade ?? ''
 
   // ── Optional auth: enables server-side interaction scoring ──
@@ -1898,7 +1904,7 @@ app.post('/api/legislation', legislationLimiter, async (req, res) => {
 // when we store it; keywords go to LegiScan, with our table as the fallback
 // when it finds nothing or is unavailable.
 app.get('/api/search', legislationLimiter, async (req, res) => {
-  const q = (req.query.q || '').trim()
+  const q = String(req.query.q || '').trim()
   if (!q || q.length < 2) return res.status(400).json({ error: 'Search query must be at least 2 characters' })
   if (q.length > 200) return res.status(400).json({ error: 'Search query must be under 200 characters' })
 
@@ -3634,7 +3640,8 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
 // ─── Batch personalization endpoint ─────────────────────────────────────────
 // Personalizes multiple bills in a single request, parallelizing all Claude calls.
 app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
-  const { bills, profile } = req.body
+  const { profile } = req.body
+  let { bills } = req.body
   if (!Array.isArray(bills) || !bills.length || !profile) {
     return res.status(400).json({ error: 'bills (array) and profile are required' })
   }
@@ -3651,6 +3658,7 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
       return res.status(400).json({ error: 'each bill must include type and number' })
     }
   }
+  bills = bills.map(b => ({ ...b, type: String(b.type) }))
 
   const norm = normalizeProfile(profile)
   // For the logs only: the reader's group before interests are narrowed per bill.
@@ -9692,6 +9700,7 @@ app.get('/api/admin/quota', requireAdmin, async (req, res) => {
 // Sentry and re-throws so any following error middleware still runs.
 // Safe to register even when SENTRY_DSN is unset — Sentry is inert then.
 Sentry.setupExpressErrorHandler(app)
+app.use(answerWithError)
 
 const PORT = process.env.PORT || 3001
 const server = app.listen(PORT, '0.0.0.0', async () => {
