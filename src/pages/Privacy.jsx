@@ -9,7 +9,7 @@ export default function Privacy() {
 
         <div className={styles.hero}>
           <h1>Privacy Policy</h1>
-          <p>Last updated: January 1, 2027</p>
+          <p>Last updated: January 2, 2027</p>
         </div>
 
         <div className={styles.section}>
@@ -87,6 +87,12 @@ export default function Privacy() {
             <li><strong>Vercel</strong>: hosts the website, and provides Vercel Web Analytics and Speed Insights, which measure page views and page loading speed</li>
             <li><strong>Railway</strong>: hosts our server, which processes the requests the app sends</li>
           </ul>
+          <p>
+            Google Analytics and PostHog do not start if your browser sends a
+            Global Privacy Control or Do Not Track signal, or after someone on
+            the device enters an age under 13. We do not send either of them
+            classroom join codes.
+          </p>
           <p>
             These services may process limited data as necessary to provide their
             functionality. Each operates under its own privacy policy.

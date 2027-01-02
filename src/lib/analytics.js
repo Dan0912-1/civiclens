@@ -19,6 +19,8 @@
 // The Measurement ID is a public value — it ships in the client regardless — so
 // hardcoding it is fine. VITE_GA_MEASUREMENT_ID can override it if needed.
 
+import { analyticsOptedOut, hasJoinCode, isAgeLocked } from './analyticsPrivacy.js'
+
 const MEASUREMENT_ID = import.meta.env.VITE_GA_MEASUREMENT_ID || 'G-9ZVHT046KN'
 
 // Only the live website reports into the web stream.
@@ -28,7 +30,12 @@ export function initAnalytics() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return
   if (!TRACKED_HOSTS.has(window.location.hostname)) return
   if (window.__gaInitialized) return
+  if (analyticsOptedOut()) return
+  // gtag reads the address bar itself and takes no hook to rewrite it, so a
+  // visit that arrives on a join code is not measured at all.
+  if (hasJoinCode(window.location.href)) return
   window.__gaInitialized = true
+  disableOnJoinCodes()
 
   const script = document.createElement('script')
   script.async = true
@@ -44,5 +51,30 @@ export function initAnalytics() {
   }
   window.gtag = gtag
   gtag('js', new Date())
-  gtag('config', MEASUREMENT_ID)
+  gtag('config', MEASUREMENT_ID, {
+    allow_google_signals: false,
+    allow_ad_personalization_signals: false,
+    ...(hasJoinCode(document.referrer) && { page_referrer: window.location.origin }),
+  })
+}
+
+// `ga-disable-<id>` is gtag's own off switch, read as it sends. It stays on
+// once the app has shown a join code, because the next page view would carry
+// that address as its referrer.
+function disableOnJoinCodes() {
+  let seen = false
+  const check = () => { seen = seen || hasJoinCode(window.location.href) }
+  // Wrapped before gtag loads, so the switch is set before gtag sees the change.
+  for (const name of ['pushState', 'replaceState']) {
+    const original = window.history[name]
+    window.history[name] = function (...args) {
+      const result = original.apply(this, args)
+      check()
+      return result
+    }
+  }
+  window.addEventListener('popstate', check)
+  Object.defineProperty(window, `ga-disable-${MEASUREMENT_ID}`, {
+    get: () => { check(); return seen || isAgeLocked() },
+  })
 }

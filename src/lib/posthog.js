@@ -29,6 +29,8 @@
 //      like /ingest/e/ fell through to the SPA index.html and 405'd every
 //      event — so we send directly instead.
 
+import { analyticsOptedOut, isAgeLocked, redactJoinCodes } from './analyticsPrivacy.js'
+
 const TRACKED_HOSTS = new Set(['capitolkey.org', 'www.capitolkey.org'])
 
 // Set once the lazy import resolves. Capture calls before then no-op rather
@@ -42,6 +44,7 @@ export function initPostHog() {
   if (!key) return
   if (!TRACKED_HOSTS.has(window.location.hostname)) return
   if (window.__phInitialized) return
+  if (analyticsOptedOut()) return
   window.__phInitialized = true
 
   import('posthog-js')
@@ -59,6 +62,13 @@ export function initPostHog() {
         // Belt-and-suspenders: recording is disabled above, but if it is ever
         // enabled, mask every input so student text is never captured.
         session_recording: { maskAllInputs: true },
+        // Every event passes through here, including the addresses and
+        // referrers PostHog adds by itself. Returning null drops the event,
+        // for an age lock set after PostHog started.
+        before_send: (event) => (event && !isAgeLocked() ? redactJoinCodes(event) : null),
+        // The feature flag request carries addresses that skip before_send,
+        // and the app uses no flags.
+        advanced_disable_flags: true,
       })
       ph = posthog
     })
