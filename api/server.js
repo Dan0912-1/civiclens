@@ -31,7 +31,7 @@ import { deriveStage, stageBadge, alignOutcomeDates, isEnactedAction, stageToWri
 import { createCrsResolver } from './crsFreshness.js'
 import { deduplicateCompanionBills } from './companionBills.js'
 import { FEED_TOPICS_MAX_WORDS, buildFeedProfile, feedBillTopics, feedCacheKey, feedReaderBlock, feedReaderHash } from './feedExplanations.js'
-import { findOverreach, overreachCorrection, overreachLabel, repairOverreach } from './personalizeGuards.js'
+import { findOverreach, limitRelevance, overreachCorrection, overreachLabel, repairOverreach } from './personalizeGuards.js'
 import { loadPDFParse } from './pdfLoader.js'
 import {
   ASK_TOTAL_DEADLINE_MS, ASK_GROQ_TIMEOUT_MS, ASK_MAX_ATTEMPTS, ASK_LIVE_TEXT_TIMEOUT_MS,
@@ -2868,58 +2868,6 @@ OUTPUT — return ONLY this JSON, nothing else:
   ]
 }`
 
-// ─── Relevance post-processing ────────────────────────────────────────────
-// The Groq model (originally Qwen3, now gpt-oss-120b) tends to over-rate relevance on bills with no real connection
-// to the student. This function only pulls DOWN clearly inflated scores —
-// it never touches scores where a reasonable connection exists.
-function adjustRelevance(parsed, profile) {
-  const raw = Number(parsed.relevance)
-  if (isNaN(raw) || raw <= 3) return // already low — trust it
-
-  const tag = (parsed.topic_tag || 'Other').toLowerCase()
-  const interests = (profile.interests || []).map(i => i.toLowerCase())
-  const hasJob = profile.employment
-    && !['none', 'retired'].includes(profile.employment)
-  const age = parseInt(profile.age ?? profile.grade, 10) || 0
-  const isNearCollegeAge = age >= 16 && age <= 20
-
-  // Direct-connection checks — any of these = trust the LLM score
-  if (hasJob && ['economy', 'housing'].includes(tag)) return
-  if (isNearCollegeAge && tag === 'education') return
-
-  const affinityMap = {
-    education:      ['education', 'teaching', 'college prep', 'stem', 'debate'],
-    healthcare:     ['healthcare', 'biology', 'pre-med', 'sports', 'mental health'],
-    economy:        ['business', 'economics', 'entrepreneurship', 'finance'],
-    environment:    ['environment', 'science', 'agriculture', 'biology'],
-    technology:     ['technology', 'gaming', 'computer science', 'stem', 'engineering', 'social media'],
-    housing:        ['real estate', 'architecture', 'community service'],
-    'civil rights': ['politics', 'debate', 'history', 'social justice'],
-    immigration:    ['languages', 'culture', 'politics', 'debate'],
-    community:      ['community service', 'volunteering', 'politics'],
-    other:          [],
-  }
-  const related = affinityMap[tag] || []
-  const hasInterestMatch = interests.some(i =>
-    related.some(r => i.includes(r) || r.includes(i))
-  )
-  if (hasInterestMatch) return // LLM had a reason — trust it
-
-  // Bill-content keywords that touch a reader of this age no matter what they
-  // put in their profile. The school-shaped list only ever helped teenagers:
-  // an adult reading a Medicare or property-tax bill had no escape hatch here
-  // and got capped at 3 for want of the word "school". Unknown age gets both
-  // lists, since over-capping is the worse failure.
-  const summary = (parsed.summary || '').toLowerCase()
-  const youthKeywords = ['student', 'school', 'minor', 'under 17', 'under 18', 'youth', 'teen', 'college', 'university']
-  const adultKeywords = ['medicare', 'medicaid', 'social security', 'retirement', 'pension', 'mortgage', 'property tax', 'income tax', 'taxpayer', 'health insurance', 'premium', 'prescription', 'child care', 'veteran', 'employer']
-  const universalKeywords = (age && age < 19) ? youthKeywords : [...youthKeywords, ...adultKeywords]
-  if (universalKeywords.some(kw => summary.includes(kw))) return
-
-  // No direct connection found — cap the score
-  parsed.relevance = Math.min(raw, 3)
-}
-
 // Fail-open fallback for when the LLM queue overflows or every retry fails
 // during a classroom onboarding / rate-limit event. Returns a structurally
 // valid analysis built from the bill's CRS summary (or title as last resort)
@@ -3069,11 +3017,15 @@ function buildProfileHashInput(profile) {
 // bill kept being served. The bump retires every v16 entry now instead of
 // after the 30-day TTL.
 //
-// Full bill page only from here on: feed cards have their own version,
+// v18: bills on a topic the reader picked (Economy, Housing, Immigration,
+// Civil Rights) were capped at relevance 3 (limitRelevance), and that score
+// was cached with the explanation.
+//
+// Full bill page only from v17 on: feed cards have their own version,
 // FEED_PROMPT_VERSION in feedExplanations.js. Bump both for a change to the
 // shared system prompt or bill block.
 function promptVersion(_profile) {
-  return 'v17'
+  return 'v18'
 }
 
 // A short tag for the stored text a summary was written against: a hash of
@@ -3584,7 +3536,7 @@ app.post('/api/personalize', personalizeLimiter, async (req, res) => {
             repairOverreach(parsed, overreach)
             console.warn(`[personalize] ${identity}: removed ${overreach.length} overreaching sentence(s)`)
           }
-          adjustRelevance(parsed, profile)
+          limitRelevance(parsed, profile)
           // The model's URLs are untrusted — replace them with links built from
           // this bill's own identity so a state bill can never point a student
           // at an unrelated federal one.
@@ -3880,12 +3832,12 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
           repairOverreach(parsed, overreach)
           console.warn(`[batch] ${billId}: removed ${overreach.length} overreaching sentence(s)`)
         }
-        // Feed path intentionally does NOT run adjustRelevance. The stripped
+        // Feed path intentionally does NOT run limitRelevance. The stripped
         // profile has no employment / family / career signal to adjust against,
         // so the function would just emit a bucket-average "lie" relevance
         // score. Instead we let the LLM's raw score pass through unmodified
         // and feed ranking relies on feed_priority_score (from the nightly
-        // ranker) + this untouched LLM score. adjustRelevance fires only in
+        // ranker) + this untouched LLM score. limitRelevance fires only in
         // /api/personalize when the student taps into the detail view and we
         // have the rich profile to actually personalize against.
         sanitizeCivicActions(parsed, trustedBill, billData?.canonicalUrl || null)

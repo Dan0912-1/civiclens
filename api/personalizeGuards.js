@@ -416,3 +416,60 @@ export function repairOverreach(parsed, found) {
   }
   return parsed
 }
+
+// ─── Relevance post-processing ────────────────────────────────────────────
+// The Groq model (originally Qwen3, now gpt-oss-120b) tends to over-rate relevance on bills with no real connection
+// to the student. This function only pulls DOWN clearly inflated scores —
+// it never touches scores where a reasonable connection exists.
+export function limitRelevance(parsed, profile) {
+  const raw = Number(parsed.relevance)
+  if (isNaN(raw) || raw <= 3) return // already low — trust it
+
+  const tag = (parsed.topic_tag || 'Other').toLowerCase()
+  const interests = (profile.interests || []).map(i => i.toLowerCase())
+  const hasJob = profile.employment
+    && !['none', 'retired'].includes(profile.employment)
+  const age = parseInt(profile.age ?? profile.grade, 10) || 0
+  const isNearCollegeAge = age >= 16 && age <= 20
+
+  // The topic is one the reader picked ("Civil Rights" → civil_rights).
+  if (interests.includes(tag.replace(/\s+/g, '_'))) return
+
+  // Direct-connection checks — any of these = trust the LLM score
+  if (hasJob && ['economy', 'housing'].includes(tag)) return
+  if (isNearCollegeAge && tag === 'education') return
+
+  // Mostly interest names from an older profile form. The check above covers
+  // the current ones.
+  const affinityMap = {
+    education:      ['education', 'teaching', 'college prep', 'stem', 'debate'],
+    healthcare:     ['healthcare', 'biology', 'pre-med', 'sports', 'mental health'],
+    economy:        ['business', 'economics', 'entrepreneurship', 'finance'],
+    environment:    ['environment', 'science', 'agriculture', 'biology'],
+    technology:     ['technology', 'gaming', 'computer science', 'stem', 'engineering', 'social media'],
+    housing:        ['real estate', 'architecture', 'community service'],
+    'civil rights': ['politics', 'debate', 'history', 'social justice'],
+    immigration:    ['languages', 'culture', 'politics', 'debate'],
+    community:      ['community service', 'volunteering', 'politics'],
+    other:          [],
+  }
+  const related = affinityMap[tag] || []
+  const hasInterestMatch = interests.some(i =>
+    related.some(r => i.includes(r) || r.includes(i))
+  )
+  if (hasInterestMatch) return // LLM had a reason — trust it
+
+  // Bill-content keywords that touch a reader of this age no matter what they
+  // put in their profile. The school-shaped list only ever helped teenagers:
+  // an adult reading a Medicare or property-tax bill had no escape hatch here
+  // and got capped at 3 for want of the word "school". Unknown age gets both
+  // lists, since over-capping is the worse failure.
+  const summary = (parsed.summary || '').toLowerCase()
+  const youthKeywords = ['student', 'school', 'minor', 'under 17', 'under 18', 'youth', 'teen', 'college', 'university']
+  const adultKeywords = ['medicare', 'medicaid', 'social security', 'retirement', 'pension', 'mortgage', 'property tax', 'income tax', 'taxpayer', 'health insurance', 'premium', 'prescription', 'child care', 'veteran', 'employer']
+  const universalKeywords = (age && age < 19) ? youthKeywords : [...youthKeywords, ...adultKeywords]
+  if (universalKeywords.some(kw => summary.includes(kw))) return
+
+  // No direct connection found — cap the score
+  parsed.relevance = Math.min(raw, 3)
+}

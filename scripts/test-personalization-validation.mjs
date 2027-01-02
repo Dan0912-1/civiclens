@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { validateFundingClaims } from '../api/personalizationValidation.js'
-import { findOverreach, namesState, overreachCorrection, overreachLabel, relevanceLine, repairOverreach } from '../api/personalizeGuards.js'
+import { findOverreach, limitRelevance, namesState, overreachCorrection, overreachLabel, relevanceLine, repairOverreach } from '../api/personalizeGuards.js'
 
 const allowableUseText = 'Existing education program funds may be used for artificial intelligence literacy and training.'
 
@@ -223,5 +223,22 @@ for (const generic of [
 // A habit or a private well is still a claim.
 assert.deepEqual(assumedIn('Your well would be tested every year.', feedProfile), ['Your well'])
 assert.deepEqual(assumedIn('Since you drink bottled water, the labels would change for you.', feedProfile), ['you drink'])
+
+// ─── Relevance cap ───────────────────────────────────────────────────────────
+const capped = (topic_tag, profile, summary = 'The bill changes a federal rule.') => {
+  const p = { topic_tag, summary, relevance: 8 }
+  limitRelevance(p, profile)
+  return p.relevance
+}
+// A topic the reader picked is never capped, at any age, with no job.
+const TAGS = { education: 'Education', healthcare: 'Healthcare', economy: 'Economy', environment: 'Environment', technology: 'Technology', housing: 'Housing', civil_rights: 'Civil Rights', immigration: 'Immigration', community: 'Community' }
+for (const [interest, tag] of Object.entries(TAGS)) {
+  for (const age of ['15', '30', '']) assert.equal(capped(tag, { age, employment: 'none', interests: [interest] }), 8, `${interest} ${age}`)
+}
+// One they didn't pick still is.
+assert.equal(capped('Immigration', { age: '15', interests: ['housing'] }), 3)
+assert.equal(capped('Other', { age: '30', interests: ['economy'] }), 3)
+assert.equal(capped('Economy', { age: '30', employment: 'full_time', interests: [] }), 8)
+assert.equal(capped('Economy', { age: '30', interests: [] }, 'The bill changes the income tax.'), 8)
 
 console.log('✓ personalization funding-accuracy tests passed')
