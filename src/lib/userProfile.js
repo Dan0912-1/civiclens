@@ -38,6 +38,9 @@ export const PROFILE_READ_FAILED = Symbol('profile-read-failed')
  */
 export async function readProfileRow(userId) {
   if (!supabase) return PROFILE_READ_FAILED
+  // A questionnaire save that is still on its way would lose a race with this
+  // read, and the reader would take the old answers for the current ones.
+  if (pendingSave) await withTimeout(pendingSave, PROFILE_READ_TIMEOUT_MS)
   try {
     // maybeSingle, not single: "no row" is a normal answer here and shouldn't
     // arrive as an error we'd have to pattern-match on.
@@ -105,13 +108,38 @@ export function commitProfile(profile, userId) {
     haptic.success()
     return Promise.resolve({ cloud: null })
   }
-  return saveProfile(userId, profile)
+  const mine = { userId, profile }
+  unsaved = mine
+  const save = saveProfile(userId, profile)
     .then(ok => ok || saveProfile(userId, profile))
     .then(ok => {
       if (ok) haptic.success()
       else console.warn('[profile] could not persist to Supabase; kept in session only')
+      if (ok && unsaved === mine) unsaved = null
+      if (pendingSave === save) pendingSave = null
       return { cloud: ok }
     })
+  pendingSave = save
+  return save
+}
+
+// The questionnaire save in flight, and the answers this tab holds that the
+// account doesn't have yet (the save is still running, or it failed).
+let pendingSave = null
+let unsaved = null
+
+/** This tab's finished questionnaire when the account copy is older, else null. */
+export function unsavedProfile(userId) {
+  return unsaved && unsaved.userId === userId ? unsaved.profile : null
+}
+
+/** Try the account save again for unsavedProfile. Resolves true when it landed. */
+export async function retryUnsavedProfile(userId) {
+  const mine = unsaved
+  if (!mine || mine.userId !== userId) return false
+  const ok = await saveProfile(userId, mine.profile)
+  if (ok && unsaved === mine) unsaved = null
+  return ok
 }
 
 /**

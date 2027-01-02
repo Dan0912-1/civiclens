@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import {
   saveProfile, getBookmarks, addBookmark, removeBookmarks,
   readCachedProfile, cacheProfile, isPersonalizable, getProfileAge,
-  readProfileRow, PROFILE_READ_FAILED,
+  readProfileRow, PROFILE_READ_FAILED, unsavedProfile, retryUnsavedProfile,
 } from '../lib/userProfile'
 import { getApiBase } from '../lib/api'
 import { trackInteraction, computeLocalSummary, getLocalInteractions, syncLocalInteractions } from '../lib/interactions'
@@ -107,6 +107,15 @@ export default function Results() {
           // otherwise leave the page as-is; never write in this state, since
           // the row we can't read may be better than anything we'd send.
           if (cached) setProfile(prev => prev || cached)
+          return
+        }
+        // The questionnaire was just finished in this tab and its account
+        // save hasn't landed (or failed): the account row is the older copy,
+        // so keep this tab's answers and try the save again.
+        const newer = unsavedProfile(user.id)
+        if (newer) {
+          setProfile(prev => prev || newer)
+          retryUnsavedProfile(user.id)
           return
         }
         // A new account's row holds only a name and email; that is not a
