@@ -1099,16 +1099,31 @@ async function lookUpBill(legiscanId, knownHash) {
   return data
 }
 
-// Transform LegiScan search result → frontend bill object
-function transformLegiScanBill(hit, searchTerm = '') {
-  const billNum = hit.bill_number || ''
-  // Parse bill type and number from e.g. "HB2275", "SB123", "HJR45"
+// LegiScan ids are whole numbers, about 2 million so far. Anything else in a
+// request isn't one, and must not cost a call to find out.
+function isLegiscanId(id) {
+  return /^[1-9]\d{0,7}$/.test(String(id ?? ''))
+}
+
+// LegiScan type prefixes → Congress.gov style lowercase types
+const LEGISCAN_FEDERAL_TYPES = { HB: 'hr', SB: 's', HR: 'hres', SR: 'sres', HJR: 'hjres', SJR: 'sjres', HCR: 'hconres', SCR: 'sconres' }
+
+// Type and number from LegiScan's "HB2275", "SB123", "HJR45". number is 0
+// when it has some other form.
+function parseLegiscanBillNumber(billNumber, { federal }) {
+  const billNum = billNumber || ''
   const match = billNum.match(/^([A-Z]+?)(\d+)$/)
   const rawType = match ? match[1] : billNum
-  const number = match ? parseInt(match[2], 10) : 0
-  // Map LegiScan type prefixes to Congress.gov style lowercase types
-  const typeMap = { HB: 'hr', SB: 's', HR: 'hres', SR: 'sres', HJR: 'hjres', SJR: 'sjres', HCR: 'hconres', SCR: 'sconres' }
-  const type = typeMap[rawType] || rawType.toLowerCase()
+  return {
+    rawType,
+    type: (federal && LEGISCAN_FEDERAL_TYPES[rawType]) || rawType.toLowerCase(),
+    number: match ? parseInt(match[2], 10) : 0,
+  }
+}
+
+// Transform LegiScan search result → frontend bill object
+function transformLegiScanBill(hit, searchTerm = '') {
+  const { rawType, type, number } = parseLegiscanBillNumber(hit.bill_number, { federal: true })
 
   // Derive chamber from type prefix
   const chamber = rawType.startsWith('S') ? 'Senate' : 'House'
@@ -1137,17 +1152,14 @@ function transformLegiScanBill(hit, searchTerm = '') {
 
 // Transform a LegiScan state bill (CT, NY, etc.) → frontend bill object
 function transformLegiScanStateBill(hit, searchTerm = '') {
-  const billNum = hit.bill_number || ''
-  const match = billNum.match(/^([A-Z]+?)(\d+)$/)
-  const rawType = match ? match[1] : billNum
-  const number = match ? parseInt(match[2], 10) : 0
+  const { rawType, type, number } = parseLegiscanBillNumber(hit.bill_number, { federal: false })
 
   // '' when the type names no chamber (ME's LD, NE's LB).
   const chamber = chamberFromBillType(rawType, hit.state) || ''
 
   return {
     congress: 0, // Not a federal bill
-    type: rawType.toLowerCase(),
+    type,
     number,
     title: hit.title || '',
     originChamber: chamber,
@@ -2443,7 +2455,7 @@ async function storedBillByLegiscanId(legiscanId) {
 
 app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res) => {
   const { congress, type, number } = req.params
-  const legiscanId = req.query.legiscan_id
+  const legiscanId = isLegiscanId(req.query.legiscan_id) ? String(req.query.legiscan_id) : null
 
   if (legiscanId) {
     const billCacheKey = `bill-detail-ls-${legiscanId}`
@@ -2475,21 +2487,26 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       }
       const b = data.bill
       const isFederal = b.state === 'US'
+      // The page is kept by LegiScan id alone, so its type and number are
+      // LegiScan's too: one wrong address would mislabel it for everyone.
+      const named = parseLegiscanBillNumber(b.bill_number, { federal: isFederal })
+      const billType = named.number ? named.type : type
+      const billNumber = named.number || parseInt(number, 10)
       const billCongress = isFederal ? federalBillCongress(b, congress) : 0
       const sponsors = mapLegiscanSponsors(b)
       // Transform to a shape the frontend expects
       const result = {
         bill: {
           congress: billCongress,
-          type: type,
-          number: parseInt(number, 10),
+          type: billType,
+          number: billNumber,
           title: b.title,
           description: b.description || '',
-          originChamber: originChamberFromType(type),
+          originChamber: originChamberFromType(billType),
           latestAction: { text: b.status_desc || b.last_action || '', actionDate: b.status_date || b.last_action_date || '' },
           url: b.url || '',
           textUrl: isFederal
-            ? (federalTextUrl(billCongress, type, number) || legiscanTextUrl(b))
+            ? (federalTextUrl(billCongress, billType, billNumber) || legiscanTextUrl(b))
             : legiscanTextUrl(b),
           sponsors,
           cosponsors: { count: sponsors.filter(s => !s.isPrimary).length },
@@ -2498,7 +2515,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
           committees: legiscanCommittees(b),
           state: b.state || 'US',
           legiscan_bill_id: b.bill_id,
-          ...transformBillTimeline(b, { originChamber: originChamberFromType(type) }),
+          ...transformBillTimeline(b, { originChamber: originChamberFromType(billType) }),
         },
       }
 
@@ -2509,7 +2526,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       // resolves for them.
       if (!isFederal && supabase && /^[A-Z]{2}$/.test(String(b.state || ''))) {
         try {
-          const row = await resolveStateBillRow(supabase, { state: b.state, type, number, sessionSlug: '' })
+          const row = await resolveStateBillRow(supabase, { state: b.state, type: billType, number: billNumber, sessionSlug: '' })
           if (row && String(row.legiscan_bill_id || '') === String(b.bill_id)) {
             result.bill.session = row.session
             result.bill.canonicalPath = stateBillPath(row)
@@ -2523,7 +2540,7 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
       // the member's party, state and district — LegiScan's federal sponsor
       // rows carry a numeric state_id we can't render.
       if (isFederal) {
-        const meta = await fetchCongressBillMeta(billCongress, type, number)
+        const meta = await fetchCongressBillMeta(billCongress, billType, billNumber)
         if (meta?.sponsors?.length) {
           result.bill.sponsors = meta.sponsors
           result.bill.cosponsors = { count: meta.cosponsorCount }
@@ -2537,14 +2554,16 @@ app.get('/api/bill/:congress/:type/:number', billDetailLimiter, async (req, res)
         if (supabase) {
           try {
             const { data: tv } = await supabase.from('bills').select('text_version')
-              .eq('congress_bill_id', `${billCongress}-${String(type).toLowerCase()}-${number}`).maybeSingle()
+              .eq('congress_bill_id', `${billCongress}-${billType.toLowerCase()}-${billNumber}`).maybeSingle()
             result.bill.textVersion = tv?.text_version || null
           } catch { /* the badge falls back to "Passed both chambers" */ }
         }
-        result.bill.stageNote = endedStatus(result.bill, result.bill.statusStage)?.label || stageBadge(result.bill.statusStage, type, { textVersion: result.bill.textVersion, latestAction: result.bill.latestAction.text }).note || null
+        result.bill.stageNote = endedStatus(result.bill, result.bill.statusStage)?.label || stageBadge(result.bill.statusStage, billType, { textVersion: result.bill.textVersion, latestAction: result.bill.latestAction.text }).note || null
       }
 
-      setCache(billCacheKey, result)
+      // Under the address's own number only when LegiScan's can't be read, and
+      // then not kept for other addresses.
+      if (named.number) setCache(billCacheKey, result)
       res.json(result)
     } catch (err) {
       console.error('LegiScan getBill error:', err.message)
@@ -3770,7 +3789,11 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
 
     // Federal bills: our row, then the text cache, then LegiScan. Comes with
     // the stored title and latest action.
-    const billData = await fetchBillContent(b.bill.congress, b.billType, b.bill.number, b.bill.legiscan_bill_id)
+    // One request names up to 20 bills, so LegiScan is asked only about ones
+    // in our table: invented ids would cost two calls each.
+    const isStored = feedTextTags.get(billIdentityKey(b.bill)) !== '0'
+      && (!b.bill.legiscan_bill_id || isLegiscanId(b.bill.legiscan_bill_id))
+    const billData = await fetchBillContent(b.bill.congress, b.billType, b.bill.number, b.bill.legiscan_bill_id, { allowLegiscan: isStored })
     return { ...b, billData }
   })
 
@@ -4202,7 +4225,7 @@ async function loadQuestionBillData(bill, timings = null) {
   }
   if (!bill.isStateBill) {
     const trace = {}
-    const result = await fetchBillContent(bill.congress, billType, bill.number, bill.legiscan_bill_id, trace)
+    const result = await fetchBillContent(bill.congress, billType, bill.number, bill.legiscan_bill_id, { trace })
     return done(trace.source || 'none', result)
   }
   if (!supabase) return done('none', empty)
@@ -6163,6 +6186,7 @@ async function fetchBillPrecomputes(legiscanBillId, congress, type, number, juri
       textVersion: data?.text_version || '',
       crsSummary: data?.crs_summary || null,
       textTag: textTag(data),
+      congressBillId: data?.congress_bill_id || null,
       meta: exact ? storedBillMeta(data) : null,
     }
   } catch (err) {
@@ -6191,15 +6215,17 @@ function reconcileCrsWithText(result, type, label) {
 
 // `trace`, when given, gets trace.source set to where the text came from
 // (memo, full_text, text_cache or live), for Ask's timing log.
-async function fetchBillContent(congress, type, number, legiscanBillId, trace = null) {
+// `allowLegiscan: false` answers as if LegiScan were down.
+async function fetchBillContent(congress, type, number, legiscanBillId, { trace = null, allowLegiscan = true } = {}) {
   const traced = (source, result) => { if (trace) trace.source = source; return result }
+  if (!isLegiscanId(legiscanBillId)) legiscanBillId = null
   // Normalize cache key: always prefer legiscanId when available to prevent
   // the same bill being cached under two different keys
   const canonicalKey = legiscanBillId ? `bt-ls-${legiscanBillId}` : `bt-${congress}-${type}-${number}`
   const alternateKey = legiscanBillId && congress ? `bt-${congress}-${type}-${number}` : null
 
-  // L1: in-memory (check both canonical and alternate keys)
-  const memCached = getCache(canonicalKey) || (alternateKey && getCache(alternateKey))
+  // L1: in-memory
+  const memCached = getCache(canonicalKey)
   if (memCached) return traced('memo', memCached)
 
   // L2: Supabase persistent (check both keys) + precomputes, all in parallel.
@@ -6212,6 +6238,13 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
     alternateKey ? getBillTextFromSupabase(alternateKey, cacheRead) : Promise.resolve(null),
     fetchBillPrecomputes(legiscanBillId, congress, type, number, 'US'),
   ])
+  // The request names the bill twice, by LegiScan id and by number. What's
+  // filed under the number may be used only if our row says both are the same
+  // bill: otherwise one bill was explained from another's text, and the result
+  // was saved for every reader of the first.
+  const sameBill = !!alternateKey && precomputes.congressBillId === `${congress}-${type}-${number}`
+  const memAlternate = sameBill ? getCache(alternateKey) : null
+  if (memAlternate) return traced('memo', memAlternate)
   // L2a: our own bills table wins over bill_text_cache. The precomputes read
   // already happened in the Promise.all above, so preferring it costs nothing
   // — and it keeps provenance honest: text we scraped ourselves stays
@@ -6237,7 +6270,7 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
     return traced('full_text', result)
   }
 
-  const dbCached = dbCanonical || dbAlternate
+  const dbCached = dbCanonical || (sameBill ? dbAlternate : null)
   if (dbCached && (dbCached.bill_text || dbCached.crs_summary) && !isStaleBillTextCache(dbCached)) {
     const result = {
       text: dbCached.bill_text || null,
@@ -6260,7 +6293,9 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
   // Try to reuse bill data from bill_cache to avoid a redundant getBill call
   let textResult = null
   let fetchFailed = false
-  if (legiscanBillId) {
+  if (!allowLegiscan) {
+    fetchFailed = true
+  } else if (legiscanBillId) {
     // Reads the bill through cachedGetBill, so a changed bill doesn't get the
     // document list of its old version.
     textResult = await fetchBillTextFromLegiScan(legiscanBillId)
@@ -6300,6 +6335,9 @@ async function fetchBillContent(congress, type, number, legiscanBillId, trace = 
     // Some source couldn't be read, so missing text may only be missing now.
     lookupFailed: !!(fetchFailed || textResult?.fetchFailed || precomputes.failed || cacheRead.failed),
   }
+
+  // Not kept: the next lookup of this bill may be allowed to ask LegiScan.
+  if (!allowLegiscan) return traced('none', result)
 
   // Only cache GOOD results. A transient LegiScan failure or a degraded
   // "description only" fallback must NOT pin the bill to an empty/bad
