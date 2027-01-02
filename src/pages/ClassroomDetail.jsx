@@ -6,7 +6,7 @@ import { useToast } from '../context/ToastContext'
 import {
   getClassroomDetail, getAssignments, removeAssignment,
   getClassroomStats, getCompletions, exportClassroomCsv, regenerateCode,
-  updateClassroom, leaveClassroom
+  updateClassroom, leaveClassroom, removeStudent
 } from '../lib/classroom'
 import AssignBillModal from '../components/AssignBillModal.jsx'
 import { syncGoogleGrades, syncSummary } from '../lib/googleClassroom'
@@ -33,6 +33,8 @@ export default function ClassroomDetail() {
   const [completionsData, setCompletionsData] = useState(null)
   const [completionsLoading, setCompletionsLoading] = useState(false)
   const [completionsError, setCompletionsError] = useState('')
+  const [statsError, setStatsError] = useState(false)
+  const [removingId, setRemovingId] = useState(null)
   // Tracks the latest in-flight stats request so that navigating away or
   // reloading the classroom doesn't let an old response stomp the new one
   // (and doesn't trigger a setState-on-unmounted-component warning).
@@ -49,8 +51,9 @@ export default function ClassroomDetail() {
     }
   }, [user, authLoading, id])
 
-  async function loadData() {
-    setLoading(true)
+  // quiet: refresh in place, without swapping the page for the spinner.
+  async function loadData({ quiet = false } = {}) {
+    if (!quiet) setLoading(true)
     setLoadError(null)
     const t = await getToken()
     if (!t) { setLoading(false); setLoadError('Could not sign in. Please sign in again.'); return }
@@ -82,17 +85,8 @@ export default function ClassroomDetail() {
       }
       setLoading(false)
 
-      // Load stats in background for teachers. Abortable so navigating to
-      // another classroom mid-flight doesn't write stale stats over fresh.
-      if (cr?.role === 'teacher') {
-        statsAbortRef.current?.abort()
-        const controller = new AbortController()
-        statsAbortRef.current = controller
-        try {
-          const s = await getClassroomStats(t, id, controller.signal)
-          if (!controller.signal.aborted) setStats(s)
-        } catch { /* aborted or failed silently */ }
-      }
+      // Load stats in background for teachers.
+      if (cr?.role === 'teacher') await loadStats(t)
     } catch (err) {
       if (err?.isAuthError) {
         setLoadError('Your session expired. Please sign in again.')
@@ -100,6 +94,40 @@ export default function ClassroomDetail() {
         setLoadError('Could not load classroom. Check your connection and try again.')
       }
       setLoading(false)
+    }
+  }
+
+  // Abortable so navigating to another classroom mid-flight doesn't write
+  // stale stats over fresh.
+  async function loadStats(token) {
+    statsAbortRef.current?.abort()
+    const controller = new AbortController()
+    statsAbortRef.current = controller
+    setStatsError(false)
+    let s = null
+    try {
+      s = await getClassroomStats(token || await getToken(), id, controller.signal)
+    } catch { /* shown as an error below unless aborted */ }
+    if (controller.signal.aborted) return
+    setStats(s)
+    setStatsError(!s)
+  }
+
+  async function handleRemoveStudent(student) {
+    if (!window.confirm(`Remove ${student.name} from this class? Their completion records for this class are deleted. They can join again with the join code; to stop that, create a new code in Settings.`)) return
+    const t = await getToken()
+    if (!t) return
+    setRemovingId(student.memberId)
+    try {
+      await removeStudent(t, id, student.memberId)
+      setCompletionsData(prev => prev && { ...prev, students: prev.students.filter(s => s.memberId !== student.memberId) })
+      setStats(null)
+      loadCompletions()
+      loadData({ quiet: true })
+    } catch (err) {
+      showToast(err?.message || 'Could not remove student', 'error')
+    } finally {
+      setRemovingId(null)
     }
   }
 
@@ -245,6 +273,9 @@ export default function ClassroomDetail() {
 
   function handleAssigned() {
     setShowAssign(false)
+    // The Students and Dashboard tabs don't include the new bill yet.
+    setCompletionsData(null)
+    setStats(null)
     loadData()
   }
 
@@ -346,7 +377,8 @@ export default function ClassroomDetail() {
               onClick={() => {
                 if (tab !== 'students') haptic.selection()
                 setTab('students')
-                if (!completionsData && !completionsLoading) loadCompletions()
+                // Reload on each visit: students join and assignments change.
+                if (tab !== 'students' && !completionsLoading) loadCompletions()
               }}
             >
               Students
@@ -476,7 +508,7 @@ export default function ClassroomDetail() {
         {/* Students tab (teacher only) */}
         {tab === 'students' && isTeacher && (
           <div className={styles.tabContent}>
-            {completionsLoading ? (
+            {completionsLoading && !completionsData ? (
               <div className={styles.loading}>
                 <div className={styles.spinner} />
                 <span>Loading student data...</span>
@@ -488,9 +520,11 @@ export default function ClassroomDetail() {
               </div>
             ) : !completionsData || completionsData.students.length === 0 ? (
               <p className={styles.emptyState}>No students yet. Share the join code to get started.</p>
-            ) : completionsData.assignments.length === 0 ? (
-              <p className={styles.emptyState}>No assignments yet. Create one from the Assignments tab.</p>
             ) : (
+              <>
+              {completionsData.assignments.length === 0 && (
+                <p className={styles.emptyState}>No assignments yet. Create one from the Assignments tab.</p>
+              )}
               <div className={styles.completionGrid}>
                 <div className={styles.gridScrollWrapper}>
                   <table className={styles.completionTable}>
@@ -512,7 +546,20 @@ export default function ClassroomDetail() {
                     <tbody>
                       {completionsData.students.map(student => (
                         <tr key={student.id} className={styles.studentRow}>
-                          <td className={styles.studentName}>{student.name}</td>
+                          <td className={styles.studentName}>
+                            <div className={styles.studentCell}>
+                              <span>{student.name}</span>
+                              <button
+                                type="button"
+                                className={styles.removeBtn}
+                                disabled={removingId === student.memberId}
+                                onClick={() => handleRemoveStudent(student)}
+                                aria-label={`Remove ${student.name} from this class`}
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </td>
                           {completionsData.assignments.map(a => {
                             const completion = completionsData.completions?.[student.id]?.[a.id]
                             return (
@@ -538,6 +585,7 @@ export default function ClassroomDetail() {
                   </table>
                 </div>
               </div>
+              </>
             )}
           </div>
         )}
@@ -545,7 +593,12 @@ export default function ClassroomDetail() {
         {/* Dashboard tab (teacher only) */}
         {tab === 'dashboard' && isTeacher && (
           <div className={styles.tabContent}>
-            {!stats ? (
+            {statsError ? (
+              <div className={styles.emptyState} role="alert">
+                <p>Could not load class statistics. Check your connection and try again.</p>
+                <button className={styles.back} onClick={() => loadStats()}>Try again</button>
+              </div>
+            ) : !stats ? (
               <div className={styles.loading}>
                 <div className={styles.spinner} />
                 <span>Loading stats...</span>

@@ -84,7 +84,7 @@ import {
   stripReplacedPreamble,
 } from './billQuestions.js'
 import { civicsLinkFor } from './stateLegislatures.js'
-import { assignedBillIds, isTeacherPreview, planCompletionMerge, MIN_STUDENTS_FOR_TOPICS } from './classroomRules.js'
+import { assignedBillIds, isTeacherPreview, planCompletionMerge, MIN_STUDENTS_FOR_TOPICS, isRemovableMember, completionOwner } from './classroomRules.js'
 import { registerBillOgImageRoutes } from './billOgImage.js'
 import { sanitizeCivicActions, federalBillUrl } from './civicLinks.js'
 import { parseBillNumberQuery, narrowSearchHits, searchHasMore, MAX_SEARCH_PAGE, attachStateSessions, compareKeywordHits, chamberFromBillType } from './billSearch.js'
@@ -7701,11 +7701,25 @@ app.post('/api/classroom/join-anon', classroomLimiter, async (req, res) => {
   }
 })
 
+// Completions hang off assignments, not memberships, so removing a member row
+// leaves them behind and they count against a roster that no longer has them.
+async function deleteClassCompletions(classroomId, { column, value }) {
+  const { data: assignments, error: assignmentsErr } = await supabase.from('classroom_assignments')
+    .select('id').eq('classroom_id', classroomId)
+  if (assignmentsErr) throw assignmentsErr
+  const assignmentIds = (assignments || []).map(a => a.id)
+  if (assignmentIds.length === 0) return
+  const { error } = await supabase.from('assignment_completions')
+    .delete().eq(column, value).in('assignment_id', assignmentIds)
+  if (error) throw error
+}
+
 // Leave classroom (student)
 app.delete('/api/classroom/:id/leave', classroomLimiter, async (req, res) => {
   try {
     const user = await requireAuth(req)
     if (!supabase) return res.status(503).json({ error: 'Service unavailable' })
+    await deleteClassCompletions(req.params.id, completionOwner({ user_id: user.id }))
     await supabase.from('classroom_members')
       .delete().eq('classroom_id', req.params.id).eq('user_id', user.id).eq('role', 'student')
     res.json({ left: true })
@@ -7784,6 +7798,36 @@ app.get('/api/classroom/:id/members', classroomLimiter, async (req, res) => {
     if (err.message === 'Not found' || err.message === 'Forbidden') return res.status(err.message === 'Not found' ? 404 : 403).json({ error: err.message })
     console.error('[classroom] members error:', err.message)
     res.status(500).json({ error: 'Failed to list members' })
+  }
+})
+
+// Remove a student (teacher only). memberId is the classroom_members row id,
+// which covers students with and without accounts.
+app.delete('/api/classroom/:id/members/:memberId', classroomLimiter, async (req, res) => {
+  try {
+    const user = await requireClassroomTeacher(req, req.params.id)
+    const { id, memberId } = req.params
+    if (!ANON_ID_RE.test(memberId)) return res.status(404).json({ error: 'Student not found' })
+
+    const { data: member, error: memberErr } = await supabase.from('classroom_members')
+      .select('id, user_id, anonymous_id, role')
+      .eq('id', memberId).eq('classroom_id', id).maybeSingle()
+    if (memberErr) throw memberErr
+    if (!member) return res.status(404).json({ error: 'Student not found' })
+    if (!isRemovableMember(member, user.id)) return res.status(400).json({ error: 'Only students can be removed' })
+
+    // Completions first: if this fails the student is still listed and the
+    // teacher can try again.
+    await deleteClassCompletions(id, completionOwner(member))
+    const { error } = await supabase.from('classroom_members')
+      .delete().eq('id', member.id).eq('classroom_id', id)
+    if (error) throw error
+    res.json({ removed: true })
+  } catch (err) {
+    if (err.message === 'Unauthorized' || err.message === 'Invalid token') return res.status(401).json({ error: err.message })
+    if (err.message === 'Not found' || err.message === 'Forbidden') return res.status(err.message === 'Not found' ? 404 : 403).json({ error: err.message })
+    console.error('[classroom] remove member error:', err.message)
+    res.status(500).json({ error: 'Failed to remove student' })
   }
 })
 
@@ -8161,7 +8205,7 @@ app.get('/api/classroom/:id/completions', classroomLimiter, async (req, res) => 
     // Get students — both authenticated and anonymous members, in a single
     // list ordered by joined_at so the matrix keeps a stable display order.
     const { data: members } = await supabase.from('classroom_members')
-      .select('user_id, anonymous_id, display_name, joined_at')
+      .select('id, user_id, anonymous_id, display_name, joined_at')
       .eq('classroom_id', req.params.id).eq('role', 'student')
       .order('joined_at', { ascending: true })
     const userIds = (members || []).filter(m => m.user_id).map(m => m.user_id)
@@ -8208,6 +8252,7 @@ app.get('/api/classroom/:id/completions', classroomLimiter, async (req, res) => 
 
     const students = (members || []).map(m => ({
       id: memberKey(m),
+      memberId: m.id,
       name: m.user_id
         ? (nameMap[m.user_id] || 'Student')
         : (m.display_name || 'Anonymous student'),

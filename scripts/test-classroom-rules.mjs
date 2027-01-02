@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Classroom rules: topic counting, teacher preview, account merge, view access.
 import assert from 'node:assert/strict'
-import { assignedBillIds, isTeacherPreview, planCompletionMerge, MIN_STUDENTS_FOR_TOPICS } from '../api/classroomRules.js'
+import { assignedBillIds, isTeacherPreview, planCompletionMerge, MIN_STUDENTS_FOR_TOPICS, isRemovableMember, completionOwner } from '../api/classroomRules.js'
 import { shouldRedirectToJoin } from '../src/lib/classroomAccess.js'
 
 // A federal bill assigned by LegiScan id also matches the bill page's id.
@@ -31,6 +31,16 @@ assert.deepEqual(
   ),
   { move: ['a1'], drop: ['a2'] },
 )
+
+// Removing a student: never a teacher's row or the caller's own.
+assert.equal(isRemovableMember({ role: 'student', user_id: 's' }, 't'), true)
+assert.equal(isRemovableMember({ role: 'student', user_id: null, anonymous_id: 'n' }, 't'), true)
+assert.equal(isRemovableMember({ role: 'teacher', user_id: 't' }, 't'), false)
+assert.equal(isRemovableMember({ role: 'teacher', user_id: 'owner' }, 't'), false)
+assert.equal(isRemovableMember({ role: 'student', user_id: 't' }, 't'), false)
+assert.equal(isRemovableMember(null, 't'), false)
+assert.deepEqual(completionOwner({ user_id: 's', anonymous_id: null }), { column: 'user_id', value: 's' })
+assert.deepEqual(completionOwner({ user_id: null, anonymous_id: 'n' }), { column: 'anonymous_id', value: 'n' })
 
 const base = { code: 'ABC123', joined: [], memberRooms: [] }
 assert.equal(shouldRedirectToJoin(base), true)
