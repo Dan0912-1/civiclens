@@ -20,7 +20,7 @@
     "test:personalization": "node scripts/test-personalization-validation.mjs",
     "test:google": "node scripts/test-google-classroom.mjs",
     "test:auth": "node scripts/test-auth-verify.mjs",
-    "test:sentry": "node scripts/test-sentry-filters.mjs",
+    "test:sentry": "node scripts/test-sentry-filters.mjs && node scripts/test-sentry-scrub.mjs",
     "test:action-date": "node scripts/test-action-date.mjs",
     "test:freshness": "node scripts/test-bill-freshness.mjs",
     "test:questions": "node scripts/test-bill-questions.mjs",
