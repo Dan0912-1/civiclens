@@ -212,6 +212,12 @@
   border-color: var(--status-active);
 }
 
+/* Locked while a change is being saved or the device is registering. */
+.toggle:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
 .toggleKnob {
   position: absolute;
   top: 2px;
