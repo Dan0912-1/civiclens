@@ -3807,7 +3807,9 @@ app.post('/api/personalize-batch', personalizeLimiter, async (req, res) => {
       if (dbBill?.full_text) return withText(dbBill.full_text, 'local')
       const dbCached = textCache.get(stateTextKey(b.bill))
       if (dbCached?.bill_text && !isStaleBillTextCache(dbCached)) return withText(dbCached.bill_text, dbCached.version || '')
-      if (dbBill?.openstates_id) {
+      // A bill the feed listed for want of any text (textMissing) has already
+      // been refused by every source; asking again costs Open States quota.
+      if (dbBill?.openstates_id && !b.bill.textMissing) {
         const text = await fetchBillText(supabase, dbBill, { allowLegiscan: false })
         if (text) return withText(text, 'openstates_html')
       }
